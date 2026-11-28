@@ -1,7 +1,7 @@
 //! Turns a host's presets, extra tools, and exclusions into the effective set
 //! of tools, packages, and shells for this platform.
 
-use crate::config::{BuildMode, PresetDef, ToolKind, Workspace};
+use crate::config::{BuildMode, PresetDef, ToolDef, ToolKind, Workspace};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,53 +51,38 @@ impl Selection {
         }
 
         // Pull in requirements transitively (an npm tool needs node).
-        let mut queue: Vec<String> = selection.tools.iter().cloned().collect();
-        while let Some(tool_name) = queue.pop() {
-            let Some(tool) = config.tools.get(&tool_name) else {
-                continue;
-            };
-            for required in &tool.requires {
-                if selection.tools.insert(required.clone()) {
-                    queue.push(required.clone());
-                }
-                selection
-                    .reasons
-                    .entry(required.clone())
-                    .or_default()
-                    .push(format!("required by {tool_name}"));
-            }
-        }
-
-        let platform = &workspace.platform;
+        let initial: Vec<String> = selection.tools.iter().cloned().collect();
+        selection.add_requirements(workspace, initial);
         let build = effective_build_mode(workspace);
         let mut skipped = Vec::new();
         let mut notes = Vec::new();
-        selection.tools.retain(|name| {
-            let Some(tool) = config.tools.get(name) else {
-                return false;
-            };
-            if !tool.when.matches(platform) {
-                skipped.push(format!("tool {name}"));
-                return false;
-            }
-            // A release tool with nothing to download here is left out rather
-            // than failing the whole config, unless it builds from source.
-            let builds_from_source = build == BuildMode::Source && tool.crate_name.is_some();
-            if tool.kind() == Some(ToolKind::Github)
-                && !builds_from_source
-                && tool.asset_for(platform).is_none()
-            {
-                skipped.push(format!("tool {name}"));
-                notes.push(format!(
-                    "skipping {name}: no release asset for {}-{} (tried {})",
-                    platform.os,
-                    platform.arch,
-                    platform.asset_keys().join(", ")
-                ));
-                return false;
-            }
-            true
+        selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
+
+        // Tools every source build needs (a Rust toolchain) join only when
+        // something selected actually builds from source.
+        let needs_build_tools = selection.tools.iter().any(|name| {
+            config
+                .tools
+                .get(name)
+                .is_some_and(|tool| builds_from_source(tool, build))
         });
+        if needs_build_tools {
+            let mut added = Vec::new();
+            for name in &config.settings.build_requires {
+                if selection.tools.insert(name.clone()) {
+                    added.push(name.clone());
+                }
+                selection
+                    .reasons
+                    .entry(name.clone())
+                    .or_default()
+                    .push("needed for source builds".into());
+            }
+            selection.add_requirements(workspace, added);
+            selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
+        }
+
+        let platform = &workspace.platform;
         selection.packages.retain(|name| {
             let keep = config
                 .packages
@@ -121,6 +106,59 @@ impl Selection {
             selection.shells.insert("zsh".into());
         }
         Ok(selection)
+    }
+
+    /// Adds what the queued tools `require`, transitively.
+    fn add_requirements(&mut self, workspace: &Workspace, mut queue: Vec<String>) {
+        while let Some(tool_name) = queue.pop() {
+            let Some(tool) = workspace.config.tools.get(&tool_name) else {
+                continue;
+            };
+            for required in &tool.requires {
+                if self.tools.insert(required.clone()) {
+                    queue.push(required.clone());
+                }
+                self.reasons
+                    .entry(required.clone())
+                    .or_default()
+                    .push(format!("required by {tool_name}"));
+            }
+        }
+    }
+
+    /// Drops tools whose `when` doesn't match this platform, and release
+    /// tools with nothing to download here unless they build from source.
+    fn retain_platform_tools(
+        &mut self,
+        workspace: &Workspace,
+        build: BuildMode,
+        skipped: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        let platform = &workspace.platform;
+        self.tools.retain(|name| {
+            let Some(tool) = workspace.config.tools.get(name) else {
+                return false;
+            };
+            if !tool.when.matches(platform) {
+                skipped.push(format!("tool {name}"));
+                return false;
+            }
+            if tool.kind() == Some(ToolKind::Github)
+                && !builds_from_source(tool, build)
+                && tool.asset_for(platform).is_none()
+            {
+                skipped.push(format!("tool {name}"));
+                notes.push(format!(
+                    "skipping {name}: no release asset for {}-{} (tried {})",
+                    platform.os,
+                    platform.arch,
+                    platform.asset_keys().join(", ")
+                ));
+                return false;
+            }
+            true
+        });
     }
 
     fn add_tool(&mut self, tool: &str, reason: &str) {
@@ -190,6 +228,13 @@ pub fn find_preset_cycle(presets: &BTreeMap<String, PresetDef>) -> Option<Vec<St
     presets
         .keys()
         .find_map(|name| walk(name, presets, &mut Vec::new(), &mut done))
+}
+
+/// Whether `tool` builds from source under `build`: a cargo tool always, a
+/// release tool with a `crate` under the source build mode.
+pub fn builds_from_source(tool: &ToolDef, build: BuildMode) -> bool {
+    tool.kind() == Some(ToolKind::Cargo)
+        || (build == BuildMode::Source && tool.crate_name.is_some())
 }
 
 /// Build mode: the host's choice, else `source` if any selected preset asks
@@ -279,6 +324,37 @@ mod tests {
         let selection = Selection::compute(&workspace).unwrap();
         assert!(selection.tools.contains("ripgrep"));
         assert!(selection.notes.is_empty());
+    }
+
+    /// SAMPLE with a `rustup` script tool listed in `settings.build_requires`.
+    fn with_build_requires() -> String {
+        SAMPLE.replacen(
+            "presets = [\"base\"]\n",
+            "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+            1,
+        ) + "\n[tools.rustup]\nkind = \"script\"\ninstall = \"true\"\n"
+    }
+
+    #[test]
+    fn build_requires_join_only_when_something_builds_from_source() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = with_build_requires();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host.clone()).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("rustup"));
+
+        let host = HostConfig {
+            build: Some(BuildMode::Source),
+            ..host
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.contains("rustup"));
+        assert_eq!(selection.reasons["rustup"], ["needed for source builds"]);
     }
 
     #[test]

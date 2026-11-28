@@ -403,9 +403,8 @@ pub fn apply(
             .partition(|row| row.method == Some(Method::Prebuilt));
         let install_row = |row: &ToolRow| {
             let tool = &workspace.config.tools[&row.name];
-            let blocked: Vec<String> = tool
-                .requires
-                .iter()
+            let blocked: Vec<String> = requirements(workspace, row)
+                .into_iter()
                 .filter(|required| failed.lock().unwrap().contains(*required))
                 .cloned()
                 .collect();
@@ -557,7 +556,27 @@ fn outcome(row: &ToolRow, result: Result<String>) -> Outcome {
     }
 }
 
-/// Splits rows into waves where each tool's `requires` (among the rows)
+/// What must install before `row`: its `requires`, plus the settings'
+/// `build_requires` when it builds from source.
+fn requirements<'a>(workspace: &'a Workspace, row: &ToolRow) -> Vec<&'a String> {
+    let Some(tool) = workspace.config.tools.get(&row.name) else {
+        return Vec::new();
+    };
+    let mut required: Vec<&String> = tool.requires.iter().collect();
+    if row.method == Some(Method::Cargo) {
+        required.extend(
+            workspace
+                .config
+                .settings
+                .build_requires
+                .iter()
+                .filter(|name| **name != row.name),
+        );
+    }
+    required
+}
+
+/// Splits rows into waves where each tool's requirements (among the rows)
 /// are in earlier waves. Cycles are broken by putting the rest in one wave.
 fn waves<'a>(workspace: &Workspace, rows: &[&'a ToolRow]) -> Vec<Vec<&'a ToolRow>> {
     let mut remaining: Vec<&ToolRow> = rows.to_vec();
@@ -567,11 +586,9 @@ fn waves<'a>(workspace: &Workspace, rows: &[&'a ToolRow]) -> Vec<Vec<&'a ToolRow
     while !remaining.is_empty() {
         let (ready, blocked): (Vec<&ToolRow>, Vec<&ToolRow>) =
             remaining.into_iter().partition(|row| {
-                workspace.config.tools.get(&row.name).is_none_or(|tool| {
-                    tool.requires.iter().all(|required| {
-                        !names.contains(required.as_str()) || done.contains(required)
-                    })
-                })
+                requirements(workspace, row)
+                    .into_iter()
+                    .all(|required| !names.contains(required.as_str()) || done.contains(required))
             });
         if ready.is_empty() {
             result.push(blocked);
@@ -782,6 +799,41 @@ mod tests {
         );
         assert_eq!(action(&plan, "ripgrep"), Action::Error);
         assert_eq!(plan.errors().count(), 1);
+    }
+
+    #[test]
+    fn source_builds_wait_for_build_requires() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replacen(
+            "presets = [\"base\"]\n",
+            "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+            1,
+        ) + "\n[tools.rustup]\nkind = \"script\"\ninstall = \"true\"\n";
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            build: Some(crate::config::BuildMode::Source),
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        let lookups: BTreeMap<_, _> = [
+            ("ripgrep".to_string(), resolved("14.1.0", Method::Cargo)),
+            ("rustup".to_string(), resolved("1", Method::Script)),
+        ]
+        .into();
+        let plan = build(
+            &workspace,
+            &selection,
+            &ToolState::default(),
+            &lookups,
+            &Options::default(),
+        );
+        let rows: Vec<&ToolRow> = plan.changes().collect();
+        let names: Vec<Vec<&str>> = waves(&workspace, &rows)
+            .iter()
+            .map(|wave| wave.iter().map(|row| row.name.as_str()).collect())
+            .collect();
+        assert_eq!(names, [vec!["rustup"], vec!["ripgrep"]]);
     }
 
     #[test]

@@ -85,6 +85,11 @@ pub struct Settings {
     pub pull: PullMode,
     /// How long cached release listings stay fresh, in seconds.
     pub cache_ttl: Option<u64>,
+    /// Tools every source build needs, such as a Rust toolchain. They're
+    /// selected, and installed before the builds, only when a selected tool
+    /// builds from source.
+    #[serde(default)]
+    pub build_requires: Vec<String>,
 }
 
 /// A template variable as written in `[vars]`: either a plain default value
@@ -717,6 +722,15 @@ impl Workspace {
             }
         }
 
+        for name in &config.settings.build_requires {
+            if !config.tools.contains_key(name) {
+                problems.push(format!(
+                    "{}: settings.build_requires: unknown tool `{name}`",
+                    REPO_CONFIG_FILE
+                ));
+            }
+        }
+
         for (name, preset) in &config.presets {
             let origin = self
                 .preset_origins
@@ -1075,6 +1089,23 @@ tools = ["ccstatusline"]
             ..HostConfig::default()
         };
         assert!(workspace_with(home.path(), &only_asset, host).is_ok());
+    }
+
+    #[test]
+    fn build_requires_must_name_known_tools() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replacen(
+            "presets = [\"base\"]\n",
+            "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+            1,
+        );
+        let error = workspace_with(home.path(), &repo, HostConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("settings.build_requires: unknown tool `rustup`"),
+            "{error}"
+        );
     }
 
     #[test]
