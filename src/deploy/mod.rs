@@ -183,12 +183,7 @@ pub fn deploy(
     let vars = template::workspace_vars(workspace)?;
     let entries = collect(workspace, &selection.packages)?;
     let mut items = Vec::new();
-    let roots: Vec<PathBuf> = workspace
-        .roots
-        .iter()
-        .filter(|root| root.present)
-        .filter_map(|root| root.path.canonicalize().ok())
-        .collect();
+    let roots = workspace.present_root_paths();
     let timestamp = crate::util::timestamp();
 
     for entry in entries.values() {
@@ -332,11 +327,21 @@ fn deploy_one(
     let mut detail = String::new();
     if current.as_deref() != Some(link_to.as_path()) {
         let exists = std::fs::symlink_metadata(&entry.target).is_ok();
-        let ours = state
+        let recorded = state
             .links
             .get(&entry.target)
             .is_some_and(|previous| Some(&previous.source) == current.as_ref());
+        // A link into a content repo is left over from linking these same
+        // dotfiles another way (by hand, or another installer), so it's
+        // replaced rather than backed up.
+        let into_repo = current
+            .as_ref()
+            .and_then(|target| crate::util::link_points_into(&entry.target, target, roots));
+        let ours = recorded || into_repo.is_some();
         change = Change::Linked;
+        if let Some(root) = into_repo.filter(|_| !recorded) {
+            detail = format!("replaced a link into {}", root.display());
+        }
         if exists && !ours {
             let backup = PathBuf::from(format!("{}.bak.{timestamp}", entry.target.display()));
             detail = format!("moved the existing file to {}", backup.display());
@@ -611,6 +616,54 @@ mod tests {
         assert!(pruned.iter().all(|item| item.change == Change::Pruned));
         assert!(std::fs::symlink_metadata(home.join(".zshrc")).is_err());
         assert!(state.links.is_empty());
+    }
+
+    #[test]
+    fn links_into_the_repo_are_replaced_without_a_backup() {
+        let (home, workspace, selection) = setup();
+        let home = home.path();
+        // A rendered file's target linked straight at the repo's template, as
+        // another installer might, and a link into the repo for a file that's gone.
+        let theme = home.join(".config/zsh/theme.zsh");
+        std::fs::create_dir_all(theme.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join("dotfiles/zsh/.config/zsh/theme.zsh.tmpl"), &theme)
+            .unwrap();
+        std::os::unix::fs::symlink(home.join("dotfiles/zsh/.zshrc-old"), home.join(".zshrc"))
+            .unwrap();
+        let mut state = DeployState::default();
+
+        let items = deploy(&workspace, &selection, &mut state, &Options::default()).unwrap();
+        let summary = changes(&items);
+        assert!(
+            summary.contains(&(".zshrc".into(), Change::Linked)),
+            "{items:?}"
+        );
+        assert!(
+            summary.contains(&("theme.zsh".into(), Change::Linked)),
+            "{items:?}"
+        );
+        let zshrc = items
+            .iter()
+            .find(|item| item.target.ends_with(".zshrc"))
+            .unwrap();
+        assert!(
+            zshrc.detail.starts_with("replaced a link into "),
+            "{zshrc:?}"
+        );
+        assert_eq!(
+            std::fs::read_link(home.join(".zshrc")).unwrap(),
+            home.join("dotfiles/zsh/.zshrc")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&theme).unwrap(),
+            "bg=#000000 ed=nvim\n"
+        );
+        let backups = std::fs::read_dir(home)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
+            .count();
+        assert_eq!(backups, 0);
     }
 
     #[test]

@@ -355,11 +355,13 @@ pub fn apply(
     let state = Mutex::new(state);
     let outcomes = Mutex::new(Vec::new());
     let repo_root = workspace.main_root().path.clone();
+    let repo_roots = workspace.present_root_paths();
     let context = InstallContext {
         paths,
         remote,
         platform: &workspace.platform,
         repo_root: &repo_root,
+        repo_roots: &repo_roots,
         log,
     };
     let save = |state: &ToolState| crate::state::save(&paths.tool_state, state);

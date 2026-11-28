@@ -598,6 +598,15 @@ impl Workspace {
         Ok(workspace)
     }
 
+    /// Canonical paths of every content repo checkout on disk.
+    pub fn present_root_paths(&self) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .filter(|root| root.present)
+            .filter_map(|root| root.path.canonicalize().ok())
+            .collect()
+    }
+
     pub fn main_root(&self) -> &SourceRoot {
         &self.roots[0]
     }
