@@ -32,8 +32,9 @@ pub type Log<'a> = &'a (dyn Fn(String) + Sync);
 
 impl Session {
     pub fn load(host_path: &Path, home_override: Option<&Path>, offline: bool) -> Result<Self> {
-        let workspace = Workspace::load(host_path, home_override)?;
+        let mut workspace = Workspace::load(host_path, home_override)?;
         let selection = Selection::compute(&workspace)?;
+        workspace.notes.extend(selection.notes.iter().cloned());
         let ttl = Duration::from_secs(workspace.config.settings.cache_ttl.unwrap_or(3600));
         let remote = Remote::new(&workspace.paths.cache_dir, ttl, offline);
         Ok(Self {
@@ -49,6 +50,9 @@ impl Session {
     pub fn reload(&mut self) -> Result<()> {
         self.workspace = Workspace::load(&self.host_path, self.home_override.as_deref())?;
         self.selection = Selection::compute(&self.workspace)?;
+        self.workspace
+            .notes
+            .extend(self.selection.notes.iter().cloned());
         Ok(())
     }
 

@@ -761,27 +761,6 @@ impl Workspace {
             ));
         }
 
-        // Selected tools must have an asset for this platform when installed prebuilt.
-        if problems.is_empty()
-            && let Ok(selection) = crate::selection::Selection::compute(self)
-        {
-            let build = self.build_mode();
-            for name in &selection.tools {
-                let tool = &config.tools[name];
-                let builds_from_source = build == BuildMode::Source && tool.crate_name.is_some();
-                if tool.kind() == Some(ToolKind::Github)
-                    && !builds_from_source
-                    && tool.asset_for(&self.platform).is_none()
-                {
-                    problems.push(format!(
-                        "{}: tools.{name}.assets: no entry for {} (tried {})",
-                        self.origin_of_tool(name),
-                        self.platform.asset_keys()[0],
-                        self.platform.asset_keys().join(", ")
-                    ));
-                }
-            }
-        }
         problems
     }
 }
@@ -1054,19 +1033,14 @@ tools = ["ccstatusline"]
             error.contains("tools.ripgrep.pin: `*` is only allowed at the end"),
             "{error}"
         );
-        // Missing-asset checks run once references are clean.
+        // A tool with no asset for this platform is left out of the
+        // selection (see selection.rs), not rejected here.
         let only_asset = SAMPLE.replace("assets.linux-x86_64", "assets.linux-aarch64");
         let host = HostConfig {
             presets: vec!["base".into()],
             ..HostConfig::default()
         };
-        let error = workspace_with(home.path(), &only_asset, host)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("tools.ripgrep.assets: no entry for linux-x86_64"),
-            "{error}"
-        );
+        assert!(workspace_with(home.path(), &only_asset, host).is_ok());
     }
 
     #[test]

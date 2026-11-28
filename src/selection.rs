@@ -1,7 +1,7 @@
 //! Turns a host's presets, extra tools, and exclusions into the effective set
 //! of tools, packages, and shells for this platform.
 
-use crate::config::{BuildMode, PresetDef, Workspace};
+use crate::config::{BuildMode, PresetDef, ToolKind, Workspace};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +14,11 @@ pub struct Selection {
     pub shells: BTreeSet<String>,
     /// Why each tool is selected: preset names, `host`, or `required by <tool>`.
     pub reasons: BTreeMap<String, Vec<String>>,
-    /// Selected tools and packages left out because their `when` doesn't match.
+    /// Selected tools and packages left out because their `when` doesn't
+    /// match, or because a release tool has no asset for this platform.
     pub skipped_for_platform: Vec<String>,
+    /// Warnings for the user: selected tools left out for a missing asset.
+    pub notes: Vec<String>,
 }
 
 impl Selection {
@@ -66,16 +69,34 @@ impl Selection {
         }
 
         let platform = &workspace.platform;
+        let build = effective_build_mode(workspace);
         let mut skipped = Vec::new();
+        let mut notes = Vec::new();
         selection.tools.retain(|name| {
-            let keep = config
-                .tools
-                .get(name)
-                .is_some_and(|tool| tool.when.matches(platform));
-            if !keep {
+            let Some(tool) = config.tools.get(name) else {
+                return false;
+            };
+            if !tool.when.matches(platform) {
                 skipped.push(format!("tool {name}"));
+                return false;
             }
-            keep
+            // A release tool with nothing to download here is left out rather
+            // than failing the whole config, unless it builds from source.
+            let builds_from_source = build == BuildMode::Source && tool.crate_name.is_some();
+            if tool.kind() == Some(ToolKind::Github)
+                && !builds_from_source
+                && tool.asset_for(platform).is_none()
+            {
+                skipped.push(format!("tool {name}"));
+                notes.push(format!(
+                    "skipping {name}: no release asset for {}-{} (tried {})",
+                    platform.os,
+                    platform.arch,
+                    platform.asset_keys().join(", ")
+                ));
+                return false;
+            }
+            true
         });
         selection.packages.retain(|name| {
             let keep = config
@@ -91,6 +112,7 @@ impl Selection {
             .reasons
             .retain(|name, _| selection.tools.contains(name));
         selection.skipped_for_platform = skipped;
+        selection.notes = notes;
 
         selection
             .shells
@@ -227,6 +249,36 @@ mod tests {
         assert!(selection.tools.is_empty());
         assert!(!selection.packages.contains("wsl-only"));
         assert_eq!(selection.skipped_for_platform, ["package wsl-only"]);
+    }
+
+    #[test]
+    fn release_tools_without_an_asset_are_skipped_with_a_note() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replace("assets.linux-x86_64", "assets.linux-aarch64");
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host.clone()).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.is_empty());
+        assert_eq!(selection.skipped_for_platform, ["tool ripgrep"]);
+        assert_eq!(selection.notes.len(), 1);
+        assert!(
+            selection.notes[0].contains("skipping ripgrep: no release asset for linux-x86_64"),
+            "{:?}",
+            selection.notes
+        );
+
+        // Building from source needs no asset, so the tool stays.
+        let host = HostConfig {
+            build: Some(BuildMode::Source),
+            ..host
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(selection.notes.is_empty());
     }
 
     #[test]
