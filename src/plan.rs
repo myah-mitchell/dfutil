@@ -83,6 +83,9 @@ pub struct ToolRow {
     pub held: bool,
     #[serde(skip)]
     pub resolved: Option<Resolved>,
+    /// Inside the run's `--only` set (always, without `--only`).
+    #[serde(skip)]
+    pub in_scope: bool,
 }
 
 /// A computed plan: one row per known or installed tool, in name order.
@@ -210,6 +213,7 @@ pub fn build(
                 has_previous: record.is_some_and(|record| record.previous.is_some()),
                 held: false,
                 resolved: None,
+                in_scope: in_scope(name),
             };
             match lookup {
                 Some(Ok(resolved)) => {
@@ -472,6 +476,10 @@ pub fn apply(
     }
 
     let state = state.into_inner().unwrap();
+    let failed = failed.into_inner().unwrap();
+    let mut outcomes = outcomes.into_inner().unwrap();
+    run_post_apply(workspace, plan, &state, &failed, &context, &mut outcomes);
+
     let installed: BTreeMap<String, &ToolDef> = state
         .tools
         .keys()
@@ -484,9 +492,46 @@ pub fn apply(
         })
         .collect();
     install::init::write_aggregates(paths, &installed)?;
-    let mut outcomes = outcomes.into_inner().unwrap();
     outcomes.sort_by(|left, right| left.name.cmp(&right.name));
     Ok((state, outcomes))
+}
+
+/// Runs `post_apply` for every selected, installed tool in scope that didn't
+/// fail this run, in name order. A failure marks the tool's outcome failed (or
+/// adds one, for a tool that had nothing to do) and the rest still run. A
+/// success adds nothing, so a run with no other change stays unchanged.
+fn run_post_apply(
+    workspace: &Workspace,
+    plan: &Plan,
+    state: &ToolState,
+    failed: &BTreeSet<String>,
+    context: &InstallContext,
+    outcomes: &mut Vec<Outcome>,
+) {
+    for row in &plan.rows {
+        let Some(tool) = workspace.config.tools.get(&row.name) else {
+            continue;
+        };
+        let Some(record) = state.tools.get(&row.name) else {
+            continue;
+        };
+        if tool.post_apply.is_none() || !row.selected || !row.in_scope || failed.contains(&row.name)
+        {
+            continue;
+        }
+        let Err(error) = install::post_apply(context, &row.name, tool, &record.current.version)
+        else {
+            continue;
+        };
+        (context.log)(format!("{}: failed: {error:#}", row.name));
+        match outcomes.iter_mut().find(|outcome| outcome.name == row.name) {
+            Some(existing) => {
+                existing.ok = false;
+                existing.message = format!("{}; {error:#}", existing.message);
+            }
+            None => outcomes.push(outcome(row, Err(error))),
+        }
+    }
 }
 
 fn shells_for(workspace: &Workspace) -> BTreeSet<String> {

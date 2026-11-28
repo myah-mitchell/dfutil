@@ -526,6 +526,53 @@ tools = ["hello"]
     }
 
     #[test]
+    fn post_apply_runs_on_every_apply_and_reports_failures() {
+        let (home, host) = setup();
+        // A post_apply on `hello` that logs its version, and one on `extra`
+        // that fails.
+        let repo = REPO.replace(
+            "bins = [\"hello=hello\"]",
+            r#"bins = ["hello=hello"]
+post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
+        );
+        let repo = repo.replace(
+            "version = \"echo 2.0.0\"",
+            "version = \"echo 2.0.0\"\npost_apply = \"exit 3\"",
+        );
+        std::fs::write(home.path().join("dotfiles/dfutil.toml"), repo).unwrap();
+        let quiet = |_: String| {};
+        let log = home.path().join("post-apply.log");
+
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1.0.0\n");
+
+        // Nothing to install, but the hook still runs and the run is unchanged.
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed() && !report.changed(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1.0.0\n1.0.0\n");
+
+        // A failing hook fails the run without stopping the others.
+        session.install(&["extra".into()], &quiet).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(report.failed(), "{report:?}");
+        let failure = report.tools.iter().find(|outcome| !outcome.ok).unwrap();
+        assert_eq!(failure.name, "extra");
+        assert!(
+            failure.message.contains("extra: post_apply failed"),
+            "{report:?}"
+        );
+        // `install extra` only touches extra, so hello logged on the last apply alone.
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
+
+        // Deselected tools don't run it.
+        session.uninstall(&["extra".into()], &quiet).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+    }
+
+    #[test]
     fn a_refused_uninstall_leaves_the_host_config_alone() {
         let (home, host) = setup();
         let quiet = |_: String| {};

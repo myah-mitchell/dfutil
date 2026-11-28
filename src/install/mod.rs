@@ -280,8 +280,33 @@ pub fn post_install(
     };
     (context.log)(format!("{name}: running post_install"));
     let tool_dir = context.paths.tools_dir.join(name);
-    run_shell(context, name, command, resolved, &tool_dir)
-        .with_context(|| format!("{name}: post_install failed"))?;
+    run_shell(
+        context,
+        name,
+        command,
+        resolved.version.as_deref(),
+        &tool_dir,
+    )
+    .with_context(|| format!("{name}: post_install failed"))?;
+    Ok(())
+}
+
+/// Runs a tool's `post_apply` command, when it has one. Unlike
+/// `post_install`, it runs on every apply for an installed tool, so it suits
+/// upkeep the tool needs between installs. `version` is the installed one.
+pub fn post_apply(
+    context: &InstallContext,
+    name: &str,
+    tool: &ToolDef,
+    version: &str,
+) -> Result<()> {
+    let Some(command) = &tool.post_apply else {
+        return Ok(());
+    };
+    (context.log)(format!("{name}: running post_apply"));
+    let tool_dir = context.paths.tools_dir.join(name);
+    run_shell(context, name, command, Some(version), &tool_dir)
+        .with_context(|| format!("{name}: post_apply failed"))?;
     Ok(())
 }
 
@@ -688,12 +713,24 @@ fn install_script(
         .as_deref()
         .with_context(|| format!("{name}: script tools need `install`"))?;
     (context.log)(format!("{name}: running install script"));
-    run_shell(context, name, command, resolved, tool_dir)
-        .with_context(|| format!("{name}: install script failed"))?;
+    run_shell(
+        context,
+        name,
+        command,
+        resolved.version.as_deref(),
+        tool_dir,
+    )
+    .with_context(|| format!("{name}: install script failed"))?;
     let version = match &tool.version_command {
         Some(version_command) => {
-            let output = run_shell(context, name, version_command, resolved, tool_dir)
-                .with_context(|| format!("{name}: version command failed"))?;
+            let output = run_shell(
+                context,
+                name,
+                version_command,
+                resolved.version.as_deref(),
+                tool_dir,
+            )
+            .with_context(|| format!("{name}: version command failed"))?;
             version_from_output(&output).unwrap_or_else(|| output.trim().to_string())
         }
         None => resolved
@@ -748,17 +785,14 @@ fn run_shell(
     context: &InstallContext,
     name: &str,
     command: &str,
-    resolved: &Resolved,
+    version: Option<&str>,
     tool_dir: &Path,
 ) -> Result<String> {
     let mut process = shell(context.paths, command);
     process
         .current_dir(context.repo_root)
         .env("DFUTIL_TOOL", name)
-        .env(
-            "DFUTIL_VERSION",
-            resolved.version.clone().unwrap_or_default(),
-        )
+        .env("DFUTIL_VERSION", version.unwrap_or_default())
         .env("DFUTIL_PREFIX", &context.paths.prefix)
         .env("DFUTIL_BIN_DIR", &context.paths.bin_dir)
         .env("DFUTIL_TOOL_DIR", tool_dir)

@@ -201,6 +201,10 @@ pub struct ToolDef {
     /// Command run after a successful install of any kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_install: Option<String>,
+    /// Command run at the end of every apply and update while the tool is
+    /// selected and installed, whether or not anything changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_apply: Option<String>,
     /// Other tools this one needs installed first (an npm package needs `node`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
@@ -231,12 +235,14 @@ impl ToolDef {
     /// A short hash of the recipe, so a change to how a tool is installed
     /// triggers a reinstall even when the version didn't change.
     pub fn fingerprint(&self) -> String {
-        // The description, category, and pin don't change how a version is
-        // installed; a pin change is caught by comparing resolved versions instead.
+        // The description, category, pin, and post_apply don't change how a
+        // version is installed; a pin change is caught by comparing resolved
+        // versions instead.
         let recipe = ToolDef {
             description: None,
             category: None,
             pin: None,
+            post_apply: None,
             ..self.clone()
         };
         let serialized = serde_json::to_vec(&recipe).unwrap_or_default();
