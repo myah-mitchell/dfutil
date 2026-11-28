@@ -115,17 +115,19 @@ impl Session {
         if plan.has_changes() {
             self.workspace.paths.check_writable()?;
         }
+        // Dotfiles deploy first, as in `update`, so post_apply hooks see the
+        // deployed config.
+        let dotfiles = if with_deploy {
+            self.deploy_locked(&deploy::Options::default())?
+        } else {
+            Vec::new()
+        };
         let state = self.tool_state()?;
         let (_, tools) = plan::apply(&self.workspace, plan, &self.remote, state, log)?;
         let errors: Vec<String> = plan
             .errors()
             .map(|row| format!("{}: {}", row.name, row.error.clone().unwrap_or_default()))
             .collect();
-        let dotfiles = if with_deploy {
-            self.deploy_locked(&deploy::Options::default())?
-        } else {
-            Vec::new()
-        };
         Ok(ApplyReport {
             tools,
             resolve_errors: errors,
