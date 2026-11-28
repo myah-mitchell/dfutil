@@ -22,6 +22,24 @@ pub enum BuildMode {
     Source,
 }
 
+/// Where a tool with a `repo` finds its versions.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VersionSource {
+    /// GitHub Releases, the default.
+    #[default]
+    Releases,
+    /// Git tags, for repos that tag versions without publishing releases.
+    /// Only script tools can use them, since a tag carries no assets.
+    Tags,
+}
+
+impl VersionSource {
+    fn is_releases(&self) -> bool {
+        *self == VersionSource::Releases
+    }
+}
+
 /// How a tool is installed.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -150,6 +168,9 @@ pub struct ToolDef {
     /// Version pin; see [`Pin`]. Empty means the newest stable release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Where versions of `repo` come from: `releases` or `tags`.
+    #[serde(default, skip_serializing_if = "VersionSource::is_releases")]
+    pub versions: VersionSource,
     /// crates.io crate name, enabling source builds.
     #[serde(rename = "crate", skip_serializing_if = "Option::is_none")]
     pub crate_name: Option<String>,
@@ -632,6 +653,13 @@ impl Workspace {
                 }
                 Some(ToolKind::Npm | ToolKind::Uv) => {}
             }
+            if tool.versions == VersionSource::Tags
+                && (tool.repo.is_none() || tool.kind() != Some(ToolKind::Script))
+            {
+                problems.push(format!(
+                    "{origin}: tools.{name}.versions: `tags` needs `kind = \"script\"` and a `repo`"
+                ));
+            }
             if let Some(repo) = &tool.repo
                 && !is_valid_repo_slug(repo)
             {
@@ -1041,6 +1069,23 @@ tools = ["ccstatusline"]
             ..HostConfig::default()
         };
         assert!(workspace_with(home.path(), &only_asset, host).is_ok());
+    }
+
+    #[test]
+    fn tag_versions_need_a_script_tool_with_a_repo() {
+        let home = tempfile::tempdir().unwrap();
+        let on_github = SAMPLE.replace("pin = \"14\"", "pin = \"14\"\nversions = \"tags\"");
+        let error = workspace_with(home.path(), &on_github, HostConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("tools.ripgrep.versions: `tags` needs `kind = \"script\"` and a `repo`"),
+            "{error}"
+        );
+        let script = format!(
+            "{SAMPLE}\n[tools.plugin]\nkind = \"script\"\nrepo = \"owner/plugin\"\nversions = \"tags\"\ninstall = \"true\"\n"
+        );
+        assert!(workspace_with(home.path(), &script, HostConfig::default()).is_ok());
     }
 
     #[test]

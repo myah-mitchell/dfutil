@@ -42,6 +42,12 @@ struct ApiAsset {
     browser_download_url: String,
 }
 
+/// Fields read from the GitHub tags API.
+#[derive(Deserialize)]
+struct ApiTag {
+    name: String,
+}
+
 /// HTTP client with caching. Cheap to clone and safe to share across threads.
 #[derive(Clone)]
 pub struct Remote {
@@ -96,6 +102,29 @@ impl Remote {
                         url: asset.browser_download_url,
                     })
                     .collect(),
+            })
+            .collect())
+    }
+
+    /// Git tags of `owner/name`, newest first as GitHub lists them. Tags carry
+    /// no prerelease flag or date, so a tag counts as a prerelease when its
+    /// version has a pre-release part (`1.0.0-rc1`).
+    pub fn github_tags(&self, repo: &str) -> Result<Vec<Candidate>> {
+        let url = format!("https://api.github.com/repos/{repo}/tags?per_page=100");
+        let body = self.get_cached(
+            &url,
+            &format!("github/{}.tags.json", repo.replace('/', "__")),
+            true,
+        )?;
+        let tags: Vec<ApiTag> = serde_json::from_str(&body)
+            .with_context(|| format!("parsing the GitHub tags of {repo}"))?;
+        Ok(tags
+            .into_iter()
+            .map(|tag| Candidate {
+                prerelease: crate::version::Version::parse(&tag.name)
+                    .is_some_and(|version| version.pre.is_some()),
+                tag: tag.name,
+                published_at: None,
             })
             .collect())
     }
@@ -506,6 +535,31 @@ mod tests {
             remote
                 .download("https://example.com/a", &cache.path().join("a"))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn tags_mark_pre_release_versions_as_prereleases() {
+        let cache = tempfile::tempdir().unwrap();
+        let remote = Remote::new(cache.path(), Duration::from_secs(0), true);
+        std::fs::create_dir_all(cache.path().join("github")).unwrap();
+        std::fs::write(
+            cache.path().join("github/owner__repo.tags.json"),
+            r#"[{"name":"0.8.0-alpha1-pre-redrawhook","commit":{"sha":"a"}},{"name":"0.8.0","commit":{"sha":"b"}},{"name":"latest"}]"#,
+        )
+        .unwrap();
+        let tags = remote.github_tags("owner/repo").unwrap();
+        let summary: Vec<(&str, bool)> = tags
+            .iter()
+            .map(|tag| (tag.tag.as_str(), tag.prerelease))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("0.8.0-alpha1-pre-redrawhook", true),
+                ("0.8.0", false),
+                ("latest", false)
+            ]
         );
     }
 }

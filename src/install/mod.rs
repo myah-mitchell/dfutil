@@ -9,7 +9,7 @@
 pub mod archive;
 pub mod init;
 
-use crate::config::{BuildMode, ToolDef, ToolKind};
+use crate::config::{BuildMode, ToolDef, ToolKind, VersionSource};
 use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::remote::{
@@ -143,13 +143,20 @@ pub fn resolve(
             })
         }
         ToolKind::Script => {
-            let version = match &tool.repo {
-                Some(repo) => {
+            let version = match (&tool.repo, tool.versions) {
+                (Some(repo), VersionSource::Releases) => {
                     let releases = remote.github_releases(repo)?;
                     select(&pin, &releases, |release| &release.candidate, |_| true)
                         .map(|release| release.candidate.tag.clone())
                 }
-                None => None,
+                (Some(repo), VersionSource::Tags) => {
+                    let tags = remote.github_tags(repo)?;
+                    let tag = select(&pin, &tags, |tag| tag, |_| true)
+                        .map(|tag| tag.tag.clone())
+                        .with_context(|| format!("no tag of {repo} matches pin `{pin}`"))?;
+                    Some(tag)
+                }
+                (None, _) => None,
             };
             Ok(Resolved {
                 method: Method::Script,
@@ -863,6 +870,42 @@ mod tests {
         let (paths, _) = context_parts(home.path());
         let output = shell(&paths, "printf %s \"$HOME\"").output().unwrap();
         assert_eq!(output.stdout, home.path().as_os_str().as_encoded_bytes());
+    }
+
+    #[test]
+    fn script_tools_resolve_pins_against_git_tags() {
+        let home = tempfile::tempdir().unwrap();
+        let (paths, remote) = context_parts(home.path());
+        std::fs::create_dir_all(paths.cache_dir.join("github")).unwrap();
+        std::fs::write(
+            paths.cache_dir.join("github/owner__plugin.tags.json"),
+            r#"[{"name":"0.8.0-alpha1-pre-redrawhook"},{"name":"0.8.0"},{"name":"0.7.1"}]"#,
+        )
+        .unwrap();
+        let platform = crate::config::tests::linux();
+        let resolve_with = |pin: &str| {
+            let definition = tool(&format!(
+                "kind = \"script\"\nrepo = \"owner/plugin\"\nversions = \"tags\"\npin = \"{pin}\"\ninstall = \"true\"\n"
+            ));
+            resolve(
+                &remote,
+                &platform,
+                "plugin",
+                &definition,
+                BuildMode::Prebuilt,
+            )
+        };
+        // The newest stable tag, skipping the pre-release one listed first.
+        assert_eq!(resolve_with("").unwrap().version.as_deref(), Some("0.8.0"));
+        assert_eq!(
+            resolve_with("0.7.1").unwrap().version.as_deref(),
+            Some("0.7.1")
+        );
+        let error = format!("{:#}", resolve_with("v9.9.9").unwrap_err());
+        assert!(
+            error.contains("no tag of owner/plugin matches pin `9.9.9`"),
+            "{error}"
+        );
     }
 
     #[test]
