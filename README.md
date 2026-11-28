@@ -7,7 +7,7 @@ dfutil installs command-line tools and deploys dotfiles from a content repo you 
 - Installs tools from GitHub release assets (with checksum verification when the release publishes one), crates.io through `cargo install`, npm, `uv tool install`, or a script, into versioned directories with symlinks into `~/.local/bin` (or `/usr/local/bin` for a system-wide install).
 - Updates only the tools whose pinned version moved, or reinstalls all or some of them, and keeps the previous version for `dfutil rollback`.
 - Pins a tool to a major, minor, or exact version, an exact tag, a tag prefix, or the latest release.
-- Symlinks dotfile packages into `$HOME`. Files ending `.tmpl` are rendered with template variables and the active color palette first, and `dfutil capture` maps edits made to a rendered file back into its template.
+- Symlinks dotfile packages into `$HOME`, taking over links that already point into the repo, such as ones another installer made. Files ending `.tmpl` are rendered with template variables and the active color palette first, and `dfutil capture` maps edits made to a rendered file back into its template.
 - Layers secondary content repos, public or private, over the main one.
 - Shows incoming and outgoing changes for every repo, syncs them while stashing and reapplying local edits, and blocks commits that would leak a secret variable's value.
 - Generates shell init scripts for zsh, bash, and nushell.

@@ -177,6 +177,26 @@ mod tests {
     }
 
     #[test]
+    fn added_script_tools_keep_tag_versions_and_post_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dfutil.toml");
+        let tool = ToolDef {
+            kind: Some(crate::config::ToolKind::Script),
+            repo: Some("zsh-users/zsh-autosuggestions".into()),
+            versions: crate::config::VersionSource::Tags,
+            pin: Some("v0.7.1".into()),
+            install: Some("true".into()),
+            post_apply: Some("echo upkeep".into()),
+            ..ToolDef::default()
+        };
+        add_tool(&path, "plugin", &tool).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("versions = \"tags\""), "{text}");
+        let parsed: crate::config::RepoConfig = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.tools["plugin"], tool);
+    }
+
+    #[test]
     fn host_edits() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("host.toml");
