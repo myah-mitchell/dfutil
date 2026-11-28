@@ -75,7 +75,7 @@ build_requires = ["rustup"]  # tools every source build needs
 
 Shell names are `zsh`, `bash`, and `nushell`. Presets can add more shells.
 
-`build_requires` names tools that source builds need, such as a Rust toolchain. They're selected, with the reason *needed for source builds*, only when a selected tool builds from source: a `kind = "cargo"` tool, or a tool with a `crate` under `build = "source"`. They install before those builds, and a failed one skips them. A prebuilt host never gets them.
+`build_requires` names tools that source builds need, such as a Rust toolchain. They're selected, with the reason *needed for source builds*, only when a selected tool builds from source: a `kind = "cargo"` tool, or a tool with a `crate` under `build = "source"`. They install before those builds, and a failed one skips them. A host that excludes one, say to use a system toolchain, doesn't get it. A prebuilt host never gets them.
 
 ## tools
 
@@ -109,7 +109,7 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 | `init.<shell>` | A command whose output is the tool's shell init script, such as `"starship init zsh"` |
 | `requires` | Tools that must be installed first, selected on every host that selects this tool. An npm tool requires `node` |
 | `post_install` | A command run with `sh -c` after every install |
-| `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
+| `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, after dotfiles are deployed, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
 | `when` | Restricts the tool to a platform: `os`, `arch`, and `wsl = true` or `false` |
 | `install`, `version`, `uninstall` | Commands for `kind = "script"` |
 
@@ -126,7 +126,7 @@ A script tool runs `install` with `sh -c` from the repo root, then runs `version
 | Variable | Value |
 | --- | --- |
 | `DFUTIL_TOOL` | The tool name |
-| `DFUTIL_VERSION` | The resolved version, when there is one |
+| `DFUTIL_VERSION` | The resolved version, when there is one. `post_apply` gets the installed version, which for a script tool with a `version` command is what that command printed rather than the tag |
 | `DFUTIL_PREFIX`, `DFUTIL_BIN_DIR` | The install prefix and its bin directory |
 | `DFUTIL_TOOL_DIR` | A directory the script may install into |
 | `DFUTIL_REPO` | The main content repo |
@@ -138,7 +138,7 @@ A tool's `init` commands and a script tool's `uninstall` command run with the sa
 
 Only `bins` entries in `name=path` form are linked for a script tool, with the path relative to `DFUTIL_TOOL_DIR`. A script that puts its own launcher on `PATH`, like Claude Code's installer, needs no `bins`.
 
-A script tool with a `repo` resolves its `pin` against the repo's GitHub releases and passes the result as `DFUTIL_VERSION`, so a new upstream release shows up in `dfutil plan`. With `versions = "tags"` it resolves against the repo's git tags instead, for projects that tag versions but publish no releases. Tags that parse as a semver prerelease (`0.8.0-alpha1`) count as prereleases. A pin that matches no tag is an error.
+A script tool with a `repo` resolves its `pin` against the repo's GitHub releases and passes the result as `DFUTIL_VERSION`, so a new upstream release shows up in `dfutil plan`. With `versions = "tags"` it resolves against the repo's git tags instead, for projects that tag versions but publish no releases. Tags that parse as a semver prerelease (`0.8.0-alpha1`) count as prereleases. A pin that matches no tag is an error. dfutil reads at most the first 1000 tags. A prefix pin picks the highest version among matching tags, since tags carry no date.
 
 ```toml
 [tools.zsh-autosuggestions]
@@ -182,7 +182,7 @@ shells = []
 build = "source"  # optional: a preset can ask for source builds
 ```
 
-A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source. Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out. `dfutil status` shows why each tool is selected.
+A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
 
 ## packages
 
