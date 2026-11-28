@@ -43,6 +43,9 @@ struct ApiAsset {
 }
 
 /// Fields read from the GitHub tags API.
+/// How many pages of tags [`Remote::github_tags`] reads at most.
+const TAG_PAGES: usize = 10;
+
 #[derive(Deserialize)]
 struct ApiTag {
     name: String,
@@ -106,18 +109,27 @@ impl Remote {
             .collect())
     }
 
-    /// Git tags of `owner/name`, newest first as GitHub lists them. Tags carry
+    /// Git tags of `owner/name`, up to [`TAG_PAGES`] pages of 100. Tags carry
     /// no prerelease flag or date, so a tag counts as a prerelease when its
-    /// version has a pre-release part (`1.0.0-rc1`).
+    /// version has a pre-release part (`1.0.0-rc1`), and order comes from the
+    /// version, not from the listing.
     pub fn github_tags(&self, repo: &str) -> Result<Vec<Candidate>> {
-        let url = format!("https://api.github.com/repos/{repo}/tags?per_page=100");
-        let body = self.get_cached(
-            &url,
-            &format!("github/{}.tags.json", repo.replace('/', "__")),
-            true,
-        )?;
-        let tags: Vec<ApiTag> = serde_json::from_str(&body)
-            .with_context(|| format!("parsing the GitHub tags of {repo}"))?;
+        let mut tags: Vec<ApiTag> = Vec::new();
+        for page in 1..=TAG_PAGES {
+            let url = format!("https://api.github.com/repos/{repo}/tags?per_page=100&page={page}");
+            let body = self.get_cached(
+                &url,
+                &format!("github-tags/{}/{page}.json", repo.replace('/', "__")),
+                true,
+            )?;
+            let page_tags: Vec<ApiTag> = serde_json::from_str(&body)
+                .with_context(|| format!("parsing the GitHub tags of {repo}"))?;
+            let full = page_tags.len() == 100;
+            tags.extend(page_tags);
+            if !full {
+                break;
+            }
+        }
         Ok(tags
             .into_iter()
             .map(|tag| Candidate {
@@ -542,9 +554,9 @@ mod tests {
     fn tags_mark_pre_release_versions_as_prereleases() {
         let cache = tempfile::tempdir().unwrap();
         let remote = Remote::new(cache.path(), Duration::from_secs(0), true);
-        std::fs::create_dir_all(cache.path().join("github")).unwrap();
+        std::fs::create_dir_all(cache.path().join("github-tags/owner__repo")).unwrap();
         std::fs::write(
-            cache.path().join("github/owner__repo.tags.json"),
+            cache.path().join("github-tags/owner__repo/1.json"),
             r#"[{"name":"0.8.0-alpha1-pre-redrawhook","commit":{"sha":"a"}},{"name":"0.8.0","commit":{"sha":"b"}},{"name":"latest"}]"#,
         )
         .unwrap();

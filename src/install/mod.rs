@@ -945,9 +945,9 @@ mod tests {
     fn script_tools_resolve_pins_against_git_tags() {
         let home = tempfile::tempdir().unwrap();
         let (paths, remote) = context_parts(home.path());
-        std::fs::create_dir_all(paths.cache_dir.join("github")).unwrap();
+        std::fs::create_dir_all(paths.cache_dir.join("github-tags/owner__plugin")).unwrap();
         std::fs::write(
-            paths.cache_dir.join("github/owner__plugin.tags.json"),
+            paths.cache_dir.join("github-tags/owner__plugin/1.json"),
             r#"[{"name":"0.8.0-alpha1-pre-redrawhook"},{"name":"0.8.0"},{"name":"0.7.1"}]"#,
         )
         .unwrap();
