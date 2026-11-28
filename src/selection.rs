@@ -69,6 +69,9 @@ impl Selection {
         if needs_build_tools {
             let mut added = Vec::new();
             for name in &config.settings.build_requires {
+                if host.exclude_tools.contains(name) {
+                    continue;
+                }
                 if selection.tools.insert(name.clone()) {
                     added.push(name.clone());
                 }
@@ -81,6 +84,8 @@ impl Selection {
             selection.add_requirements(workspace, added);
             selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
         }
+
+        selection.drop_unmet_requirements(workspace, &mut skipped, &mut notes);
 
         let platform = &workspace.platform;
         selection.packages.retain(|name| {
@@ -122,6 +127,65 @@ impl Selection {
                     .entry(required.clone())
                     .or_default()
                     .push(format!("required by {tool_name}"));
+            }
+        }
+    }
+
+    /// Drops tools that require a tool no longer selected (one skipped for
+    /// this platform, say), repeating until nothing more drops, then drops
+    /// requirements nothing selected needs any more.
+    fn drop_unmet_requirements(
+        &mut self,
+        workspace: &Workspace,
+        skipped: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        let tools = &workspace.config.tools;
+        loop {
+            let unmet: Vec<(String, String)> = self
+                .tools
+                .iter()
+                .filter_map(|name| {
+                    let tool = tools.get(name)?;
+                    let missing = tool
+                        .requires
+                        .iter()
+                        .find(|required| !self.tools.contains(*required))?;
+                    Some((name.clone(), missing.clone()))
+                })
+                .collect();
+            if unmet.is_empty() {
+                break;
+            }
+            for (name, missing) in unmet {
+                self.tools.remove(&name);
+                skipped.push(format!("tool {name}"));
+                notes.push(format!(
+                    "skipping {name}: it requires {missing}, which isn't selected here"
+                ));
+            }
+        }
+        // A tool selected only because something now dropped required it.
+        loop {
+            let orphaned: Vec<String> = self
+                .tools
+                .iter()
+                .filter(|name| {
+                    let reasons = self.reasons.get(*name).map(Vec::as_slice).unwrap_or(&[]);
+                    !reasons.is_empty()
+                        && reasons.iter().all(|reason| {
+                            reason
+                                .strip_prefix("required by ")
+                                .is_some_and(|by| !self.tools.contains(by))
+                        })
+                })
+                .cloned()
+                .collect();
+            if orphaned.is_empty() {
+                break;
+            }
+            for name in orphaned {
+                self.tools.remove(&name);
             }
         }
     }
@@ -324,6 +388,44 @@ mod tests {
         let selection = Selection::compute(&workspace).unwrap();
         assert!(selection.tools.contains("ripgrep"));
         assert!(selection.notes.is_empty());
+    }
+
+    #[test]
+    fn tools_requiring_a_skipped_tool_drop_out_too() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replace("assets.linux = ", "assets.linux-aarch64 = ");
+        let host = HostConfig {
+            presets: vec!["claude".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("node"));
+        assert!(!selection.tools.contains("ccstatusline"));
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(
+            selection
+                .notes
+                .iter()
+                .any(|note| note.contains("skipping ccstatusline: it requires node")),
+            "{:?}",
+            selection.notes
+        );
+    }
+
+    #[test]
+    fn excluded_build_requires_stay_out() {
+        let home = tempfile::tempdir().unwrap();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            build: Some(BuildMode::Source),
+            exclude_tools: vec!["rustup".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &with_build_requires(), host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("rustup"));
+        assert!(selection.tools.contains("ripgrep"));
     }
 
     /// SAMPLE with a `rustup` script tool listed in `settings.build_requires`.
