@@ -32,8 +32,9 @@ pub type Log<'a> = &'a (dyn Fn(String) + Sync);
 
 impl Session {
     pub fn load(host_path: &Path, home_override: Option<&Path>, offline: bool) -> Result<Self> {
-        let workspace = Workspace::load(host_path, home_override)?;
+        let mut workspace = Workspace::load(host_path, home_override)?;
         let selection = Selection::compute(&workspace)?;
+        workspace.notes.extend(selection.notes.iter().cloned());
         let ttl = Duration::from_secs(workspace.config.settings.cache_ttl.unwrap_or(3600));
         let remote = Remote::new(&workspace.paths.cache_dir, ttl, offline);
         Ok(Self {
@@ -49,6 +50,9 @@ impl Session {
     pub fn reload(&mut self) -> Result<()> {
         self.workspace = Workspace::load(&self.host_path, self.home_override.as_deref())?;
         self.selection = Selection::compute(&self.workspace)?;
+        self.workspace
+            .notes
+            .extend(self.selection.notes.iter().cloned());
         Ok(())
     }
 
@@ -111,17 +115,19 @@ impl Session {
         if plan.has_changes() {
             self.workspace.paths.check_writable()?;
         }
+        // Dotfiles deploy first, as in `update`, so post_apply hooks see the
+        // deployed config.
+        let dotfiles = if with_deploy {
+            self.deploy_locked(&deploy::Options::default())?
+        } else {
+            Vec::new()
+        };
         let state = self.tool_state()?;
         let (_, tools) = plan::apply(&self.workspace, plan, &self.remote, state, log)?;
         let errors: Vec<String> = plan
             .errors()
             .map(|row| format!("{}: {}", row.name, row.error.clone().unwrap_or_default()))
             .collect();
-        let dotfiles = if with_deploy {
-            self.deploy_locked(&deploy::Options::default())?
-        } else {
-            Vec::new()
-        };
         Ok(ApplyReport {
             tools,
             resolve_errors: errors,
@@ -519,6 +525,53 @@ tools = ["hello"]
         assert!(!session.tool_state().unwrap().tools.contains_key("extra"));
 
         assert!(session.install(&["nope".into()], &quiet).is_err());
+    }
+
+    #[test]
+    fn post_apply_runs_on_every_apply_and_reports_failures() {
+        let (home, host) = setup();
+        // A post_apply on `hello` that logs its version, and one on `extra`
+        // that fails.
+        let repo = REPO.replace(
+            "bins = [\"hello=hello\"]",
+            r#"bins = ["hello=hello"]
+post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
+        );
+        let repo = repo.replace(
+            "version = \"echo 2.0.0\"",
+            "version = \"echo 2.0.0\"\npost_apply = \"exit 3\"",
+        );
+        std::fs::write(home.path().join("dotfiles/dfutil.toml"), repo).unwrap();
+        let quiet = |_: String| {};
+        let log = home.path().join("post-apply.log");
+
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1.0.0\n");
+
+        // Nothing to install, but the hook still runs and the run is unchanged.
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed() && !report.changed(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1.0.0\n1.0.0\n");
+
+        // A failing hook fails the run without stopping the others.
+        session.install(&["extra".into()], &quiet).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(report.failed(), "{report:?}");
+        let failure = report.tools.iter().find(|outcome| !outcome.ok).unwrap();
+        assert_eq!(failure.name, "extra");
+        assert!(
+            failure.message.contains("extra: post_apply failed"),
+            "{report:?}"
+        );
+        // `install extra` only touches extra, so hello logged on the last apply alone.
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
+
+        // Deselected tools don't run it.
+        session.uninstall(&["extra".into()], &quiet).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
     }
 
     #[test]

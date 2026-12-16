@@ -22,6 +22,24 @@ pub enum BuildMode {
     Source,
 }
 
+/// Where a tool with a `repo` finds its versions.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VersionSource {
+    /// GitHub Releases, the default.
+    #[default]
+    Releases,
+    /// Git tags, for repos that tag versions without publishing releases.
+    /// Only script tools can use them, since a tag carries no assets.
+    Tags,
+}
+
+impl VersionSource {
+    fn is_releases(&self) -> bool {
+        *self == VersionSource::Releases
+    }
+}
+
 /// How a tool is installed.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +85,11 @@ pub struct Settings {
     pub pull: PullMode,
     /// How long cached release listings stay fresh, in seconds.
     pub cache_ttl: Option<u64>,
+    /// Tools every source build needs, such as a Rust toolchain. They're
+    /// selected, and installed before the builds, only when a selected tool
+    /// builds from source.
+    #[serde(default)]
+    pub build_requires: Vec<String>,
 }
 
 /// A template variable as written in `[vars]`: either a plain default value
@@ -150,6 +173,9 @@ pub struct ToolDef {
     /// Version pin; see [`Pin`]. Empty means the newest stable release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Where versions of `repo` come from: `releases` or `tags`.
+    #[serde(default, skip_serializing_if = "VersionSource::is_releases")]
+    pub versions: VersionSource,
     /// crates.io crate name, enabling source builds.
     #[serde(rename = "crate", skip_serializing_if = "Option::is_none")]
     pub crate_name: Option<String>,
@@ -180,6 +206,10 @@ pub struct ToolDef {
     /// Command run after a successful install of any kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_install: Option<String>,
+    /// Command run at the end of every apply and update while the tool is
+    /// selected and installed, whether or not anything changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_apply: Option<String>,
     /// Other tools this one needs installed first (an npm package needs `node`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
@@ -210,12 +240,14 @@ impl ToolDef {
     /// A short hash of the recipe, so a change to how a tool is installed
     /// triggers a reinstall even when the version didn't change.
     pub fn fingerprint(&self) -> String {
-        // The description, category, and pin don't change how a version is
-        // installed; a pin change is caught by comparing resolved versions instead.
+        // The description, category, pin, and post_apply don't change how a
+        // version is installed; a pin change is caught by comparing resolved
+        // versions instead.
         let recipe = ToolDef {
             description: None,
             category: None,
             pin: None,
+            post_apply: None,
             ..self.clone()
         };
         let serialized = serde_json::to_vec(&recipe).unwrap_or_default();
@@ -566,6 +598,15 @@ impl Workspace {
         Ok(workspace)
     }
 
+    /// Canonical paths of every content repo checkout on disk.
+    pub fn present_root_paths(&self) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .filter(|root| root.present)
+            .filter_map(|root| root.path.canonicalize().ok())
+            .collect()
+    }
+
     pub fn main_root(&self) -> &SourceRoot {
         &self.roots[0]
     }
@@ -632,6 +673,13 @@ impl Workspace {
                 }
                 Some(ToolKind::Npm | ToolKind::Uv) => {}
             }
+            if tool.versions == VersionSource::Tags
+                && (tool.repo.is_none() || tool.kind() != Some(ToolKind::Script))
+            {
+                problems.push(format!(
+                    "{origin}: tools.{name}.versions: `tags` needs `kind = \"script\"` and a `repo`"
+                ));
+            }
             if let Some(repo) = &tool.repo
                 && !is_valid_repo_slug(repo)
             {
@@ -680,6 +728,15 @@ impl Workspace {
                         ));
                     }
                 }
+            }
+        }
+
+        for name in &config.settings.build_requires {
+            if !config.tools.contains_key(name) {
+                problems.push(format!(
+                    "{}: settings.build_requires: unknown tool `{name}`",
+                    REPO_CONFIG_FILE
+                ));
             }
         }
 
@@ -761,27 +818,6 @@ impl Workspace {
             ));
         }
 
-        // Selected tools must have an asset for this platform when installed prebuilt.
-        if problems.is_empty()
-            && let Ok(selection) = crate::selection::Selection::compute(self)
-        {
-            let build = self.build_mode();
-            for name in &selection.tools {
-                let tool = &config.tools[name];
-                let builds_from_source = build == BuildMode::Source && tool.crate_name.is_some();
-                if tool.kind() == Some(ToolKind::Github)
-                    && !builds_from_source
-                    && tool.asset_for(&self.platform).is_none()
-                {
-                    problems.push(format!(
-                        "{}: tools.{name}.assets: no entry for {} (tried {})",
-                        self.origin_of_tool(name),
-                        self.platform.asset_keys()[0],
-                        self.platform.asset_keys().join(", ")
-                    ));
-                }
-            }
-        }
         problems
     }
 }
@@ -1054,19 +1090,48 @@ tools = ["ccstatusline"]
             error.contains("tools.ripgrep.pin: `*` is only allowed at the end"),
             "{error}"
         );
-        // Missing-asset checks run once references are clean.
+        // A tool with no asset for this platform is left out of the
+        // selection (see selection.rs), not rejected here.
         let only_asset = SAMPLE.replace("assets.linux-x86_64", "assets.linux-aarch64");
         let host = HostConfig {
             presets: vec!["base".into()],
             ..HostConfig::default()
         };
-        let error = workspace_with(home.path(), &only_asset, host)
+        assert!(workspace_with(home.path(), &only_asset, host).is_ok());
+    }
+
+    #[test]
+    fn build_requires_must_name_known_tools() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replacen(
+            "presets = [\"base\"]\n",
+            "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+            1,
+        );
+        let error = workspace_with(home.path(), &repo, HostConfig::default())
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("tools.ripgrep.assets: no entry for linux-x86_64"),
+            error.contains("settings.build_requires: unknown tool `rustup`"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn tag_versions_need_a_script_tool_with_a_repo() {
+        let home = tempfile::tempdir().unwrap();
+        let on_github = SAMPLE.replace("pin = \"14\"", "pin = \"14\"\nversions = \"tags\"");
+        let error = workspace_with(home.path(), &on_github, HostConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("tools.ripgrep.versions: `tags` needs `kind = \"script\"` and a `repo`"),
+            "{error}"
+        );
+        let script = format!(
+            "{SAMPLE}\n[tools.plugin]\nkind = \"script\"\nrepo = \"owner/plugin\"\nversions = \"tags\"\ninstall = \"true\"\n"
+        );
+        assert!(workspace_with(home.path(), &script, HostConfig::default()).is_ok());
     }
 
     #[test]

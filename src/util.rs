@@ -179,9 +179,83 @@ pub fn home_path(path: &str, home: &Path) -> PathBuf {
     home.join(expand_tilde(path, home))
 }
 
+/// The root that `link`'s target lies inside, if any. `target` is what the
+/// link holds (`read_link`); a relative one resolves against the link's
+/// directory. The target needn't exist: it's resolved lexically, and through
+/// the filesystem too when it does exist, so a link through a symlinked
+/// directory still matches. `roots` should be canonical paths.
+pub fn link_points_into<'a>(
+    link: &Path,
+    target: &Path,
+    roots: &'a [PathBuf],
+) -> Option<&'a PathBuf> {
+    let absolute = match link.parent() {
+        Some(parent) if target.is_relative() => parent
+            .canonicalize()
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(target),
+        _ => target.to_path_buf(),
+    };
+    let lexical = normalize_lexically(&absolute);
+    let resolved = canonicalize_existing_prefix(&lexical);
+    roots.iter().find(|root| {
+        lexical.starts_with(root) || resolved.as_ref().is_some_and(|path| path.starts_with(root))
+    })
+}
+
+/// Drops `.` and folds `..` into its parent without touching the filesystem.
+/// Canonicalizes the longest existing ancestor of `path` and appends the rest,
+/// so a dangling path reached through a symlinked directory still resolves.
+fn canonicalize_existing_prefix(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(canonical) = existing.canonicalize() {
+            return Some(
+                rest.iter()
+                    .rev()
+                    .fold(canonical, |joined, part| joined.join(part)),
+            );
+        }
+        rest.push(existing.file_name()?);
+        existing = existing.parent()?;
+    }
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_links_through_a_symlinked_repo_path_point_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("data/dotfiles");
+        std::fs::create_dir_all(&real).unwrap();
+        let alias = dir.path().join("dotfiles");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let roots = vec![real.canonicalize().unwrap()];
+        let link = dir.path().join("bat");
+        let target = alias.join("bin/.local/bin/bat");
+        assert_eq!(link_points_into(&link, &target, &roots), Some(&roots[0]));
+        let outside = dir.path().join("elsewhere/bat");
+        assert_eq!(link_points_into(&link, &outside, &roots), None);
+    }
 
     #[test]
     fn civil_dates_match_known_values() {

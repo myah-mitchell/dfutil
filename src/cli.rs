@@ -412,10 +412,16 @@ pub fn run(cli: Cli) -> Result<i32> {
                     || deploy_items
                         .iter()
                         .any(|item| item.change != deploy::Change::Unchanged);
-                output.print_json(
-                    json!({ "changed": changed, "tools": plan.rows, "dotfiles": deploy_items }),
-                );
+                output.print_json(json!({
+                    "changed": changed,
+                    "tools": plan.rows,
+                    "dotfiles": deploy_items,
+                    "notes": session.workspace.notes,
+                }));
             } else {
+                for note in &session.workspace.notes {
+                    println!("note: {note}");
+                }
                 print!("{}", plan_text(&plan));
                 print!("{}", deploy_text(&deploy_items, true));
             }
@@ -424,6 +430,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         Command::Apply(args) => {
             let options = args.options();
             if !cli.yes {
+                let _locks = session.lock()?;
                 let plan = session.plan(&options, false)?;
                 if !plan.has_changes() && !output.json && args.only.is_some() {
                     println!("nothing to do");
@@ -455,6 +462,7 @@ pub fn run(cli: Cli) -> Result<i32> {
                     Some(tools.iter().cloned().collect())
                 },
             };
+            let _locks = session.lock()?;
             let plan = session.plan(&options, false)?;
             if !confirm(&plan_text(&plan))? {
                 return Ok(1);

@@ -230,12 +230,17 @@ pub fn select<'a, T>(
         Pin::Prefix(prefix) => usable_items
             .filter(|item| candidate(item).tag.starts_with(prefix.as_str()))
             .enumerate()
-            // Newest by publication time; ties and missing times fall back to provider order.
+            // Newest by publication time, then by version (git tags carry no
+            // time), then provider order.
             .max_by(|(left_index, left), (right_index, right)| {
                 let left_time = candidate(left).published_at.as_deref().unwrap_or("");
                 let right_time = candidate(right).published_at.as_deref().unwrap_or("");
                 left_time
                     .cmp(right_time)
+                    .then_with(|| {
+                        Version::parse(&candidate(left).tag)
+                            .cmp(&Version::parse(&candidate(right).tag))
+                    })
                     .then_with(|| right_index.cmp(left_index))
             })
             .map(|(_, item)| item),
@@ -383,6 +388,19 @@ mod tests {
             pick("fork-ea-v0.46.7-*", &releases),
             Some("fork-ea-v0.46.7-261103")
         );
+    }
+
+    #[test]
+    fn prefix_pins_over_undated_tags_take_the_highest_version() {
+        let tags: Vec<Candidate> = ["v0.9.0", "v0.10.0", "v0.2.0"]
+            .into_iter()
+            .map(|tag| Candidate {
+                tag: tag.into(),
+                prerelease: false,
+                published_at: None,
+            })
+            .collect();
+        assert_eq!(pick("v0.*", &tags), Some("v0.10.0"));
     }
 
     #[test]

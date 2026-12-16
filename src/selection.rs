@@ -1,7 +1,7 @@
 //! Turns a host's presets, extra tools, and exclusions into the effective set
 //! of tools, packages, and shells for this platform.
 
-use crate::config::{BuildMode, PresetDef, Workspace};
+use crate::config::{BuildMode, PresetDef, ToolDef, ToolKind, Workspace};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +14,11 @@ pub struct Selection {
     pub shells: BTreeSet<String>,
     /// Why each tool is selected: preset names, `host`, or `required by <tool>`.
     pub reasons: BTreeMap<String, Vec<String>>,
-    /// Selected tools and packages left out because their `when` doesn't match.
+    /// Selected tools and packages left out because their `when` doesn't
+    /// match, or because a release tool has no asset for this platform.
     pub skipped_for_platform: Vec<String>,
+    /// Warnings for the user: selected tools left out for a missing asset.
+    pub notes: Vec<String>,
 }
 
 impl Selection {
@@ -48,35 +51,43 @@ impl Selection {
         }
 
         // Pull in requirements transitively (an npm tool needs node).
-        let mut queue: Vec<String> = selection.tools.iter().cloned().collect();
-        while let Some(tool_name) = queue.pop() {
-            let Some(tool) = config.tools.get(&tool_name) else {
-                continue;
-            };
-            for required in &tool.requires {
-                if selection.tools.insert(required.clone()) {
-                    queue.push(required.clone());
+        let initial: Vec<String> = selection.tools.iter().cloned().collect();
+        selection.add_requirements(workspace, initial);
+        let build = effective_build_mode(workspace);
+        let mut skipped = Vec::new();
+        let mut notes = Vec::new();
+        selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
+
+        // Tools every source build needs (a Rust toolchain) join only when
+        // something selected actually builds from source.
+        let needs_build_tools = selection.tools.iter().any(|name| {
+            config
+                .tools
+                .get(name)
+                .is_some_and(|tool| builds_from_source(tool, build))
+        });
+        if needs_build_tools {
+            let mut added = Vec::new();
+            for name in &config.settings.build_requires {
+                if host.exclude_tools.contains(name) {
+                    continue;
+                }
+                if selection.tools.insert(name.clone()) {
+                    added.push(name.clone());
                 }
                 selection
                     .reasons
-                    .entry(required.clone())
+                    .entry(name.clone())
                     .or_default()
-                    .push(format!("required by {tool_name}"));
+                    .push("needed for source builds".into());
             }
+            selection.add_requirements(workspace, added);
+            selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
         }
 
+        selection.drop_unmet_requirements(workspace, &mut skipped, &mut notes);
+
         let platform = &workspace.platform;
-        let mut skipped = Vec::new();
-        selection.tools.retain(|name| {
-            let keep = config
-                .tools
-                .get(name)
-                .is_some_and(|tool| tool.when.matches(platform));
-            if !keep {
-                skipped.push(format!("tool {name}"));
-            }
-            keep
-        });
         selection.packages.retain(|name| {
             let keep = config
                 .packages
@@ -91,6 +102,7 @@ impl Selection {
             .reasons
             .retain(|name, _| selection.tools.contains(name));
         selection.skipped_for_platform = skipped;
+        selection.notes = notes;
 
         selection
             .shells
@@ -99,6 +111,118 @@ impl Selection {
             selection.shells.insert("zsh".into());
         }
         Ok(selection)
+    }
+
+    /// Adds what the queued tools `require`, transitively.
+    fn add_requirements(&mut self, workspace: &Workspace, mut queue: Vec<String>) {
+        while let Some(tool_name) = queue.pop() {
+            let Some(tool) = workspace.config.tools.get(&tool_name) else {
+                continue;
+            };
+            for required in &tool.requires {
+                if self.tools.insert(required.clone()) {
+                    queue.push(required.clone());
+                }
+                self.reasons
+                    .entry(required.clone())
+                    .or_default()
+                    .push(format!("required by {tool_name}"));
+            }
+        }
+    }
+
+    /// Drops tools that require a tool no longer selected (one skipped for
+    /// this platform, say), repeating until nothing more drops, then drops
+    /// requirements nothing selected needs any more.
+    fn drop_unmet_requirements(
+        &mut self,
+        workspace: &Workspace,
+        skipped: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        let tools = &workspace.config.tools;
+        loop {
+            let unmet: Vec<(String, String)> = self
+                .tools
+                .iter()
+                .filter_map(|name| {
+                    let tool = tools.get(name)?;
+                    let missing = tool
+                        .requires
+                        .iter()
+                        .find(|required| !self.tools.contains(*required))?;
+                    Some((name.clone(), missing.clone()))
+                })
+                .collect();
+            if unmet.is_empty() {
+                break;
+            }
+            for (name, missing) in unmet {
+                self.tools.remove(&name);
+                skipped.push(format!("tool {name}"));
+                notes.push(format!(
+                    "skipping {name}: it requires {missing}, which isn't selected here"
+                ));
+            }
+        }
+        // A tool selected only because something now dropped required it.
+        loop {
+            let orphaned: Vec<String> = self
+                .tools
+                .iter()
+                .filter(|name| {
+                    let reasons = self.reasons.get(*name).map(Vec::as_slice).unwrap_or(&[]);
+                    !reasons.is_empty()
+                        && reasons.iter().all(|reason| {
+                            reason
+                                .strip_prefix("required by ")
+                                .is_some_and(|by| !self.tools.contains(by))
+                        })
+                })
+                .cloned()
+                .collect();
+            if orphaned.is_empty() {
+                break;
+            }
+            for name in orphaned {
+                self.tools.remove(&name);
+            }
+        }
+    }
+
+    /// Drops tools whose `when` doesn't match this platform, and release
+    /// tools with nothing to download here unless they build from source.
+    fn retain_platform_tools(
+        &mut self,
+        workspace: &Workspace,
+        build: BuildMode,
+        skipped: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        let platform = &workspace.platform;
+        self.tools.retain(|name| {
+            let Some(tool) = workspace.config.tools.get(name) else {
+                return false;
+            };
+            if !tool.when.matches(platform) {
+                skipped.push(format!("tool {name}"));
+                return false;
+            }
+            if tool.kind() == Some(ToolKind::Github)
+                && !builds_from_source(tool, build)
+                && tool.asset_for(platform).is_none()
+            {
+                skipped.push(format!("tool {name}"));
+                notes.push(format!(
+                    "skipping {name}: no release asset for {}-{} (tried {})",
+                    platform.os,
+                    platform.arch,
+                    platform.asset_keys().join(", ")
+                ));
+                return false;
+            }
+            true
+        });
     }
 
     fn add_tool(&mut self, tool: &str, reason: &str) {
@@ -170,6 +294,13 @@ pub fn find_preset_cycle(presets: &BTreeMap<String, PresetDef>) -> Option<Vec<St
         .find_map(|name| walk(name, presets, &mut Vec::new(), &mut done))
 }
 
+/// Whether `tool` builds from source under `build`: a cargo tool always, a
+/// release tool with a `crate` under the source build mode.
+pub fn builds_from_source(tool: &ToolDef, build: BuildMode) -> bool {
+    tool.kind() == Some(ToolKind::Cargo)
+        || (build == BuildMode::Source && tool.crate_name.is_some())
+}
+
 /// Build mode: the host's choice, else `source` if any selected preset asks
 /// for it, else the repo default, else prebuilt.
 pub fn effective_build_mode(workspace: &Workspace) -> BuildMode {
@@ -227,6 +358,105 @@ mod tests {
         assert!(selection.tools.is_empty());
         assert!(!selection.packages.contains("wsl-only"));
         assert_eq!(selection.skipped_for_platform, ["package wsl-only"]);
+    }
+
+    #[test]
+    fn release_tools_without_an_asset_are_skipped_with_a_note() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replace("assets.linux-x86_64", "assets.linux-aarch64");
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host.clone()).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.is_empty());
+        assert_eq!(selection.skipped_for_platform, ["tool ripgrep"]);
+        assert_eq!(selection.notes.len(), 1);
+        assert!(
+            selection.notes[0].contains("skipping ripgrep: no release asset for linux-x86_64"),
+            "{:?}",
+            selection.notes
+        );
+
+        // Building from source needs no asset, so the tool stays.
+        let host = HostConfig {
+            build: Some(BuildMode::Source),
+            ..host
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(selection.notes.is_empty());
+    }
+
+    #[test]
+    fn tools_requiring_a_skipped_tool_drop_out_too() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replace("assets.linux = ", "assets.linux-aarch64 = ");
+        let host = HostConfig {
+            presets: vec!["claude".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("node"));
+        assert!(!selection.tools.contains("ccstatusline"));
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(
+            selection
+                .notes
+                .iter()
+                .any(|note| note.contains("skipping ccstatusline: it requires node")),
+            "{:?}",
+            selection.notes
+        );
+    }
+
+    #[test]
+    fn excluded_build_requires_stay_out() {
+        let home = tempfile::tempdir().unwrap();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            build: Some(BuildMode::Source),
+            exclude_tools: vec!["rustup".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &with_build_requires(), host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("rustup"));
+        assert!(selection.tools.contains("ripgrep"));
+    }
+
+    /// SAMPLE with a `rustup` script tool listed in `settings.build_requires`.
+    fn with_build_requires() -> String {
+        SAMPLE.replacen(
+            "presets = [\"base\"]\n",
+            "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+            1,
+        ) + "\n[tools.rustup]\nkind = \"script\"\ninstall = \"true\"\n"
+    }
+
+    #[test]
+    fn build_requires_join_only_when_something_builds_from_source() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = with_build_requires();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host.clone()).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.tools.contains("rustup"));
+
+        let host = HostConfig {
+            build: Some(BuildMode::Source),
+            ..host
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.contains("rustup"));
+        assert_eq!(selection.reasons["rustup"], ["needed for source builds"]);
     }
 
     #[test]

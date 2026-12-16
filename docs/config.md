@@ -23,7 +23,7 @@ A content repo is a git repo with a `dfutil.toml` at its root, a `palettes/` dir
 
 Where both set something, the host wins: `host.toml`'s `palette`, `scope`, `build`, and `vars` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
 
-Config load fails on any unknown key, unknown reference (a preset naming a tool that doesn't exist, say), bad pin, or tool with no asset for the current platform. Each error names the file and key. Run `dfutil config validate` after editing.
+Config load fails on any unknown key, unknown reference (a preset naming a tool that doesn't exist, say), or bad pin. Each error names the file and key. Run `dfutil config validate` after editing.
 
 ## host.toml
 
@@ -70,9 +70,12 @@ pull = "rebase"     # or "ff-only"
 cache_ttl = 3600    # seconds a version lookup stays cached
 scope = "user"
 build = "prebuilt"
+build_requires = ["rustup"]  # tools every source build needs
 ```
 
 Shell names are `zsh`, `bash`, and `nushell`. Presets can add more shells.
+
+`build_requires` names tools that source builds need, such as a Rust toolchain. They're selected, with the reason *needed for source builds*, only when a selected tool builds from source: a `kind = "cargo"` tool, or a tool with a `crate` under `build = "source"`. They install before those builds, and a failed one skips them. A host that excludes one, say to use a system toolchain, doesn't get it. A prebuilt host never gets them.
 
 ## tools
 
@@ -99,12 +102,14 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 | `crate` | crates.io crate. With `build = "source"`, the tool is built with `cargo install --locked` |
 | `package` | npm or PyPI package name, when it differs from the tool name |
 | `pin` | See [Version pins](#version-pins) |
+| `versions` | Where a script tool with a `repo` finds versions: `releases` (the default) or `tags`, for repos that tag versions without publishing releases |
 | `assets.<key>` | Release asset glob for a platform. Keys are `<os>-<arch>` (`linux-x86_64`, `linux-aarch64`), then `<os>` (`linux`), then `any`, tried in that order |
 | `bins` | Binaries to link into the bin directory: `name` finds a file of that name in the release; `name=path/in/archive` names it exactly. Defaults to one binary named after the tool |
 | `links` | Other files to link, as `"<path under the prefix>" = "<path in the release>"`. A tool with `links` and no `bins` links no binary |
 | `init.<shell>` | A command whose output is the tool's shell init script, such as `"starship init zsh"` |
-| `requires` | Tools that must be installed first. An npm tool requires `node` |
+| `requires` | Tools that must be installed first, selected on every host that selects this tool. An npm tool requires `node` |
 | `post_install` | A command run with `sh -c` after every install |
+| `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, after dotfiles are deployed, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
 | `when` | Restricts the tool to a platform: `os`, `arch`, and `wsl = true` or `false` |
 | `install`, `version`, `uninstall` | Commands for `kind = "script"` |
 
@@ -116,12 +121,12 @@ GitHub limits unauthenticated API calls to 60 an hour. dfutil uses `GITHUB_TOKEN
 
 ### Script tools
 
-A script tool runs `install` with `sh -c` from the repo root, then runs `version` and takes the first version-looking string from its output. The commands get these environment variables, and so does any tool's `post_install` command:
+A script tool runs `install` with `sh -c` from the repo root, then runs `version` and takes the first version-looking string from its output. The commands get these environment variables, and so do any tool's `post_install` and `post_apply` commands:
 
 | Variable | Value |
 | --- | --- |
 | `DFUTIL_TOOL` | The tool name |
-| `DFUTIL_VERSION` | The resolved version, when there is one |
+| `DFUTIL_VERSION` | The resolved version, when there is one. `post_apply` gets the installed version, which for a script tool with a `version` command is what that command printed rather than the tag |
 | `DFUTIL_PREFIX`, `DFUTIL_BIN_DIR` | The install prefix and its bin directory |
 | `DFUTIL_TOOL_DIR` | A directory the script may install into |
 | `DFUTIL_REPO` | The main content repo |
@@ -133,9 +138,24 @@ A tool's `init` commands and a script tool's `uninstall` command run with the sa
 
 Only `bins` entries in `name=path` form are linked for a script tool, with the path relative to `DFUTIL_TOOL_DIR`. A script that puts its own launcher on `PATH`, like Claude Code's installer, needs no `bins`.
 
+A script tool with a `repo` resolves its `pin` against the repo's GitHub releases and passes the result as `DFUTIL_VERSION`, so a new upstream release shows up in `dfutil plan`. With `versions = "tags"` it resolves against the repo's git tags instead, for projects that tag versions but publish no releases. Tags that parse as a semver prerelease (`0.8.0-alpha1`) count as prereleases. A pin that matches no tag is an error. dfutil reads at most the first 1000 tags. A prefix pin picks the highest version among matching tags, since tags carry no date.
+
+```toml
+[tools.zsh-autosuggestions]
+kind = "script"
+repo = "zsh-users/zsh-autosuggestions"
+versions = "tags"
+pin = "v0.7.1"
+install = "sh scripts/install-zsh-plugin.sh zsh-autosuggestions zsh-users/zsh-autosuggestions \"$DFUTIL_VERSION\""
+```
+
+### Platforms without a release asset
+
+A selected `github` tool with no asset glob for this platform is skipped, not installed, and every command prints a note naming it and the asset keys it tried. Under `build = "source"` a tool with a `crate` is built instead. A `when` table keeps a tool out of the selection on other platforms silently, so use one when the tool doesn't belong there at all.
+
 ### Files dfutil won't overwrite
 
-A link is only created or replaced when the path is empty or already a link into dfutil's tools directory. A real file or someone else's link in the way fails that tool's install, so a system binary is never replaced.
+A link is only created or replaced when the path is empty, a link into dfutil's tools directory, or a link into a content repo checkout, such as one left by linking the same dotfiles by hand or with another installer. A real file or any other link in the way fails that tool's install, so a system binary is never replaced.
 
 ## Version pins
 
@@ -162,7 +182,7 @@ shells = []
 build = "source"  # optional: a preset can ask for source builds
 ```
 
-A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`. `dfutil status` shows why each tool is selected.
+A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
 
 ## packages
 
@@ -174,7 +194,7 @@ description = "Zellij config and layouts"
 when = { wsl = false }
 ```
 
-Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. Links dfutil made earlier whose source file is gone are removed on the next deploy.
+Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
 ## Templates and variables
 

@@ -9,7 +9,7 @@
 pub mod archive;
 pub mod init;
 
-use crate::config::{BuildMode, ToolDef, ToolKind};
+use crate::config::{BuildMode, ToolDef, ToolKind, VersionSource};
 use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::remote::{
@@ -143,13 +143,20 @@ pub fn resolve(
             })
         }
         ToolKind::Script => {
-            let version = match &tool.repo {
-                Some(repo) => {
+            let version = match (&tool.repo, tool.versions) {
+                (Some(repo), VersionSource::Releases) => {
                     let releases = remote.github_releases(repo)?;
                     select(&pin, &releases, |release| &release.candidate, |_| true)
                         .map(|release| release.candidate.tag.clone())
                 }
-                None => None,
+                (Some(repo), VersionSource::Tags) => {
+                    let tags = remote.github_tags(repo)?;
+                    let tag = select(&pin, &tags, |tag| tag, |_| true)
+                        .map(|tag| tag.tag.clone())
+                        .with_context(|| format!("no tag of {repo} matches pin `{pin}`"))?;
+                    Some(tag)
+                }
+                (None, _) => None,
             };
             Ok(Resolved {
                 method: Method::Script,
@@ -185,6 +192,9 @@ pub struct InstallContext<'a> {
     pub platform: &'a Platform,
     /// Main content repo, the working directory for script and post-install commands.
     pub repo_root: &'a Path,
+    /// Canonical paths of every content repo checkout. A link into one of
+    /// them may be replaced (see [`place_link`]).
+    pub repo_roots: &'a [PathBuf],
     /// Receives progress lines.
     pub log: &'a (dyn Fn(String) + Sync),
 }
@@ -273,8 +283,33 @@ pub fn post_install(
     };
     (context.log)(format!("{name}: running post_install"));
     let tool_dir = context.paths.tools_dir.join(name);
-    run_shell(context, name, command, resolved, &tool_dir)
-        .with_context(|| format!("{name}: post_install failed"))?;
+    run_shell(
+        context,
+        name,
+        command,
+        resolved.version.as_deref(),
+        &tool_dir,
+    )
+    .with_context(|| format!("{name}: post_install failed"))?;
+    Ok(())
+}
+
+/// Runs a tool's `post_apply` command, when it has one. Unlike
+/// `post_install`, it runs on every apply for an installed tool, so it suits
+/// upkeep the tool needs between installs. `version` is the installed one.
+pub fn post_apply(
+    context: &InstallContext,
+    name: &str,
+    tool: &ToolDef,
+    version: &str,
+) -> Result<()> {
+    let Some(command) = &tool.post_apply else {
+        return Ok(());
+    };
+    (context.log)(format!("{name}: running post_apply"));
+    let tool_dir = context.paths.tools_dir.join(name);
+    run_shell(context, name, command, Some(version), &tool_dir)
+        .with_context(|| format!("{name}: post_apply failed"))?;
     Ok(())
 }
 
@@ -337,7 +372,7 @@ fn install_prebuilt(
 
     let final_dir = tool_dir.join(version_dir_name(&version));
     commit_directory(&root, &final_dir)?;
-    let links = create_links(context.paths, tool_dir, &final_dir, &relative_files)?;
+    let links = create_links(context, tool_dir, &final_dir, &relative_files)?;
     Ok((
         InstalledVersion {
             version,
@@ -463,32 +498,63 @@ fn commit_directory(staged: &Path, final_dir: &Path) -> Result<()> {
 
 /// Creates `<prefix>/<link>` -> `<final_dir>/<file>` for each entry.
 fn create_links(
-    paths: &Paths,
+    context: &InstallContext,
     tool_dir: &Path,
     final_dir: &Path,
     files: &[(PathBuf, PathBuf)],
 ) -> Result<Vec<PathBuf>> {
     let mut links = Vec::new();
     for (link, file) in files {
-        let link_path = paths.prefix.join(link);
+        let link_path = context.paths.prefix.join(link);
         let target = final_dir.join(file);
-        place_link(&link_path, &target, tool_dir)?;
+        link_tool_file(context, &link_path, &target, tool_dir)?;
         links.push(link_path);
     }
     Ok(links)
 }
 
+/// [`place_link`] with the install's repo roots, logging a replaced link.
+fn link_tool_file(
+    context: &InstallContext,
+    link_path: &Path,
+    target: &Path,
+    tool_dir: &Path,
+) -> Result<()> {
+    if let Some(root) = place_link(link_path, target, tool_dir, context.repo_roots)? {
+        (context.log)(format!(
+            "replaced {}, a link into {}",
+            link_path.display(),
+            root.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Points `link_path` at `target`, replacing only a link dfutil owns (one
-/// pointing into `tool_dir`). Anything else in the way is an error, so a
-/// system binary or a user's own file is never overwritten.
-pub fn place_link(link_path: &Path, target: &Path, tool_dir: &Path) -> Result<()> {
+/// pointing into `tool_dir`) or a link into one of `repo_roots`, such as one
+/// left by linking the same dotfiles another way. Anything else in the way
+/// is an error, so a system binary or a user's own file is never
+/// overwritten. Returns the repo root when it replaced a link into one.
+pub fn place_link(
+    link_path: &Path,
+    target: &Path,
+    tool_dir: &Path,
+    repo_roots: &[PathBuf],
+) -> Result<Option<PathBuf>> {
     if let Some(parent) = link_path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
+    let mut replaced_root = None;
     match std::fs::read_link(link_path) {
-        Ok(existing) if existing == target => return Ok(()),
+        Ok(existing) if existing == target => return Ok(None),
         Ok(existing) if existing.starts_with(tool_dir) => {
+            std::fs::remove_file(link_path)?;
+        }
+        Ok(existing)
+            if let Some(root) = crate::util::link_points_into(link_path, &existing, repo_roots) =>
+        {
+            replaced_root = Some(root.clone());
             std::fs::remove_file(link_path)?;
         }
         Ok(existing) => bail!(
@@ -503,7 +569,8 @@ pub fn place_link(link_path: &Path, target: &Path, tool_dir: &Path) -> Result<()
         Err(_) => {}
     }
     std::os::unix::fs::symlink(target, link_path)
-        .with_context(|| format!("linking {} -> {}", link_path.display(), target.display()))
+        .with_context(|| format!("linking {} -> {}", link_path.display(), target.display()))?;
+    Ok(replaced_root)
 }
 
 /// Removes `link` if it's a symlink into `tool_dir`.
@@ -555,7 +622,7 @@ fn install_cargo(
     let final_dir = tool_dir.join(version_dir_name(&format!("cargo-{version}")));
     let staged = staging.keep();
     commit_directory(&staged, &final_dir)?;
-    let links = create_links(context.paths, tool_dir, &final_dir, &files)?;
+    let links = create_links(context, tool_dir, &final_dir, &files)?;
     Ok(InstalledVersion {
         version,
         install_dir: Some(final_dir),
@@ -598,7 +665,7 @@ fn install_npm(
     }
     let final_dir = tool_dir.join(version_dir_name(&version));
     commit_directory(&staged, &final_dir)?;
-    let links = create_links(context.paths, tool_dir, &final_dir, &files)?;
+    let links = create_links(context, tool_dir, &final_dir, &files)?;
     Ok(InstalledVersion {
         version,
         install_dir: Some(final_dir),
@@ -661,7 +728,7 @@ fn install_uv(
         files.push((file.clone(), file));
     }
     std::fs::remove_dir_all(&aside).ok();
-    let links = create_links(context.paths, tool_dir, &final_dir, &files)?;
+    let links = create_links(context, tool_dir, &final_dir, &files)?;
     Ok(InstalledVersion {
         version,
         install_dir: Some(final_dir),
@@ -681,12 +748,24 @@ fn install_script(
         .as_deref()
         .with_context(|| format!("{name}: script tools need `install`"))?;
     (context.log)(format!("{name}: running install script"));
-    run_shell(context, name, command, resolved, tool_dir)
-        .with_context(|| format!("{name}: install script failed"))?;
+    run_shell(
+        context,
+        name,
+        command,
+        resolved.version.as_deref(),
+        tool_dir,
+    )
+    .with_context(|| format!("{name}: install script failed"))?;
     let version = match &tool.version_command {
         Some(version_command) => {
-            let output = run_shell(context, name, version_command, resolved, tool_dir)
-                .with_context(|| format!("{name}: version command failed"))?;
+            let output = run_shell(
+                context,
+                name,
+                version_command,
+                resolved.version.as_deref(),
+                tool_dir,
+            )
+            .with_context(|| format!("{name}: version command failed"))?;
             version_from_output(&output).unwrap_or_else(|| output.trim().to_string())
         }
         None => resolved
@@ -700,7 +779,7 @@ fn install_script(
         if let Some(path) = path {
             let target = tool_dir.join(path);
             let link_path = context.paths.bin_dir.join(&link_name);
-            place_link(&link_path, &target, tool_dir)?;
+            link_tool_file(context, &link_path, &target, tool_dir)?;
             links.push(link_path);
         }
     }
@@ -741,17 +820,14 @@ fn run_shell(
     context: &InstallContext,
     name: &str,
     command: &str,
-    resolved: &Resolved,
+    version: Option<&str>,
     tool_dir: &Path,
 ) -> Result<String> {
     let mut process = shell(context.paths, command);
     process
         .current_dir(context.repo_root)
         .env("DFUTIL_TOOL", name)
-        .env(
-            "DFUTIL_VERSION",
-            resolved.version.clone().unwrap_or_default(),
-        )
+        .env("DFUTIL_VERSION", version.unwrap_or_default())
         .env("DFUTIL_PREFIX", &context.paths.prefix)
         .env("DFUTIL_BIN_DIR", &context.paths.bin_dir)
         .env("DFUTIL_TOOL_DIR", tool_dir)
@@ -827,7 +903,7 @@ pub fn rollback(paths: &Paths, name: &str, record: &ToolRecord) -> Result<ToolRe
         };
         let previous_target = previous_dir.join(relative);
         if previous_target.exists() {
-            place_link(link, &previous_target, &tool_dir)?;
+            place_link(link, &previous_target, &tool_dir, &[])?;
             links.push(link.clone());
         } else {
             remove_owned_link(link, &tool_dir);
@@ -863,6 +939,42 @@ mod tests {
         let (paths, _) = context_parts(home.path());
         let output = shell(&paths, "printf %s \"$HOME\"").output().unwrap();
         assert_eq!(output.stdout, home.path().as_os_str().as_encoded_bytes());
+    }
+
+    #[test]
+    fn script_tools_resolve_pins_against_git_tags() {
+        let home = tempfile::tempdir().unwrap();
+        let (paths, remote) = context_parts(home.path());
+        std::fs::create_dir_all(paths.cache_dir.join("github-tags/owner__plugin")).unwrap();
+        std::fs::write(
+            paths.cache_dir.join("github-tags/owner__plugin/1.json"),
+            r#"[{"name":"0.8.0-alpha1-pre-redrawhook"},{"name":"0.8.0"},{"name":"0.7.1"}]"#,
+        )
+        .unwrap();
+        let platform = crate::config::tests::linux();
+        let resolve_with = |pin: &str| {
+            let definition = tool(&format!(
+                "kind = \"script\"\nrepo = \"owner/plugin\"\nversions = \"tags\"\npin = \"{pin}\"\ninstall = \"true\"\n"
+            ));
+            resolve(
+                &remote,
+                &platform,
+                "plugin",
+                &definition,
+                BuildMode::Prebuilt,
+            )
+        };
+        // The newest stable tag, skipping the pre-release one listed first.
+        assert_eq!(resolve_with("").unwrap().version.as_deref(), Some("0.8.0"));
+        assert_eq!(
+            resolve_with("0.7.1").unwrap().version.as_deref(),
+            Some("0.7.1")
+        );
+        let error = format!("{:#}", resolve_with("v9.9.9").unwrap_err());
+        assert!(
+            error.contains("no tag of owner/plugin matches pin `9.9.9`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -915,18 +1027,58 @@ mod tests {
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::write(&target, "").unwrap();
         let link = dir.path().join("bin/rg");
-        place_link(&link, &target, &tool_dir).unwrap();
+        place_link(&link, &target, &tool_dir, &[]).unwrap();
         // Re-pointing an owned link works.
         let newer = tool_dir.join("2/rg");
         std::fs::create_dir_all(newer.parent().unwrap()).unwrap();
         std::fs::write(&newer, "").unwrap();
-        place_link(&link, &newer, &tool_dir).unwrap();
+        place_link(&link, &newer, &tool_dir, &[]).unwrap();
         assert_eq!(std::fs::read_link(&link).unwrap(), newer);
         // A real file in the way is left alone.
         let foreign = dir.path().join("bin/fd");
         std::fs::write(&foreign, "user's").unwrap();
-        assert!(place_link(&foreign, &newer, &tool_dir).is_err());
+        assert!(place_link(&foreign, &newer, &tool_dir, &[]).is_err());
         assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "user's");
+    }
+
+    #[test]
+    fn links_into_a_content_repo_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool_dir = dir.path().join("tools/rg");
+        let target = tool_dir.join("1/rg");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, "").unwrap();
+        let repo = dir.path().join("dotfiles");
+        std::fs::create_dir_all(repo.join("bin")).unwrap();
+        std::fs::write(repo.join("bin/rg"), "").unwrap();
+        let roots = [repo.canonicalize().unwrap()];
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        // An absolute link, and a relative one, into the repo are replaced.
+        let absolute = bin.join("rg");
+        std::os::unix::fs::symlink(repo.join("bin/rg"), &absolute).unwrap();
+        assert_eq!(
+            place_link(&absolute, &target, &tool_dir, &roots).unwrap(),
+            Some(roots[0].clone())
+        );
+        assert_eq!(std::fs::read_link(&absolute).unwrap(), target);
+        let relative = bin.join("rg-relative");
+        std::os::unix::fs::symlink("../dotfiles/bin/gone", &relative).unwrap();
+        assert!(
+            place_link(&relative, &target, &tool_dir, &roots)
+                .unwrap()
+                .is_some()
+        );
+
+        // A link anywhere else still refuses.
+        let elsewhere = bin.join("fd");
+        std::os::unix::fs::symlink(dir.path().join("other/fd"), &elsewhere).unwrap();
+        assert!(place_link(&elsewhere, &target, &tool_dir, &roots).is_err());
+        // So does a real file inside the prefix, whatever the roots.
+        let real = bin.join("bat");
+        std::fs::write(&real, "user's").unwrap();
+        assert!(place_link(&real, &target, &tool_dir, &roots).is_err());
     }
 
     #[test]
@@ -942,6 +1094,7 @@ mod tests {
             remote: &remote,
             platform: &platform,
             repo_root: &repo_root,
+            repo_roots: &[],
             log: &log,
         };
         let definition =
