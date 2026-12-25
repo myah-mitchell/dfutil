@@ -649,6 +649,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         }
         Command::Hook(HookCommand::Install) => {
             let exe = std::env::current_exe().context("finding the dfutil executable")?;
+            let exe = session.workspace.paths.linked_exe(&exe);
             let hooks = crate::gitops::install_hooks(&session.workspace, &exe)?;
             output.done(
                 true,
