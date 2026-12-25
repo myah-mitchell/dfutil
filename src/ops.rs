@@ -4,6 +4,7 @@
 
 use crate::config::{HostConfig, Workspace};
 use crate::deploy;
+use crate::fonts;
 use crate::gitops::{self, SyncReport, SyncResult};
 use crate::plan::{self, Mode, Options, Plan};
 use crate::remote::Remote;
@@ -314,6 +315,51 @@ impl Session {
         crate::config_edit::host_set(&self.host_path, "palette", Some(name))?;
         self.reload()?;
         self.deploy(&deploy::Options::default())
+    }
+
+    /// Switches the Nerd Font: installs it, then re-renders templates. A
+    /// failed install puts `host.toml` back, so templates never name a font
+    /// that isn't there.
+    pub fn set_font(&mut self, name: &str, log: Log) -> Result<ApplyReport> {
+        let font = fonts::find(name).with_context(|| fonts::unknown(name))?;
+        let original = std::fs::read(&self.host_path)
+            .with_context(|| format!("reading {}", self.host_path.display()))?;
+        crate::config_edit::host_set(&self.host_path, "font", Some(font.name))?;
+        let result = self.install_font(log);
+        if !matches!(&result, Ok(report) if !report.failed()) {
+            crate::util::write_atomic(&self.host_path, &original)?;
+            self.reload()?;
+            return result;
+        }
+        let mut report = result?;
+        report.dotfiles = self.deploy(&deploy::Options::default())?;
+        Ok(report)
+    }
+
+    /// Installs the font `host.toml` names, selecting the font tool when no
+    /// preset does. A host that excludes it, or gets its fonts from Windows,
+    /// only gets a note.
+    fn install_font(&mut self, log: Log) -> Result<ApplyReport> {
+        self.reload()?;
+        let tool = fonts::TOOL.to_string();
+        let skipped = if self.workspace.platform.wsl {
+            Some("WSL terminals use Windows fonts, so install it on Windows".to_string())
+        } else if self.workspace.host.exclude_tools.contains(&tool) {
+            Some(format!(
+                "`{tool}` is in exclude_tools, so it wasn't installed"
+            ))
+        } else {
+            None
+        };
+        if let Some(reason) = skipped {
+            let mut notes = self.workspace.notes.clone();
+            notes.push(format!("font: {reason}"));
+            return Ok(ApplyReport {
+                notes,
+                ..ApplyReport::default()
+            });
+        }
+        self.install(&[tool], log)
     }
 
     /// Path of the host config used for scheduling and hooks.
@@ -663,5 +709,153 @@ post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
         }
         relative.push(target.strip_prefix(common).unwrap());
         relative.display().to_string()
+    }
+
+    /// Caches a nerd-fonts release at `tag` whose archives are local files,
+    /// so an offline session can install from it.
+    fn cache_font_release(home: &Path, tag: &str) {
+        use std::io::{Read, Write};
+        let dir = home.join("release").join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut assets = Vec::new();
+        let mut sums = String::new();
+        for (archive, files) in [
+            ("Hack", vec!["HackNerdFont-Regular.ttf", "LICENSE"]),
+            (
+                "Meslo",
+                vec![
+                    "MesloLGSNerdFont-Regular.ttf",
+                    "MesloLGMNerdFont-Regular.ttf",
+                ],
+            ),
+        ] {
+            let entries: Vec<(&str, &str, u32)> =
+                files.iter().map(|file| (*file, tag, 0o644)).collect();
+            let gz = crate::install::archive::tests::make_tar_gz(&dir, "plain.tar.gz", &entries);
+            let mut tar = Vec::new();
+            flate2::read::GzDecoder::new(std::fs::File::open(gz).unwrap())
+                .read_to_end(&mut tar)
+                .unwrap();
+            let path = dir.join(format!("{archive}.tar.xz"));
+            let mut encoder =
+                liblzma::write::XzEncoder::new(std::fs::File::create(&path).unwrap(), 1);
+            encoder.write_all(&tar).unwrap();
+            encoder.finish().unwrap();
+            let hash = crate::util::sha256_file(&path).unwrap();
+            sums.push_str(&format!("{hash}  {archive}.tar.xz\n"));
+            assets.push(path);
+        }
+        assets.push(dir.join("SHA-256.txt"));
+        std::fs::write(&assets[2], sums).unwrap();
+        let assets: Vec<serde_json::Value> = assets
+            .iter()
+            .map(|path| {
+                serde_json::json!({
+                    "name": path.file_name().unwrap().to_str().unwrap(),
+                    "browser_download_url": format!("file://{}", path.display()),
+                })
+            })
+            .collect();
+        let cache = crate::paths::Paths::for_home(home, crate::paths::Scope::User)
+            .cache_dir
+            .join("github");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            cache.join("ryanoasis__nerd-fonts.json"),
+            serde_json::json!([{
+                "tag_name": tag, "draft": false, "prerelease": false,
+                "published_at": "2026-01-01T00:00:00Z", "assets": assets,
+            }])
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn setting_a_font_installs_it_and_switching_replaces_it() {
+        if crate::platform::Platform::detect().wsl {
+            return; // The font tool is skipped there.
+        }
+        let (home, host) = setup();
+        let repo = home.path().join("dotfiles");
+        std::fs::write(
+            repo.join("dfutil.toml"),
+            format!("{REPO}packages = [\"term\"]\n[packages]\nterm = {{}}\n"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join("term")).unwrap();
+        cache_font_release(home.path(), "v1.0.0");
+        let quiet = |_: String| {};
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.set_font("hack", &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        let fonts = home.path().join(".local/share/fonts/nerd-font");
+        assert!(fonts.join("HackNerdFont-Regular.ttf").is_file());
+        let record = |session: &Session| session.tool_state().unwrap().tools["nerd-font"].clone();
+        assert!(record(&session).verified);
+        let config = HostConfig::load(&host).unwrap();
+        assert_eq!(config.font.as_deref(), Some("Hack"));
+        assert_eq!(config.tools, ["nerd-font"]);
+
+        // An upgrade keeps the old version, and rolling back holds the new.
+        cache_font_release(home.path(), "v1.1.0");
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(session.rollback("nerd-font").unwrap(), "v1.0.0");
+        assert_eq!(
+            std::fs::read_to_string(fonts.join("HackNerdFont-Regular.ttf")).unwrap(),
+            "v1.0.0"
+        );
+
+        // Switching ignores that hold, renders the new family, installs only
+        // the chosen family, and leaves no other font to roll back to.
+        std::fs::write(repo.join("term/.term.tmpl"), "font={{ font.mono }}\n").unwrap();
+        let report = session.set_font("MesloLGS", &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert!(fonts.join("MesloLGSNerdFont-Regular.ttf").is_file());
+        assert!(!fonts.join("MesloLGMNerdFont-Regular.ttf").exists());
+        assert!(!fonts.join("HackNerdFont-Regular.ttf").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".term")).unwrap(),
+            "font=MesloLGS Nerd Font Mono\n"
+        );
+        let switched = record(&session);
+        assert!(switched.previous.is_none());
+        let versions = std::fs::read_dir(home.path().join(".local/share/dfutil/tools/nerd-font"))
+            .unwrap()
+            .count();
+        assert_eq!(versions, 1, "the old font's versions are deleted");
+
+        // The release has no FiraCode: the config and the font stay put.
+        let report = session.set_font("FiraCode", &quiet).unwrap();
+        assert!(report.failed());
+        assert_eq!(session.workspace.font().unwrap().name, "MesloLGS");
+        assert!(fonts.join("MesloLGSNerdFont-Regular.ttf").is_file());
+        assert!(session.set_font("Comic Sans", &quiet).is_err());
+
+        // A failure after the download leaves the old font's files whole.
+        let installed = std::fs::read_link(&fonts).unwrap();
+        std::fs::remove_file(&fonts).unwrap();
+        std::fs::write(&fonts, "user's").unwrap();
+        assert!(session.set_font("Hack", &quiet).unwrap().failed());
+        assert!(installed.join("MesloLGSNerdFont-Regular.ttf").is_file());
+        assert_eq!(session.workspace.font().unwrap().name, "MesloLGS");
+        std::fs::remove_file(&fonts).unwrap();
+        std::os::unix::fs::symlink(&installed, &fonts).unwrap();
+
+        session.uninstall(&["nerd-font".into()], &quiet).unwrap();
+        assert!(std::fs::symlink_metadata(&fonts).is_err());
+
+        // An excluded font tool stays excluded; only the setting changes.
+        crate::config_edit::host_list(&host, "exclude_tools", "nerd-font", true).unwrap();
+        let report = session.set_font("Hack", &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("exclude_tools"))
+        );
+        assert!(!fonts.exists());
     }
 }

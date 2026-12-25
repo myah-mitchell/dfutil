@@ -37,6 +37,9 @@ pub enum Hit {
     ModalBody,
     /// A field of an open form.
     FormField(usize),
+    /// A line of the font picker: highlights it, or picks it when it
+    /// already is.
+    FontItem(usize),
 }
 
 /// Clickable regions of the last frame, topmost last.

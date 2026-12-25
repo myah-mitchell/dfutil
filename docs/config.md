@@ -13,6 +13,7 @@ This page describes the files dfutil reads: `dfutil.toml` in a content repo, pal
 - [packages](#packages)
 - [Templates and variables](#templates-and-variables)
 - [Palettes](#palettes)
+- [Nerd Fonts](#nerd-fonts)
 - [Secondary sources](#secondary-sources)
 - [Sync and scheduled updates](#sync-and-scheduled-updates)
 - [Where dfutil keeps things](#where-dfutil-keeps-things)
@@ -21,13 +22,13 @@ This page describes the files dfutil reads: `dfutil.toml` in a content repo, pal
 
 A content repo is a git repo with a `dfutil.toml` at its root, a `palettes/` directory, and one directory per dotfile package. Each host has a `host.toml`, by default at `~/.config/dfutil/host.toml`, that points at the repo and records this host's choices.
 
-Where both set something, the host wins: `host.toml`'s `palette`, `scope`, `build`, and `vars` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
+Where both set something, the host wins: `host.toml`'s `palette`, `font`, `scope`, `build`, and `vars` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
 
 Config load fails on any unknown key, unknown reference (a preset naming a tool that doesn't exist, say), or bad pin. Each error names the file and key. Run `dfutil config validate` after editing.
 
 ## host.toml
 
-`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, and `var set` edit it in place and keep its comments.
+`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments.
 
 ```toml
 repo = "~/dotfiles"
@@ -39,6 +40,7 @@ exclude_packages = []
 scope = "user"              # or "system"
 build = "prebuilt"          # or "source"
 palette = "latte"
+font = "FiraCode"
 
 [vars]
 git_email = "you@example.com"
@@ -56,6 +58,7 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 | `scope` | `user` installs under `~/.local`; `system` installs under `/usr/local` and needs write access there |
 | `build` | `source` builds tools that have a `crate` with `cargo install`; `prebuilt` downloads release assets |
 | `palette` | Active palette name |
+| `font` | [Nerd Font](#nerd-fonts) this host uses |
 | `vars` | Template variable values for this host |
 | `sources` | Secondary sources for this host only, in the same form as the repo's `[sources]` |
 
@@ -64,6 +67,7 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 ```toml
 [settings]
 palette = "mocha"
+font = "JetBrainsMono"
 presets = ["base"]  # what `dfutil init` selects when given none
 shells = ["zsh"]    # shells to generate init scripts for
 pull = "rebase"     # or "ff-only"
@@ -115,7 +119,7 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 
 ### Release downloads
 
-dfutil picks the asset matching the platform's glob, downloads it, and checks it against a published checksum when the release has one: either a `<asset>.sha256` sidecar or a list such as `checksums.txt` or `SHA256SUMS`. A mismatch fails the install. Archives (`.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar`, `.zip`, and single-file `.gz`) are unpacked; anything else is installed as a single file.
+dfutil picks the asset matching the platform's glob, downloads it, and checks it against a published checksum when the release has one: either a `<asset>.sha256` sidecar or a list such as `checksums.txt`, `SHA256SUMS`, or `SHA-256.txt`. A mismatch fails the install. Archives (`.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar`, `.zip`, and single-file `.gz`) are unpacked; anything else is installed as a single file.
 
 GitHub limits unauthenticated API calls to 60 an hour. dfutil uses `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`, in that order. The token is only sent to `api.github.com`, so release assets in private repos can't be downloaded.
 
@@ -214,6 +218,7 @@ A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/
 | `prefix`, `bin_dir` | Where tools are installed |
 | `repo` | The main content repo |
 | `palette_name`, `palette.<key>` | The active palette and its values |
+| `font.name`, `font.family`, `font.mono`, `font.propo` | The active [Nerd Font](#nerd-fonts), when one is set |
 | anything in `[vars]` | Declared variables |
 
 Declare variables in the repo, with or without defaults; hosts set values with `dfutil var set`:
@@ -225,7 +230,7 @@ git_email = { description = "Email for git commits" }
 api_token = { description = "Token for the API", secret = true }
 ```
 
-A variable can't reuse a built-in name.
+A variable can't reuse a built-in name, or start with `palette.` or `font.`.
 
 ### Editing rendered files
 
@@ -248,6 +253,37 @@ accent = "#cba6f7"
 
 `dfutil palette set latte` switches the host and re-renders every template.
 
+## Nerd Fonts
+
+`font` names the [Nerd Font](https://www.nerdfonts.com/font-downloads) to use, in the repo's `[settings]` or a host's `host.toml`. `dfutil font list` shows every name with the family it installs, and `dfutil font set FiraCode` installs a font on this host and re-renders every template. In the terminal UI, press `f` in the Dotfiles panel.
+
+Setting `font` defines a tool called `nerd-font`, so a preset can install it on the hosts that want it:
+
+```toml
+[settings]
+font = "JetBrainsMono"
+
+[presets.desktop]
+tools = ["nerd-font"]
+```
+
+A host with no display can leave that preset out, or list `nerd-font` in `exclude_tools`. `dfutil font set` adds the tool to `host.toml` when no preset selects it. A repo that sets `font` can't define its own tool named `nerd-font`.
+
+The font's name often differs from the family a program needs: `CascadiaCode` installs `CaskaydiaCove Nerd Font`. Templates take the family from these variables, so they follow the font a host picks:
+
+| Name | Value for `CascadiaCode` |
+| --- | --- |
+| `font.name` | `CascadiaCode` |
+| `font.family` | `CaskaydiaCove Nerd Font` |
+| `font.mono` | `CaskaydiaCove Nerd Font Mono`, with icons one cell wide |
+| `font.propo` | `CaskaydiaCove Nerd Font Propo`, with proportional icons |
+
+A font without a Mono or Propo variant gives its plain family for that name. A template that uses `font.*` fails to render on a host with no font set, so set a default in the repo.
+
+Only the chosen family is installed, linked at `~/.local/share/fonts/nerd-font`. Switching fonts deletes the old one, so `dfutil rollback nerd-font` only moves between versions of the same font. If the new font can't be installed, the host keeps the one it had.
+
+On WSL the variables work but nothing is installed, because the terminal draws with Windows fonts. Install the font on Windows instead.
+
 ## Secondary sources
 
 A source is another content repo layered over the main one, declared in the repo's `dfutil.toml` or a host's `host.toml`:
@@ -259,7 +295,7 @@ branch = "main"
 path = "~/work-dotfiles"  # optional; defaults to ~/.local/share/dfutil/sources/work
 ```
 
-dfutil clones missing sources on `sync` and `update`, using your own git credentials, so a private repo works over SSH or a credential helper. A source's `dfutil.toml` may add tools, presets, packages, variables, and palettes. A tool or preset with the same name replaces the main repo's definition whole, and `dfutil config validate` notes it. A package directory present in both repos merges file by file, with the source winning.
+dfutil clones missing sources on `sync` and `update`, using your own git credentials, so a private repo works over SSH or a credential helper. A source's `dfutil.toml` may add tools, presets, packages, variables, and palettes, and set `palette` and `font`. A tool or preset with the same name replaces the main repo's definition whole, and `dfutil config validate` notes it. A package directory present in both repos merges file by file, with the source winning.
 
 Source names use letters, digits, `.`, `_`, and `-`, and can't start with `.`.
 

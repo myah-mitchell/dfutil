@@ -290,7 +290,12 @@ fn decide(
     let version_changed = resolved.version.as_ref().is_some_and(|version| {
         *version != record.current.version && !script_version_matches(record, version)
     });
-    let held = !forced && record.skip_version.is_some() && record.skip_version == resolved.version;
+    // A rollback holds back a version of one font, not a switch to another.
+    let font_changed = fingerprint_changed && tool.is_some_and(|tool| tool.font_files.is_some());
+    let held = !forced
+        && !font_changed
+        && record.skip_version.is_some()
+        && record.skip_version == resolved.version;
     if held {
         (
             Action::Keep,

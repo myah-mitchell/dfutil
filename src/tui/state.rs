@@ -4,6 +4,7 @@
 use super::input::Input;
 use crate::config::PresetDef;
 use crate::deploy::{Change, Edited, Item};
+use crate::fonts::{FONTS, Font};
 use crate::gitops::{Incoming, Outgoing};
 use crate::plan::{Action, Plan, ToolRow};
 use crate::schedule;
@@ -389,6 +390,7 @@ pub enum DotRow {
     /// Every target a deploy would leave alone, as one line.
     Current(usize),
     Palette,
+    Font,
     Var(String),
 }
 
@@ -421,6 +423,7 @@ impl DotfilesState {
         if has_palettes {
             rows.push(DotRow::Palette);
         }
+        rows.push(DotRow::Font);
         rows.extend(vars.iter().cloned().map(DotRow::Var));
         rows
     }
@@ -431,6 +434,37 @@ impl DotfilesState {
             .iter()
             .flatten()
             .filter(|item| item.change == Change::Unchanged)
+    }
+}
+
+/// The font picker: a filter over every Nerd Font, with a cursor.
+#[derive(Debug, Default)]
+pub struct FontPicker {
+    pub filter: Input,
+    pub list: Scroller,
+}
+
+impl FontPicker {
+    /// Opens with the cursor on `active`.
+    pub fn new(active: Option<&Font>) -> Self {
+        let mut picker = Self::default();
+        picker.list.cursor = FONTS
+            .iter()
+            .position(|font| Some(font) == active)
+            .unwrap_or(0);
+        picker
+    }
+
+    /// The fonts the filter leaves.
+    pub fn fonts(&self) -> Vec<&'static Font> {
+        FONTS
+            .iter()
+            .filter(|font| font.matches(self.filter.text()))
+            .collect()
+    }
+
+    pub fn current(&self) -> Option<&'static Font> {
+        self.fonts().get(self.list.cursor).copied()
     }
 }
 

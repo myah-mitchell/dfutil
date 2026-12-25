@@ -7,7 +7,8 @@ dfutil installs command-line tools and deploys dotfiles from a content repo you 
 - Installs tools from GitHub release assets (with checksum verification when the release publishes one), crates.io through `cargo install`, npm, `uv tool install`, or a script, into versioned directories with symlinks into `~/.local/bin` (or `/usr/local/bin` for a system-wide install).
 - Updates only the tools whose pinned version moved, or reinstalls all or some of them, and keeps the previous version for `dfutil rollback`.
 - Pins a tool to a major, minor, or exact version, an exact tag, a tag prefix, or the latest release.
-- Symlinks dotfile packages into `$HOME`, taking over links that already point into the repo, such as ones another installer made. Files ending `.tmpl` are rendered with template variables and the active color palette first, and `dfutil capture` maps edits made to a rendered file back into its template.
+- Symlinks dotfile packages into `$HOME`, taking over links that already point into the repo, such as ones another installer made. Files ending `.tmpl` are rendered with template variables, the active color palette, and the chosen font first, and `dfutil capture` maps edits made to a rendered file back into its template.
+- Installs the [Nerd Font](docs/config.md#nerd-fonts) each host picks, and gives templates its family name.
 - Layers secondary content repos, public or private, over the main one.
 - Shows incoming and outgoing changes for every repo, syncs them while stashing and reapplying local edits, and blocks commits that would leak a secret variable's value.
 - Generates shell init scripts for zsh, bash, and nushell.
@@ -73,6 +74,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | `update` | `sync`, then installs whatever changed. This is what the schedule runs |
 | `tool add`, `preset create`, `preset select` | Edits `dfutil.toml` or `host.toml`, keeping comments |
 | `palette list`, `palette set <name>` | Switches the color palette and re-renders templates |
+| `font list`, `font set <name>` | Installs a Nerd Font and re-renders templates |
 | `var list`, `var set <name> <value>` | Template variables for this host |
 | `hook install` | Installs the pre-commit hook that blocks secret values |
 | `schedule enable [--frequency daily\|weekly]`, `disable`, `status` | Scheduled updates. `--interval` is an alias for `--frequency` |
@@ -100,7 +102,7 @@ The Tools panel groups tools by status, by preset, or by `category` (see the [co
 | `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back |
 | `n` | Tools | Adds a tool to `dfutil.toml` |
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
-| `d`, `c`, `p`, `e` | Dotfiles | Deploys, captures edits, switches the palette, edits a variable |
+| `d`, `c`, `p`, `f`, `e` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font, edits a variable |
 | `s`, `R` | Repos | Syncs, checks again |
 
 `Esc` clears the filter, then the marks, then quits.
@@ -120,7 +122,7 @@ Progress lines go to stderr when `--json` is set, so stdout stays parseable.
 
 ## Configuration
 
-[docs/config.md](docs/config.md) covers `dfutil.toml`, `host.toml`, tool definitions, pins, presets, packages, templates, palettes, secondary sources, and where dfutil keeps its state.
+[docs/config.md](docs/config.md) covers `dfutil.toml`, `host.toml`, tool definitions, pins, presets, packages, templates, palettes, Nerd Fonts, secondary sources, and where dfutil keeps its state.
 
 ## Development
 

@@ -114,7 +114,7 @@ pub fn escape(text: &str) -> String {
 }
 
 /// Builds the variable set for a workspace: built-ins, `palette.*` from the
-/// active palette, then `[vars]` defaults overridden by the host's values.
+/// active palette, `font.*` from the active font, then `[vars]` defaults overridden by the host's values.
 /// A variable with no value anywhere is left out, so a template using it
 /// fails with "unknown variable" and names it.
 pub fn workspace_vars(workspace: &Workspace) -> Result<Vars> {
@@ -165,8 +165,17 @@ pub fn workspace_vars(workspace: &Workspace) -> Result<Vars> {
             vars.insert(format!("palette.{key}"), value.clone());
         }
     }
+    if let Some(font) = workspace.font() {
+        vars.insert("font.name".into(), font.name.into());
+        vars.insert("font.family".into(), font.family());
+        vars.insert("font.mono".into(), font.mono());
+        vars.insert("font.propo".into(), font.propo());
+    }
     for (name, definition) in &workspace.config.vars {
-        if BUILTINS.contains(&name.as_str()) || name.starts_with("palette.") {
+        if BUILTINS.contains(&name.as_str())
+            || name.starts_with("palette.")
+            || name.starts_with("font.")
+        {
             bail!("vars.{name}: `{name}` is a built-in variable name; pick another");
         }
         let value = workspace
@@ -261,5 +270,29 @@ mod tests {
             line_vars("x {{ editor }} {{{{ y {{palette.base}}"),
             ["editor", "palette.base"]
         );
+    }
+
+    #[test]
+    fn font_variables_come_from_the_active_font() {
+        let home = tempfile::tempdir().unwrap();
+        let load = |repo: &str| {
+            crate::config::tests::workspace_with(
+                home.path(),
+                repo,
+                crate::config::HostConfig::default(),
+            )
+            .unwrap()
+        };
+        let vars = workspace_vars(&load("[settings]\nfont = \"CascadiaCode\"\n")).unwrap();
+        assert_eq!(vars["font.name"], "CascadiaCode");
+        assert_eq!(vars["font.family"], "CaskaydiaCove Nerd Font");
+        assert_eq!(vars["font.mono"], "CaskaydiaCove Nerd Font Mono");
+        assert_eq!(vars["font.propo"], "CaskaydiaCove Nerd Font Propo");
+        assert!(
+            !workspace_vars(&load(""))
+                .unwrap()
+                .contains_key("font.family")
+        );
+        assert!(workspace_vars(&load("[vars]\n\"font.size\" = \"12\"\n")).is_err());
     }
 }

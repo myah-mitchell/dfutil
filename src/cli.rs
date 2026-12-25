@@ -92,6 +92,9 @@ pub enum Command {
     /// List or switch color palettes.
     #[command(subcommand)]
     Palette(PaletteCommand),
+    /// List Nerd Fonts, or switch to one.
+    #[command(subcommand)]
+    Font(FontCommand),
     /// List or set template variables.
     #[command(subcommand)]
     Var(VarCommand),
@@ -222,6 +225,17 @@ pub enum PaletteCommand {
     List,
     /// Switch palettes and re-render templates.
     Set {
+        name: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum FontCommand {
+    /// List the fonts to pick from, with their family names.
+    List,
+    /// Install a font on this host and re-render templates.
+    Set {
+        /// A name or family from `font list`.
         name: String,
     },
 }
@@ -513,6 +527,38 @@ pub fn run(cli: Cli) -> Result<i32> {
             let items = session.set_palette(&name)?;
             output.deploy(&items, false);
             Ok(0)
+        }
+        Command::Font(FontCommand::List) => {
+            let active = session.workspace.font();
+            if output.json {
+                let rows: Vec<serde_json::Value> = crate::fonts::FONTS
+                    .iter()
+                    .map(|font| {
+                        json!({
+                            "name": font.name,
+                            "archive": font.archive,
+                            "family": font.family(),
+                            "mono": font.mono(),
+                            "propo": font.propo(),
+                        })
+                    })
+                    .collect();
+                output.print_json(json!({
+                    "changed": false,
+                    "active": active.map(|font| font.name),
+                    "fonts": rows,
+                }));
+            } else {
+                for font in crate::fonts::FONTS {
+                    let marker = if Some(font) == active { "*" } else { " " };
+                    println!("{marker} {:<26} {}", font.name, font.family());
+                }
+            }
+            Ok(0)
+        }
+        Command::Font(FontCommand::Set { name }) => {
+            let report = session.set_font(&name, &log)?;
+            Ok(output.report(&report))
         }
         Command::Var(VarCommand::List) => {
             let vars = crate::deploy::template::workspace_vars(&session.workspace)?;

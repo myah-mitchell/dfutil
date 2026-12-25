@@ -201,6 +201,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             Modal::Log { scroll } => draw_log(frame, area, app, *scroll),
             Modal::Confirm(confirm) => draw_confirm(frame, area, app, confirm),
             Modal::Form(form) => draw_form(frame, area, app, form),
+            Modal::Fonts(picker) => draw_fonts(frame, area, app, picker),
         }
     }
 }
@@ -706,6 +707,14 @@ fn dot_line(app: &App, row: &DotRow, width: usize) -> Line<'static> {
                 fg(ACCENT),
             ),
             Span::styled(format!("  of {}", workspace.palettes.len()), dim()),
+        ]),
+        DotRow::Font => Line::from(vec![
+            Span::styled("◆ ", fg(ACCENT)),
+            Span::raw("font  "),
+            Span::styled(
+                workspace.font().map_or("(none)", |font| font.name),
+                fg(ACCENT),
+            ),
         ]),
         DotRow::Var(name) => {
             let definition = &workspace.config.vars[name];
@@ -1268,17 +1277,7 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
     let workspace = &app.session.workspace;
     let home = &workspace.paths.home;
     let Some(row) = app.current_dot() else {
-        let mut detail = Detail::new("Dotfiles");
-        detail.prose(
-            if state.items.is_none() {
-                "Checking what a deploy would change..."
-            } else {
-                "No dotfiles, palettes, or variables in this config."
-            },
-            width,
-            dim(),
-        );
-        return detail;
+        return Detail::new("Dotfiles");
     };
     match row {
         DotRow::Problem(index) => {
@@ -1368,6 +1367,31 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
                     Span::styled(if on { "● " } else { "○ " }, fg(ACCENT)),
                     Span::styled(clean(&name), if on { bold() } else { Style::default() }),
                 ]));
+            }
+            detail
+        }
+        DotRow::Font => {
+            let mut detail = Detail::new("Nerd Font");
+            if let Some(font) = workspace.font() {
+                detail = detail.pill(font.name, ACCENT);
+            }
+            detail.prose(
+                "f picks a font, installs it on this host, and redeploys every dotfile that uses it.",
+                width,
+                dim(),
+            );
+            if let Some(font) = workspace.font() {
+                detail.blank();
+                for (name, family) in [
+                    ("font.family", font.family()),
+                    ("font.mono", font.mono()),
+                    ("font.propo", font.propo()),
+                ] {
+                    detail.lines.push(Line::from(vec![
+                        Span::styled(format!("{name:<13}"), dim()),
+                        Span::raw(family),
+                    ]));
+                }
             }
             detail
         }
@@ -1829,6 +1853,7 @@ const HELP: &[(&str, &str)] = &[
     ("Dotfiles", ""),
     ("d, c", "deploy, capture in-place edits"),
     ("p", "switch to the next palette"),
+    ("f", "pick a Nerd Font, install it, and redeploy"),
     ("e, Enter", "edit a template variable"),
     ("Repos", ""),
     ("s, R", "sync now, check again"),
@@ -1929,6 +1954,41 @@ fn input_spans(input: &Input, focused: bool, mask: bool) -> Vec<Span<'static>> {
         ),
         Span::raw(clean(&after)),
     ]
+}
+
+fn draw_fonts(frame: &mut Frame, area: Rect, app: &App, picker: &FontPicker) {
+    let buttons = [
+        button("enter", KeyCode::Enter, "Use this font", true),
+        button("esc", KeyCode::Esc, "Cancel", false),
+    ];
+    let size = (
+        area.width.saturating_sub(8).min(76),
+        area.height.saturating_sub(4).min(30),
+    );
+    let body = dialog(frame, area, app, "Pick a Nerd Font", size, &buttons);
+    let [filter, list] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(body);
+    let mut spans = vec![Span::styled("filter ", dim())];
+    spans.extend(input_spans(&picker.filter, true, false));
+    frame.render_widget(Paragraph::new(Line::from(spans)), filter);
+
+    let active = app.session.workspace.font();
+    let lines: Vec<Line<'static>> = picker
+        .fonts()
+        .into_iter()
+        .map(|font| {
+            let on = Some(font) == active;
+            Line::from(vec![
+                Span::styled(if on { "● " } else { "○ " }, fg(ACCENT)),
+                Span::raw(format!("{:<26} ", font.name)),
+                Span::styled(font.family(), dim()),
+            ])
+        })
+        .collect();
+    if lines.is_empty() {
+        frame.render_widget(Paragraph::new("No font matches.").style(dim()), list);
+        return;
+    }
+    draw_rows(frame, list, app, &picker.list, lines, true, Hit::FontItem);
 }
 
 fn draw_form(frame: &mut Frame, area: Rect, app: &App, form: &Form) {

@@ -241,6 +241,21 @@ pub fn install(
     }
 
     let previous = match existing {
+        // Rolling back must never bring back a different font than the one
+        // set, so a font's versions don't outlive the switch to another.
+        Some(existing)
+            if tool.font_files.is_some() && existing.fingerprint != tool.fingerprint() =>
+        {
+            let older = existing.previous.as_ref();
+            for version in older.into_iter().chain([&existing.current]) {
+                if let Some(directory) = &version.install_dir
+                    && Some(directory) != current.install_dir.as_ref()
+                {
+                    std::fs::remove_dir_all(directory).ok();
+                }
+            }
+            None
+        }
         Some(existing) if existing.current.version != current.version => {
             // Keep exactly one previous version; delete the one before it.
             if let Some(older) = &existing.previous
@@ -357,7 +372,13 @@ fn install_prebuilt(
     archive::unpack(&download, &asset.name, &unpacked)
         .with_context(|| format!("{name}: unpacking {}", asset.name))?;
     let root = archive::content_root(&unpacked)?;
-    let files = locate_files(name, tool, &root)?;
+    let files = match &tool.font_files {
+        Some(prefix) => {
+            keep_font_files(name, &root, prefix)?;
+            vec![(PathBuf::from(crate::fonts::LINK), root.clone())]
+        }
+        None => locate_files(name, tool, &root)?,
+    };
     let relative_files: Vec<(PathBuf, PathBuf)> = files
         .into_iter()
         .map(|(link, file)| {
@@ -370,7 +391,13 @@ fn install_prebuilt(
         })
         .collect();
 
-    let final_dir = tool_dir.join(version_dir_name(&version));
+    // Fonts of one release share a version, so each gets its own directory:
+    // the old font stays whole until the link moves to the new one.
+    let directory = match &tool.font_files {
+        Some(prefix) => format!("{version}-{prefix}"),
+        None => version.clone(),
+    };
+    let final_dir = tool_dir.join(version_dir_name(&directory));
     commit_directory(&root, &final_dir)?;
     let links = create_links(context, tool_dir, &final_dir, &relative_files)?;
     Ok((
@@ -421,6 +448,32 @@ fn verify_checksum(
             Ok(false)
         }
     }
+}
+
+/// Deletes the font files under `root` that belong to another family, so
+/// linking the directory installs only the chosen one.
+fn keep_font_files(name: &str, root: &Path, prefix: &str) -> Result<()> {
+    let mut kept = 0;
+    for file in archive::list_files(root) {
+        let is_font = file.extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")
+        });
+        if !is_font {
+            continue;
+        }
+        if file
+            .file_name()
+            .is_some_and(|file_name| file_name.to_string_lossy().starts_with(prefix))
+        {
+            kept += 1;
+        } else {
+            std::fs::remove_file(&file)?;
+        }
+    }
+    if kept == 0 {
+        bail!("{name}: the release has no `{prefix}*` font files");
+    }
+    Ok(())
 }
 
 /// Maps each `bins` and `links` entry to a file under `root`, as
