@@ -47,7 +47,7 @@ pub enum Command {
         /// Content repo: a local path, or a git URL to clone.
         #[arg(long)]
         repo: String,
-        /// Where to clone a URL (default ~/dotfiles).
+        /// Where to clone a URL (default ~/.dotfiles).
         #[arg(long)]
         clone_to: Option<PathBuf>,
         /// Presets to select (default: the repo's `settings.presets`).

@@ -31,7 +31,7 @@ Config load fails on any unknown key, unknown reference (a preset naming a tool 
 `dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments.
 
 ```toml
-repo = "~/dotfiles"
+repo = "~/.dotfiles"
 presets = ["base", "claude"]
 tools = ["jq"]              # added on top of the presets
 exclude_tools = ["zoxide"]  # removed from what the presets select
