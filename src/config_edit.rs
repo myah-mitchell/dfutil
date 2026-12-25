@@ -1,7 +1,7 @@
 //! Edits to `dfutil.toml` and `host.toml` that keep the user's comments and
 //! formatting, through `toml_edit`.
 
-use crate::config::{HostConfig, PresetDef, ToolDef, is_valid_name};
+use crate::config::{HostConfig, PackageDef, PresetDef, ToolDef, is_valid_name};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
@@ -61,6 +61,20 @@ pub fn add_preset(path: &Path, name: &str, preset: &PresetDef) -> Result<()> {
         bail!("{}: presets.{name} already exists", path.display());
     }
     presets.insert(name, Item::Table(to_table(preset)?));
+    save(path, &document)
+}
+
+/// Adds `[packages.<name>]` to a repo config file. Fails if it already exists.
+pub fn add_package(path: &Path, name: &str, package: &PackageDef) -> Result<()> {
+    if !is_valid_name(name) {
+        bail!("`{name}` isn't a valid package name (letters, digits, `.`, `_`, `-`)");
+    }
+    let mut document = load(path)?;
+    let packages = section(&mut document, "packages");
+    if packages.contains_key(name) {
+        bail!("{}: packages.{name} already exists", path.display());
+    }
+    packages.insert(name, Item::Table(to_table(package)?));
     save(path, &document)
 }
 
@@ -169,11 +183,20 @@ mod tests {
             },
         )
         .unwrap();
+        let package = PackageDef {
+            description: Some("search settings".into()),
+            ..PackageDef::default()
+        };
+        add_package(&path, "rg-config", &package).unwrap();
+        assert!(add_package(&path, "rg-config", &package).is_err());
+        add_package(&path, "bare", &PackageDef::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# my tools") && text.contains("# fast grep"));
         let parsed: crate::config::RepoConfig = toml::from_str(&text).unwrap();
         assert_eq!(parsed.tools["fd"], tool);
         assert_eq!(parsed.presets["search"].tools, ["rg", "fd"]);
+        assert_eq!(parsed.packages["rg-config"], package);
+        assert_eq!(parsed.packages["bare"], PackageDef::default());
     }
 
     #[test]

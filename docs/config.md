@@ -112,6 +112,7 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 | `links` | Other files to link, as `"<path under the prefix>" = "<path in the release>"`. A tool with `links` and no `bins` links no binary |
 | `init.<shell>` | A command whose output is the tool's shell init script, such as `"starship init zsh"` |
 | `requires` | Tools that must be installed first, selected on every host that selects this tool. An npm tool requires `node` |
+| `packages` | Dotfile [packages](#packages) deployed along with the tool, on every host that selects it |
 | `post_install` | A command run with `sh -c` after every install |
 | `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, after dotfiles are deployed, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
 | `when` | Restricts the tool to a platform: `os`, `arch`, and `wsl = true` or `false` |
@@ -186,7 +187,7 @@ shells = []
 build = "source"  # optional: a preset can ask for source builds
 ```
 
-A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
+A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Each selected tool's `packages` then join the selection, except those the host lists in `exclude_packages`. Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
 
 ## packages
 

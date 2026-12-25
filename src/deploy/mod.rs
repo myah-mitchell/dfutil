@@ -5,6 +5,7 @@
 //! the same file in the same package, the later root wins. A `.tmpl` file is
 //! rendered into dfutil's rendered directory and the link points there.
 
+pub mod author;
 pub mod capture;
 pub mod template;
 

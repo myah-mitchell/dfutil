@@ -152,6 +152,7 @@ pub struct SourceDef {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PackageDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Directory under `$HOME` the package's files deploy into, such as
     /// `.claude`. Without one, the package mirrors `$HOME` itself.
@@ -223,6 +224,9 @@ pub struct ToolDef {
     /// Other tools this one needs installed first (an npm package needs `node`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// Dotfile packages deployed along with this tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
     #[serde(default, skip_serializing_if = "When::is_empty")]
     pub when: When,
 }
@@ -250,14 +254,15 @@ impl ToolDef {
     /// A short hash of the recipe, so a change to how a tool is installed
     /// triggers a reinstall even when the version didn't change.
     pub fn fingerprint(&self) -> String {
-        // The description, category, pin, and post_apply don't change how a
-        // version is installed; a pin change is caught by comparing resolved
-        // versions instead.
+        // The description, category, pin, packages, and post_apply don't
+        // change how a version is installed; a pin change is caught by
+        // comparing resolved versions instead.
         let recipe = ToolDef {
             description: None,
             category: None,
             pin: None,
             post_apply: None,
+            packages: Vec::new(),
             ..self.clone()
         };
         let serialized = serde_json::to_vec(&recipe).unwrap_or_default();
@@ -731,6 +736,13 @@ impl Workspace {
                     ));
                 }
             }
+            for package in &tool.packages {
+                if !config.packages.contains_key(package) {
+                    problems.push(format!(
+                        "{origin}: tools.{name}.packages: unknown package `{package}`"
+                    ));
+                }
+            }
             for shell in tool.init.keys() {
                 if !crate::install::init::SHELLS.contains(&shell.as_str()) {
                     problems.push(format!("{origin}: tools.{name}.init.{shell}: unknown shell (use zsh, bash, or nushell)"));
@@ -1176,6 +1188,23 @@ tools = ["ccstatusline"]
     }
 
     #[test]
+    fn tool_packages_must_name_known_packages() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = SAMPLE.replace(
+            "pin = \"14\"",
+            "pin = \"14\"\npackages = [\"zsh\", \"nope\"]",
+        );
+        let error = workspace_with(home.path(), &repo, HostConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("dfutil.toml: tools.ripgrep.packages: unknown package `nope`"),
+            "{error}"
+        );
+        assert!(!error.contains("unknown package `zsh`"), "{error}");
+    }
+
+    #[test]
     fn build_requires_must_name_known_tools() {
         let home = tempfile::tempdir().unwrap();
         let repo = SAMPLE.replacen(
@@ -1239,6 +1268,10 @@ tools = ["ccstatusline"]
         let before = tool.fingerprint();
         tool.bins.push("rga".into());
         assert_ne!(before, tool.fingerprint());
+        // Linking a dotfile package doesn't change the install.
+        let before = tool.fingerprint();
+        tool.packages.push("zsh".into());
+        assert_eq!(before, tool.fingerprint());
     }
 
     #[test]
