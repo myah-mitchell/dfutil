@@ -168,6 +168,21 @@ impl Paths {
         }
         Ok(())
     }
+
+    /// The link in `bin_dir` that resolves to `exe`, or `exe` itself when there
+    /// isn't one. A dfutil that manages its own binary runs from a versioned
+    /// directory that an upgrade later removes; the link follows upgrades, so
+    /// it's the path to write into files that outlive this run.
+    pub fn linked_exe(&self, exe: &Path) -> PathBuf {
+        let Some(name) = exe.file_name() else {
+            return exe.to_path_buf();
+        };
+        let link = self.bin_dir.join(name);
+        match (link.canonicalize(), exe.canonicalize()) {
+            (Ok(target), Ok(real)) if target == real => link,
+            _ => exe.to_path_buf(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -189,5 +204,28 @@ mod tests {
         assert_eq!(paths.tool_state, Path::new("/var/lib/dfutil/tools.json"));
         assert!(paths.deploy_state.starts_with("/home/u"));
         assert!(paths.rendered_dir.starts_with("/home/u"));
+    }
+
+    #[test]
+    fn linked_exe_prefers_the_link_only_when_it_runs_the_same_binary() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path(), Scope::User);
+        let version = |name: &str| {
+            let exe = paths.tools_dir.join("dfutil").join(name).join("dfutil");
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, name).unwrap();
+            exe
+        };
+        let (old, new) = (version("v1"), version("v2"));
+        std::fs::create_dir_all(&paths.bin_dir).unwrap();
+        let link = paths.bin_dir.join("dfutil");
+
+        // No link: a dfutil run from a build or download directory.
+        assert_eq!(paths.linked_exe(&old), old);
+
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        assert_eq!(paths.linked_exe(&old), link);
+        // The link runs some other dfutil, so it can't stand in for this one.
+        assert_eq!(paths.linked_exe(&new), new);
     }
 }

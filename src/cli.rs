@@ -649,6 +649,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         }
         Command::Hook(HookCommand::Install) => {
             let exe = std::env::current_exe().context("finding the dfutil executable")?;
+            let exe = session.workspace.paths.linked_exe(&exe);
             let hooks = crate::gitops::install_hooks(&session.workspace, &exe)?;
             output.done(
                 true,
@@ -662,6 +663,7 @@ pub fn run(cli: Cli) -> Result<i32> {
             match command {
                 ScheduleCommand::Enable { frequency } => {
                     let exe = std::env::current_exe().context("finding the dfutil executable")?;
+                    let exe = session.workspace.paths.linked_exe(&exe);
                     let host = std::fs::canonicalize(&session.host_path)
                         .unwrap_or(session.host_path.clone());
                     match crate::schedule::enable(&home, &exe, &host, frequency)? {
