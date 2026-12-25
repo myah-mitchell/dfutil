@@ -1,5 +1,5 @@
-//! Terminal UI: a panel-based full-screen view over the same [`Session`] API the
-//! CLI uses.
+//! Terminal UI: a full-screen view of tabs, a tree, and a detail pane over the
+//! same [`Session`] API the CLI uses.
 //!
 //! The pieces are split so none of the logic needs a terminal to be tested:
 //! [`App`] holds state and turns keys and job messages into state changes,

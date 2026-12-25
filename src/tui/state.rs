@@ -1,5 +1,6 @@
-//! Per-panel state: cursors, scroll offsets, grouping, and the data jobs
-//! delivered. Everything here is plain data with no terminal attached.
+//! The tabs, the tree's lines, and each area's state: cursors, grouping, and
+//! the data jobs delivered. Everything here is plain data with no terminal
+//! attached.
 
 use super::input::Input;
 use crate::config::{PresetDef, ToolDef};
@@ -11,8 +12,9 @@ use crate::schedule;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The four stacked panels on the left. The detail pane on the right always
-/// describes the focused panel's selection.
+/// The four areas the tree is made of. Each keeps its own list of lines and
+/// its own cursor; the detail pane describes the selection of the area the
+/// tree's cursor is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Tools,
@@ -49,6 +51,117 @@ impl Panel {
     }
 }
 
+/// The tabs above the tree. To do is a list of its own, Everything shows
+/// every area as one tree, and each of the rest shows one area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Todo,
+    Everything,
+    Tools,
+    Presets,
+    Dotfiles,
+    Repos,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 6] = [
+        Tab::Todo,
+        Tab::Everything,
+        Tab::Tools,
+        Tab::Presets,
+        Tab::Dotfiles,
+        Tab::Repos,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Todo => "To do",
+            Tab::Everything => "Everything",
+            Tab::Tools => Panel::Tools.title(),
+            Tab::Presets => Panel::Presets.title(),
+            Tab::Dotfiles => Panel::Dotfiles.title(),
+            Tab::Repos => Panel::Repos.title(),
+        }
+    }
+
+    /// The one area a tab shows, for the four area tabs.
+    pub fn panel(self) -> Option<Panel> {
+        match self {
+            Tab::Todo | Tab::Everything => None,
+            Tab::Tools => Some(Panel::Tools),
+            Tab::Presets => Some(Panel::Presets),
+            Tab::Dotfiles => Some(Panel::Dotfiles),
+            Tab::Repos => Some(Panel::Repos),
+        }
+    }
+
+    /// The tab that shows only `panel`.
+    pub fn of(panel: Panel) -> Tab {
+        match panel {
+            Panel::Tools => Tab::Tools,
+            Panel::Presets => Tab::Presets,
+            Panel::Dotfiles => Tab::Dotfiles,
+            Panel::Repos => Tab::Repos,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Tab::ALL
+            .iter()
+            .position(|tab| *tab == self)
+            .expect("every tab is listed")
+    }
+
+    pub fn next(self) -> Tab {
+        Tab::ALL[(self.index() + 1) % Tab::ALL.len()]
+    }
+
+    pub fn prev(self) -> Tab {
+        Tab::ALL[(self.index() + Tab::ALL.len() - 1) % Tab::ALL.len()]
+    }
+}
+
+/// One line of the tree: an area's section line, which only the Everything
+/// tab has, or line `index` of an area's own list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Node {
+    Section(Panel),
+    Line(Panel, usize),
+}
+
+/// One line of the To do tab, with how many things it stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TodoRow {
+    /// Tool changes the plan would apply.
+    Tools(usize),
+    /// Targets a deploy would change.
+    Deploy(usize),
+    /// Rendered files edited in place.
+    Edited(usize),
+    /// Commits the repos haven't pulled.
+    Incoming(usize),
+}
+
+impl TodoRow {
+    pub fn count(self) -> usize {
+        match self {
+            TodoRow::Tools(count)
+            | TodoRow::Deploy(count)
+            | TodoRow::Edited(count)
+            | TodoRow::Incoming(count) => count,
+        }
+    }
+
+    /// The area whose tab shows what the line counts.
+    pub fn panel(self) -> Panel {
+        match self {
+            TodoRow::Tools(_) => Panel::Tools,
+            TodoRow::Deploy(_) | TodoRow::Edited(_) => Panel::Dotfiles,
+            TodoRow::Incoming(_) => Panel::Repos,
+        }
+    }
+}
+
 /// A cursor over a list, with a scroll offset the renderer keeps in step.
 #[derive(Clone, Debug, Default)]
 pub struct Scroller {
@@ -80,12 +193,19 @@ impl Scroller {
     /// The range of rows to draw in `height` lines, scrolled just enough to
     /// keep the cursor visible.
     pub fn window(&self, height: usize, len: usize) -> std::ops::Range<usize> {
+        self.window_at(self.cursor, height, len)
+    }
+
+    /// The same for a cursor kept elsewhere, as the tree's is: it follows
+    /// from the focused area and that area's cursor.
+    pub fn window_at(&self, cursor: usize, height: usize, len: usize) -> std::ops::Range<usize> {
         let height = height.max(1);
-        let mut offset = self.offset.get().min(len.saturating_sub(1));
-        if self.cursor < offset {
-            offset = self.cursor;
-        } else if self.cursor >= offset + height {
-            offset = self.cursor + 1 - height;
+        // An offset left by a longer list never hides lines that fit.
+        let mut offset = self.offset.get().min(len.saturating_sub(height));
+        if cursor < offset {
+            offset = cursor;
+        } else if cursor >= offset + height {
+            offset = cursor + 1 - height;
         }
         self.offset.set(offset);
         offset..(offset + height).min(len)
@@ -288,8 +408,6 @@ pub struct ToolsState {
     /// Why the last lookup failed, if it did.
     pub error: Option<String>,
     pub marked: BTreeSet<String>,
-    pub filter: Input,
-    pub filtering: bool,
     pub grouping: Grouping,
     /// Groups opened or closed by hand; the rest use their default.
     pub open: BTreeMap<String, bool>,
@@ -302,8 +420,6 @@ impl Default for ToolsState {
             plan: None,
             error: None,
             marked: BTreeSet::new(),
-            filter: Input::default(),
-            filtering: false,
             grouping: Grouping::Status,
             open: BTreeMap::new(),
             list: Scroller::default(),
@@ -358,20 +474,21 @@ impl ToolsState {
         items
     }
 
-    /// The grouped, filtered tree. `tools` and `presets` are the config's,
+    /// The grouped tree of the tools whose name contains `needle` (lower
+    /// case; empty keeps all). `tools` and `presets` are the config's,
     /// `active` the presets in effect on this host (extends included), and
     /// `files` every package's files.
     pub fn items(
         &self,
+        needle: &str,
         tools: &BTreeMap<String, ToolDef>,
         presets: &BTreeMap<String, PresetDef>,
         active: &BTreeSet<String>,
         files: &BTreeMap<String, Vec<Entry>>,
     ) -> Vec<ToolItem> {
         let rows = self.rows();
-        let needle = self.filter.text().to_lowercase();
         let shown: Vec<usize> = (0..rows.len())
-            .filter(|index| needle.is_empty() || rows[*index].name.to_lowercase().contains(&needle))
+            .filter(|index| rows[*index].name.to_lowercase().contains(needle))
             .collect();
         let status = |index: &usize| Status::of(&rows[*index]);
 
@@ -508,6 +625,9 @@ pub enum PresetItem {
     Preset {
         name: String,
         open: bool,
+        /// Open because the filter matched lines under it, so it can't be
+        /// closed while it does.
+        pinned: bool,
     },
     /// Another preset this one includes.
     Extends {
@@ -529,6 +649,16 @@ impl PresetItem {
         match self {
             PresetItem::Preset { .. } => 0,
             _ => 1,
+        }
+    }
+
+    /// The line's own name: the preset, or what the preset holds.
+    pub fn name(&self) -> &str {
+        match self {
+            PresetItem::Preset { name, .. }
+            | PresetItem::Extends { name, .. }
+            | PresetItem::Tool { name, .. }
+            | PresetItem::Package { name, .. } => name,
         }
     }
 
@@ -563,30 +693,41 @@ pub struct PresetsState {
 
 impl PresetsState {
     /// Every preset in name order, each followed by what it extends, its
-    /// tools, and its packages when opened.
-    pub fn items(&self, presets: &BTreeMap<String, PresetDef>) -> Vec<PresetItem> {
+    /// tools, and its packages when opened. With a `needle` (lower case),
+    /// only presets it matches by name or by what they hold. One holding a
+    /// match is pinned open to the lines that matched.
+    pub fn items(&self, presets: &BTreeMap<String, PresetDef>, needle: &str) -> Vec<PresetItem> {
+        let matches = |text: &str| text.to_lowercase().contains(needle);
         let mut items = Vec::new();
         for (name, preset) in presets {
-            let open = self.open.contains(name);
+            let extends = preset.extends.iter().map(|parent| PresetItem::Extends {
+                preset: name.clone(),
+                name: parent.clone(),
+            });
+            let tools = preset.tools.iter().map(|tool| PresetItem::Tool {
+                preset: name.clone(),
+                name: tool.clone(),
+            });
+            let packages = preset.packages.iter().map(|package| PresetItem::Package {
+                preset: name.clone(),
+                name: package.clone(),
+            });
+            let mut held: Vec<PresetItem> = extends.chain(tools).chain(packages).collect();
+            let pinned = !needle.is_empty() && held.iter().any(|item| matches(item.name()));
+            if pinned {
+                held.retain(|item| matches(item.name()));
+            } else if !matches(name) {
+                continue;
+            }
+            let open = pinned || self.open.contains(name);
             items.push(PresetItem::Preset {
                 name: name.clone(),
                 open,
+                pinned,
             });
-            if !open {
-                continue;
+            if open {
+                items.extend(held);
             }
-            items.extend(preset.extends.iter().map(|parent| PresetItem::Extends {
-                preset: name.clone(),
-                name: parent.clone(),
-            }));
-            items.extend(preset.tools.iter().map(|tool| PresetItem::Tool {
-                preset: name.clone(),
-                name: tool.clone(),
-            }));
-            items.extend(preset.packages.iter().map(|package| PresetItem::Package {
-                preset: name.clone(),
-                name: package.clone(),
-            }));
         }
         items
     }
@@ -594,7 +735,7 @@ impl PresetsState {
 
 // ----- dotfiles -------------------------------------------------------------
 
-/// One line of the dotfiles panel.
+/// One line of the dotfiles area.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DotRow {
     /// A problem from the last preview.
@@ -610,6 +751,9 @@ pub enum DotRow {
         name: String,
         files: usize,
         open: bool,
+        /// Open because the filter matched files in it, so it can't be
+        /// closed while it does.
+        pinned: bool,
         deployed: bool,
     },
     /// One source file of an opened package (index into the package's files).
@@ -651,55 +795,108 @@ pub struct DotfilesState {
     pub list: Scroller,
 }
 
+/// What the dotfiles area lists besides the last preview, as the session
+/// has it.
+pub struct DotSources<'a> {
+    pub home: &'a std::path::Path,
+    /// Every declared package.
+    pub packages: &'a [String],
+    /// The packages this host deploys.
+    pub deployed: &'a BTreeSet<String>,
+    /// Each package's files.
+    pub files: &'a BTreeMap<String, Vec<Entry>>,
+    pub has_palettes: bool,
+    pub vars: &'a [String],
+}
+
 impl DotfilesState {
-    /// The panel's lines: what the last preview found, then every declared
-    /// package (`deployed` holds the ones this host deploys, `files` each
-    /// package's files), then the palette, font, and variables.
-    pub fn rows(
-        &self,
-        packages: &[String],
-        deployed: &BTreeSet<String>,
-        files: &BTreeMap<String, Vec<Entry>>,
-        has_palettes: bool,
-        vars: &[String],
-    ) -> Vec<DotRow> {
-        let mut rows: Vec<DotRow> = (0..self.problems.len()).map(DotRow::Problem).collect();
-        rows.extend((0..self.edited.len()).map(DotRow::Edited));
+    /// The area's lines: what the last preview found, then every declared
+    /// package, then the palette, font, and variables. With a `needle`
+    /// (lower case), only the lines whose path or name contains it. A
+    /// package holding a match is pinned open to the files that matched.
+    /// Targets match by their path under the home directory, as drawn.
+    pub fn rows(&self, sources: DotSources, needle: &str) -> Vec<DotRow> {
+        let DotSources {
+            home,
+            packages,
+            deployed,
+            files,
+            has_palettes,
+            vars,
+        } = sources;
+        let matches = |text: &str| text.to_lowercase().contains(needle);
+        let path = |path: &std::path::Path| matches(&path.display().to_string());
+        let target = |target: &std::path::Path| path(target.strip_prefix(home).unwrap_or(target));
+        let mut rows: Vec<DotRow> = (0..self.problems.len())
+            .filter(|index| matches(&self.problems[*index]))
+            .map(DotRow::Problem)
+            .collect();
+        rows.extend(
+            (0..self.edited.len())
+                .filter(|index| target(&self.edited[*index].target))
+                .map(DotRow::Edited),
+        );
         let edited: BTreeSet<_> = self.edited.iter().map(|edit| &edit.target).collect();
         let items = self.items.as_deref().unwrap_or_default();
         let mut current = 0;
         for (index, item) in items.iter().enumerate() {
             if item.change == Change::Unchanged {
                 current += 1;
-            } else if !(item.change == Change::Skipped && edited.contains(&item.target)) {
+            } else if !(item.change == Change::Skipped && edited.contains(&item.target))
+                && target(&item.target)
+            {
                 rows.push(DotRow::Change(index));
             }
         }
-        if current > 0 {
+        if current > 0 && needle.is_empty() {
             rows.push(DotRow::Current(current));
         }
         for name in packages {
-            let count = files.get(name).map_or(0, Vec::len);
-            let open = self.open.contains(name);
+            let entries = files.get(name).map_or(&[][..], Vec::as_slice);
+            let mut shown: Vec<usize> = (0..entries.len()).collect();
+            let pinned = !needle.is_empty() && entries.iter().any(|entry| path(&entry.relative));
+            if pinned {
+                shown.retain(|index| path(&entries[*index].relative));
+            } else if !matches(name) {
+                continue;
+            }
+            let open = pinned || self.open.contains(name);
             rows.push(DotRow::Package {
                 name: name.clone(),
-                files: count,
+                files: entries.len(),
                 open,
+                pinned,
                 deployed: deployed.contains(name),
             });
             if open {
-                rows.extend((0..count).map(|index| DotRow::File {
+                rows.extend(shown.into_iter().map(|index| DotRow::File {
                     package: name.clone(),
                     index,
                 }));
             }
         }
-        if has_palettes {
+        if has_palettes && matches("palette") {
             rows.push(DotRow::Palette);
         }
-        rows.push(DotRow::Font);
-        rows.extend(vars.iter().cloned().map(DotRow::Var));
+        if matches("font") {
+            rows.push(DotRow::Font);
+        }
+        rows.extend(
+            vars.iter()
+                .filter(|name| matches(name))
+                .cloned()
+                .map(DotRow::Var),
+        );
         rows
+    }
+
+    /// How many targets a deploy would change.
+    pub fn pending(&self) -> usize {
+        self.items
+            .iter()
+            .flatten()
+            .filter(|item| !matches!(item.change, Change::Unchanged | Change::Skipped))
+            .count()
     }
 
     /// Targets a deploy would leave alone.
@@ -744,7 +941,7 @@ impl FontPicker {
 
 // ----- repos ----------------------------------------------------------------
 
-/// One line of the repos panel.
+/// One line of the repos area.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RepoRow {
     /// Index into the workspace's roots.
@@ -767,6 +964,13 @@ impl ReposState {
 
     pub fn outgoing(&self, root: &str) -> Option<&Outgoing> {
         self.data.as_ref()?.1.iter().find(|repo| repo.root == root)
+    }
+
+    /// Commits no repo has pulled yet, over every repo.
+    pub fn incoming_commits(&self) -> usize {
+        self.data.as_ref().map_or(0, |(incoming, _)| {
+            incoming.iter().map(|repo| repo.commits.len()).sum()
+        })
     }
 }
 

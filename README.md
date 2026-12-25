@@ -84,55 +84,82 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 
 ## Terminal UI
 
-`dfutil` with no arguments opens a panel view. Four panels stack down the left side (Tools, Presets, Dotfiles, and Repos), and a detail pane beside them describes whatever is selected, with buttons for the actions that apply to it. In a terminal narrower than 90 columns, the detail pane moves under the panels. A job strip above the hint bar shows the running action or the last result, and actions run one at a time.
+`dfutil` with no arguments opens the terminal UI. A row of tabs runs under the top bar. The left side holds a tree of the lines the selected tab shows, and a detail pane beside it describes the line under the cursor, with buttons for the actions that apply to it. In a terminal narrower than 90 columns, the detail pane moves under the tree. A job strip above the hint bar shows the running action or the last result, and actions run one at a time.
 
-Everything works with the mouse as well as the keyboard: click a panel, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. Scroll the wheel over a list or the detail pane, or click or drag its scrollbar. Press `?` for the full key list.
+| Tab | Shows |
+| --- | --- |
+| To do | What is waiting on this host: tool changes to apply, dotfiles to deploy, files edited in place, and commits the repos haven't pulled |
+| Everything | Tools, Presets, Dotfiles, and Repos as one tree, each area under its own section line |
+| Tools, Presets, Dotfiles, Repos | That area alone |
 
-The arrow keys move through the whole screen. `Down` on a panel's last line moves to the panel below, and `Up` on its first line to the panel above. `Right` opens the line under the cursor; on a line with nothing to open, it moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the list. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
+The UI opens on the Everything tab, with the Tools and Dotfiles sections open. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. The cursor stays on its line when you move between Everything and an area's own tab.
 
-The Tools, Presets, and Dotfiles panels are trees. `Right` or `Enter` opens a line, and `Left` closes it or moves to its parent.
+Each area is a tree. `Right` opens a line, and `Left` closes it or moves to its parent.
 
-| Panel | A line opens to |
+| Area | A line opens to |
 | --- | --- |
 | Tools | A group's tools, then each tool's dotfile packages, their files, and the tool's linked binaries |
 | Presets | What the preset extends, its tools, and its packages |
 | Dotfiles | Each package's files |
 
-The Tools panel groups tools by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open. A tool lists the packages named in its `packages` key (see the [configuration reference](docs/config.md#tools)).
+Tools are grouped by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open. A tool lists the packages named in its `packages` key (see the [configuration reference](docs/config.md#tools)).
+
+### Act on a line
+
+`Enter` opens or closes a line that can be opened. On any other line it opens a menu of the line's actions: `Up` and `Down` choose one and `Enter` runs it. `Esc` closes the menu. A right click opens the same menu for the line under the pointer. Each action also has its own key, shown beside it in the menu, which runs the action with or without the menu open.
+
+Press `:` to search every action by name, whatever the cursor is on. Type to narrow the list, then press `Enter` to run the first match.
+
+Press `/` to filter the tree by name. The filter covers every area: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
+
+### See what is waiting
+
+The To do tab has one line for each kind of work that is waiting, and says so when there is none. `Right` shows the highlighted line in its own tab, with the cursor on the first thing waiting. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
+
+To open dfutil on the To do tab from then on, press `o` there or click **Open on this tab**. That sets `start_tab` in `host.toml`, and the same key or click removes it again. See the [configuration reference](docs/config.md#hosttoml).
+
+### Keys and mouse
+
+Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, and both scrollbars take a click or a drag. Press `?` for the full key list.
+
+`Right` on a line with nothing to open moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the tree. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
 
 | Keys | Where | Does |
 | --- | --- | --- |
-| `1` to `4`, `Tab` | Anywhere | Focuses a panel |
-| `j`, `k`, `G`, arrows | Lists | Moves down, up, to the bottom |
-| `h`, `l`, `Left`, `Right` | Lists | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
+| `1` to `6`, `Tab`, `Shift+Tab` | Anywhere | Shows a tab |
+| `j`, `k`, `G`, arrows, `PgUp`, `PgDn`, `Home`, `End` | The tree | Moves the cursor |
+| `h`, `l`, `Left`, `Right` | The tree | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
+| `Enter` | The tree | Opens or closes a line, or opens its menu |
+| `/`, `:` | Anywhere | Filters the tree, searches every action |
 | `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane a line or a page |
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
-| `Space`, `m`, `/`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, filters, changes the grouping |
+| `Space`, `m`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, changes the grouping |
 | `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back |
 | `n` | Tools | Adds a tool to `dfutil.toml` |
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
 | `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
 | `e`, `n`, `A`, `P` | Dotfiles | Edits a file or a variable, creates a file, adopts a file, creates a package |
 | `s`, `R` | Repos | Syncs, checks again |
+| `Right`, `o` | To do | Shows the line in its own tab, chooses whether dfutil opens on To do |
+
+On a section line of the Everything tab, only that area's general keys act (deploy or new tool, say), so a key meant for one line never lands on a line you can't see. `Esc` clears the filter, then the marks, then quits.
 
 ### Add and edit dotfiles
 
-The Dotfiles panel lists every package in `dfutil.toml` and whether this host deploys it. Everything it creates goes in the main content repo, uncommitted, for you to review and push.
+The Dotfiles area lists every package in `dfutil.toml` and whether this host deploys it. Everything it creates goes in the main content repo, uncommitted, for you to review and push.
 
 | Key | Does |
 | --- | --- |
-| `e` or `Enter` on a file | Opens the file's source in the editor named by `VISUAL`, or else `EDITOR`. A linked file is live as soon as you save; a template needs a deploy (`d`) to render again |
+| `e` on a file | Opens the file's source in the editor named by `VISUAL`, or else `EDITOR`. A linked file is live as soon as you save; a template needs a deploy (`d`) to render again |
 | `P` | Declares a package in `dfutil.toml`, creates its directory, and optionally adds it to this host's `host.toml` |
 | `n` | Creates an empty file in a package, at the path it should have under your home directory, and opens it in the editor |
 | `A` | Adopts a file: moves it from your home directory into a package, adds the package to this host if needed, and deploys so the original path becomes a link |
 
-Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools panel open in the editor the same way.
+Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools area open in the editor the same way.
 
 > [!WARNING]
 > An adopted file is committed and pushed with the rest of the repo. Don't adopt files that hold keys, tokens, or passwords.
-
-`Esc` clears the filter, then the marks, then quits.
 
 ## Use from ansible
 

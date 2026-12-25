@@ -22,6 +22,17 @@ pub enum BuildMode {
     Source,
 }
 
+/// The tab the terminal UI opens on.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StartTab {
+    /// Every area as one tree, the default.
+    #[default]
+    Everything,
+    /// The list of what is waiting to be applied.
+    Todo,
+}
+
 /// Where a tool with a `repo` finds its versions.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -357,6 +368,9 @@ pub struct HostConfig {
     pub palette: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// The tab the terminal UI opens on; Everything when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_tab: Option<StartTab>,
     /// Values for template variables, overriding repo defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
@@ -1293,6 +1307,21 @@ tools = ["ccstatusline"]
         let tool = &workspace.config.tools["nerd-font"];
         assert_eq!(tool.assets["any"], "Meslo.tar.xz");
         assert_eq!(tool.font_files.as_deref(), Some("MesloLGSNerdFont"));
+    }
+
+    #[test]
+    fn start_tab_names_one_of_two_tabs() {
+        let host = |text: &str| toml::from_str::<HostConfig>(&format!("repo = \"~/d\"\n{text}"));
+        assert_eq!(host("").unwrap().start_tab, None);
+        assert_eq!(
+            host("start_tab = \"todo\"\n").unwrap().start_tab,
+            Some(StartTab::Todo)
+        );
+        assert_eq!(
+            host("start_tab = \"everything\"\n").unwrap().start_tab,
+            Some(StartTab::Everything)
+        );
+        assert!(host("start_tab = \"tools\"\n").is_err());
     }
 
     #[test]

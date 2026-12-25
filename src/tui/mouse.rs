@@ -2,23 +2,33 @@
 //! it draws in a [`HitMap`]; the app looks a click or wheel event up there
 //! and turns it into the same state change a key would make.
 
-use super::state::{Grouping, Panel};
+use super::state::{Grouping, Panel, Tab};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use std::cell::RefCell;
 
-/// Something a scrollbar moves: a panel's list or the detail pane.
+/// Something a scrollbar moves: the tree or the detail pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scroll {
-    Panel(Panel),
+    Tree,
     Detail,
 }
 
 /// What a region of the screen does when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
-    /// A panel's frame or title: focuses it.
-    Focus(Panel),
+    /// A tab in the tab bar: shows it.
+    Tab(Tab),
+    /// The tree pane around its lines: takes the arrow keys back from the
+    /// detail pane, and the wheel moves the cursor.
+    Tree,
+    /// An area's section line on the Everything tab: selects it, and opens
+    /// or closes the area.
+    Section(Panel),
+    /// A line of the To do tab (row index): selects it.
+    Todo(usize),
+    /// The "open on this tab" box on the To do tab.
+    StartTab,
     /// A line of the tools list (item index): selects it, and opens or
     /// closes a group header.
     ToolItem(usize),
@@ -51,6 +61,8 @@ pub enum Hit {
     /// A line of the font picker: highlights it, or picks it when it
     /// already is.
     FontItem(usize),
+    /// A line of an open menu (index among the shown items): chooses it.
+    MenuItem(usize),
 }
 
 /// Clickable regions of the last frame, topmost last.
@@ -99,11 +111,11 @@ mod tests {
     #[test]
     fn the_last_region_added_wins_where_regions_overlap() {
         let map = HitMap::default();
-        map.add(Rect::new(0, 0, 10, 10), Hit::Focus(Panel::Tools));
+        map.add(Rect::new(0, 0, 10, 10), Hit::Section(Panel::Tools));
         map.add(Rect::new(2, 2, 3, 1), Hit::ToolItem(4));
         map.add(Rect::new(0, 0, 0, 5), Hit::Detail);
         assert_eq!(map.at(3, 2), Some(Hit::ToolItem(4)));
-        assert_eq!(map.at(3, 3), Some(Hit::Focus(Panel::Tools)));
+        assert_eq!(map.at(3, 3), Some(Hit::Section(Panel::Tools)));
         assert_eq!(map.at(20, 20), None);
         assert_eq!(map.rect_of(&Hit::Detail), None);
         map.clear();

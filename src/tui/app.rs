@@ -3,11 +3,12 @@
 //! [`App::on_event`] are plain state transitions, and the event loop in
 //! `mod.rs` carries out the [`Effect`]s they return.
 
+use super::input::Input;
 use super::input::{Field, FieldKind, Form, FormEvent, FormKind};
 use super::job::{JobContext, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, HitMap, Scroll};
 use super::state::*;
-use crate::config::{PresetDef, ToolDef, ToolKind, is_valid_name};
+use crate::config::{PresetDef, StartTab, ToolDef, ToolKind, is_valid_name};
 use crate::deploy::{self, Change, Edited, Entry, Item};
 use crate::fonts::Font;
 use crate::gitops::SyncResult;
@@ -82,6 +83,52 @@ pub enum Modal {
     Confirm(Confirm),
     Form(Form),
     Fonts(FontPicker),
+    Menu(Menu),
+}
+
+/// What choosing a menu item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    /// Press this key, as if the menu had never opened.
+    Key(KeyCode),
+    /// Send this key to an area, whatever line the cursor is on.
+    Area(Panel, KeyCode),
+    /// Show this tab.
+    Tab(Tab),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuItem {
+    pub keys: String,
+    pub label: String,
+    pub run: Run,
+}
+
+/// A list of actions to choose from: the ones for a line, or with a
+/// `filter`, a search over every action there is.
+#[derive(Debug)]
+pub struct Menu {
+    pub title: String,
+    pub items: Vec<MenuItem>,
+    pub list: Scroller,
+    pub filter: Option<Input>,
+    /// The cell to open beside: the pointer, or the selected line. Without
+    /// one the menu sits in the middle of the screen.
+    pub at: Option<(u16, u16)>,
+}
+
+impl Menu {
+    /// The items the filter leaves, as indexes into `items`.
+    pub fn shown(&self) -> Vec<usize> {
+        let needle = self
+            .filter
+            .as_ref()
+            .map(|filter| filter.text().to_lowercase())
+            .unwrap_or_default();
+        (0..self.items.len())
+            .filter(|index| self.items[*index].label.to_lowercase().contains(&needle))
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -113,7 +160,7 @@ pub struct RunningJob {
     /// Reload the session and refresh these views when the job ends.
     reload: bool,
     after: Vec<JobRequest>,
-    /// Whether this was the version lookup, whose failure the Tools panel shows.
+    /// Whether this was the version lookup, whose failure the Tools area shows.
     is_plan: bool,
 }
 
@@ -143,9 +190,65 @@ fn primary(keys: &'static str, code: KeyCode, label: impl Into<String>) -> Butto
     }
 }
 
+/// The button that opens or closes a line. Its key is an arrow, so Enter
+/// can tell it from an action and press it without asking.
+fn open_button(open: bool, what: &str) -> Button {
+    if open {
+        primary("←", KeyCode::Left, format!("Close{what}"))
+    } else {
+        primary("→", KeyCode::Right, format!("Open{what}"))
+    }
+}
+
+/// The actions of an area that don't depend on the line the cursor is on.
+/// They are the only keys its section line takes.
+pub fn area_commands(panel: Panel) -> Vec<Button> {
+    match panel {
+        Panel::Tools => vec![
+            button("g", KeyCode::Char('g'), "Change the grouping"),
+            button("n", KeyCode::Char('n'), "New tool"),
+            button("m", KeyCode::Char('m'), "Mark or clear every shown tool"),
+            button("R", KeyCode::Char('R'), "Look up versions again"),
+        ],
+        Panel::Presets => vec![button(
+            "n",
+            KeyCode::Char('n'),
+            "New preset from marked tools",
+        )],
+        Panel::Dotfiles => vec![
+            button("d", KeyCode::Char('d'), "Deploy"),
+            button("c", KeyCode::Char('c'), "Capture edits"),
+            button("P", KeyCode::Char('P'), "New package"),
+            button("n", KeyCode::Char('n'), "New file"),
+            button("A", KeyCode::Char('A'), "Adopt a file"),
+            button("p", KeyCode::Char('p'), "Next palette"),
+            button("f", KeyCode::Char('f'), "Pick a font"),
+            button("R", KeyCode::Char('R'), "Check again"),
+        ],
+        Panel::Repos => vec![
+            button("s", KeyCode::Char('s'), "Sync now"),
+            button("R", KeyCode::Char('R'), "Check again"),
+        ],
+    }
+}
+
 pub struct App {
     pub session: Session,
+    pub tab: Tab,
+    /// The area the tree's cursor is in. Its line there is that area's own
+    /// cursor, unless `at_section` is set.
     pub focus: Panel,
+    /// Set while the cursor is on the focused area's section line.
+    pub at_section: bool,
+    /// Which sections of the Everything tab are open, in area order.
+    pub sections: [bool; 4],
+    /// The tree's scroll offset. Its cursor follows from `focus`.
+    pub tree: Scroller,
+    /// The To do tab's cursor.
+    pub todo: Scroller,
+    /// The text that narrows the tree to matching lines.
+    pub filter: Input,
+    pub filtering: bool,
     pub tools: ToolsState,
     pub presets: PresetsState,
     pub dotfiles: DotfilesState,
@@ -158,7 +261,7 @@ pub struct App {
     /// Animation frame for the running-job indicator.
     pub frame: usize,
     pub detail_scroll: usize,
-    /// Set while the detail pane has the arrow keys in place of the panel.
+    /// Set while the detail pane has the arrow keys in place of the tree.
     pub detail_focus: bool,
     /// The cell under the mouse pointer, for the hover highlight.
     pub hover: Option<(u16, u16)>,
@@ -184,9 +287,22 @@ pub struct App {
 
 impl App {
     pub fn new(session: Session) -> Self {
+        let tab = match session.workspace.host.start_tab {
+            Some(StartTab::Todo) => Tab::Todo,
+            Some(StartTab::Everything) | None => Tab::Everything,
+        };
         let mut app = Self {
             session,
+            tab,
             focus: Panel::Tools,
+            at_section: true,
+            // Tools and Dotfiles are where the work is; the other two are
+            // a line each until opened.
+            sections: [true, false, true, false],
+            tree: Scroller::default(),
+            todo: Scroller::default(),
+            filter: Input::default(),
+            filtering: false,
             tools: ToolsState::default(),
             presets: PresetsState::default(),
             dotfiles: DotfilesState::default(),
@@ -377,22 +493,40 @@ impl App {
         }
     }
 
-    /// Brings the trees in line with a freshly loaded session, keeping each
-    /// cursor on the line it was on.
+    /// Brings the trees in line with a freshly loaded session.
     fn after_reload(&mut self) {
+        self.keeping_cursors(|app| app.refresh_package_files());
+    }
+
+    /// Makes a change that moves lines around, keeping each area's cursor
+    /// on the line it was on.
+    fn keeping_cursors(&mut self, change: impl FnOnce(&mut Self)) {
         let tool = self.tool_anchor();
-        let preset = self.current_preset_item().map(|item| item.key());
-        let dot = self.current_dot().map(|row| row.key());
-        self.refresh_package_files();
+        let preset = self.current_preset_item();
+        let dot = self.current_dot();
+        let repo = self.repo_rows().get(self.repos.list.cursor).cloned();
+        change(self);
         self.restore_tool_anchor(tool);
-        self.select_dot(dot.as_deref());
-        if let Some(key) = preset
-            && let Some(index) = self
-                .preset_items()
+        // A line that went away with its parent closed leaves the cursor
+        // on the parent.
+        if let Some(DotRow::File { package, .. }) = &dot {
+            self.select_dot(Some(&format!("package:{package}")));
+        }
+        self.select_dot(dot.map(|row| row.key()).as_deref());
+        if let Some(item) = preset {
+            let items = self.preset_items();
+            let same = items.iter().position(|other| other.key() == item.key());
+            let parent = items
                 .iter()
-                .position(|item| item.key() == key)
+                .position(|other| other.depth() == 0 && other.preset() == item.preset());
+            if let Some(index) = same.or(parent) {
+                self.presets.list.cursor = index;
+            }
+        }
+        if let Some(row) = repo
+            && let Some(index) = self.repo_rows().iter().position(|other| *other == row)
         {
-            self.presets.list.cursor = index;
+            self.repos.list.cursor = index;
         }
         self.clamp_lists();
     }
@@ -597,9 +731,15 @@ impl App {
             .collect()
     }
 
+    /// The filter text, lower case, as the lists match it.
+    fn needle(&self) -> String {
+        self.filter.text().to_lowercase()
+    }
+
     pub fn tool_items(&self) -> Vec<ToolItem> {
         let config = &self.session.workspace.config;
         self.tools.items(
+            &self.needle(),
             &config.tools,
             &config.presets,
             &self.active_presets(),
@@ -623,9 +763,11 @@ impl App {
     }
 
     /// The open-state key of a line that can be opened, and whether it is
-    /// open. Tools count only when they have packages or binaries to show.
+    /// open. Tools count only when they have packages or binaries to show,
+    /// and groups only without a filter, which holds every group open.
     fn tool_node(&self, item: &ToolItem) -> Option<(String, bool)> {
         match item {
+            ToolItem::Header { .. } if !self.filter.is_empty() => None,
             ToolItem::Header { key, open, .. } => Some((key.clone(), *open)),
             ToolItem::Package {
                 tool, name, open, ..
@@ -698,7 +840,8 @@ impl App {
     }
 
     pub fn preset_items(&self) -> Vec<PresetItem> {
-        self.presets.items(&self.session.workspace.config.presets)
+        self.presets
+            .items(&self.session.workspace.config.presets, &self.needle())
     }
 
     pub fn current_preset_item(&self) -> Option<PresetItem> {
@@ -726,11 +869,15 @@ impl App {
 
     pub fn dot_rows(&self) -> Vec<DotRow> {
         self.dotfiles.rows(
-            &self.package_names(),
-            &self.session.selection.packages,
-            &self.package_files,
-            !self.session.workspace.palettes.is_empty(),
-            &self.var_names(),
+            DotSources {
+                home: &self.session.workspace.paths.home,
+                packages: &self.package_names(),
+                deployed: &self.session.selection.packages,
+                files: &self.package_files,
+                has_palettes: !self.session.workspace.palettes.is_empty(),
+                vars: &self.var_names(),
+            },
+            &self.needle(),
         )
     }
 
@@ -755,10 +902,15 @@ impl App {
     }
 
     pub fn repo_rows(&self) -> Vec<RepoRow> {
-        let mut rows: Vec<RepoRow> = (0..self.session.workspace.roots.len())
+        let needle = self.needle();
+        let roots = &self.session.workspace.roots;
+        let mut rows: Vec<RepoRow> = (0..roots.len())
+            .filter(|index| roots[*index].name.to_lowercase().contains(&needle))
             .map(RepoRow::Root)
             .collect();
-        rows.push(RepoRow::Schedule);
+        if "schedule".contains(&needle) {
+            rows.push(RepoRow::Schedule);
+        }
         rows
     }
 
@@ -769,6 +921,12 @@ impl App {
     /// Identifies what the detail pane shows, so a new selection scrolls it
     /// back to the top.
     fn detail_key(&self) -> String {
+        if self.tab == Tab::Todo {
+            return format!("to do/{:?}", self.current_todo());
+        }
+        if self.at_section {
+            return format!("section/{:?}", self.focus);
+        }
         let which = match self.focus {
             Panel::Tools => format!("{:?}", self.tool_anchor()),
             Panel::Presets => format!("{:?}", self.current_preset_item()),
@@ -779,6 +937,7 @@ impl App {
     }
 
     fn settle(&mut self) {
+        self.normalize();
         let key = self.detail_key();
         if key != self.detail_for {
             self.detail_for = key;
@@ -804,7 +963,7 @@ impl App {
         if let Some(modal) = self.modal.take() {
             return self.modal_key(modal, key);
         }
-        if self.tools.filtering {
+        if self.filtering {
             self.filter_key(key);
             return Effect::None;
         }
@@ -822,7 +981,7 @@ impl App {
                     return Effect::None;
                 }
                 KeyCode::Right | KeyCode::Char('l') => return Effect::None,
-                // Any other key acts on the panel's selection as usual.
+                // Any other key acts on the tree's selection as usual.
                 _ => {}
             }
         }
@@ -832,20 +991,19 @@ impl App {
             _ if control => return Effect::None,
             KeyCode::Char('q') => return self.request_quit(armed),
             KeyCode::Esc => {
-                if !self.tools.filter.is_empty() {
-                    self.change_tools(|tools| tools.filter.clear());
+                if !self.filter.is_empty() {
+                    self.clear_filter();
                 } else if !self.tools.marked.is_empty() {
                     self.tools.marked.clear();
                     self.info("marks cleared");
                 } else {
                     return self.request_quit(armed);
                 }
-                return Effect::None;
             }
-            KeyCode::Tab => self.focus_panel(self.focus.next()),
-            KeyCode::BackTab => self.focus_panel(self.focus.prev()),
-            KeyCode::Char(digit @ '1'..='4') => {
-                self.focus_panel(Panel::ALL[digit as usize - '1' as usize]);
+            KeyCode::Tab => self.show_tab(self.tab.next()),
+            KeyCode::BackTab => self.show_tab(self.tab.prev()),
+            KeyCode::Char(digit @ '1'..='6') => {
+                self.show_tab(Tab::ALL[digit as usize - '1' as usize]);
             }
             KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
             KeyCode::Char('L') => self.modal = Some(Modal::Log { scroll: None }),
@@ -853,17 +1011,60 @@ impl App {
             KeyCode::Char('K') => return self.scroll_detail(-1),
             KeyCode::Char('a') => self.apply_all(),
             KeyCode::Char('U') => self.confirm_update(),
-            _ => return self.panel_key(key, true),
+            KeyCode::Char(':') => self.open_search(),
+            KeyCode::Char('/') => {
+                // The To do tab has nothing to filter, so search everything.
+                if self.tab == Tab::Todo {
+                    self.show_tab(Tab::Everything);
+                }
+                self.filtering = true;
+            }
+            KeyCode::Down | KeyCode::Char('j') => self.step(|at, _| at + 1),
+            KeyCode::Up | KeyCode::Char('k') => self.step(|at, _| at.saturating_sub(1)),
+            KeyCode::PageDown => self.step(|at, _| at + PAGE),
+            KeyCode::PageUp => self.step(|at, _| at.saturating_sub(PAGE)),
+            KeyCode::Home => self.step(|_, _| 0),
+            KeyCode::End | KeyCode::Char('G') => self.step(|_, last| last),
+            KeyCode::Enter => return self.enter(),
+            _ => return self.line_key(key),
         }
         Effect::None
     }
 
-    fn focus_panel(&mut self, panel: Panel) {
-        self.focus = panel;
+    // ----- tabs and the tree ----------------------------------------------
+
+    fn show_tab(&mut self, tab: Tab) {
+        self.tab = tab;
         self.detail_focus = false;
+        self.filtering = false;
+        // Coming back to Everything from a line in an area's own tab, open
+        // that area so the cursor stays on the line.
+        if tab == Tab::Everything && !self.at_section && self.panel_len(self.focus) > 0 {
+            self.sections[self.focus.index()] = true;
+        }
     }
 
-    fn panel_len(&self, panel: Panel) -> usize {
+    /// Moves the cursor to a line of `panel`, showing it if the current
+    /// tab doesn't: Everything opens the area, another area's tab gives way
+    /// to this one's.
+    fn focus_line(&mut self, panel: Panel) {
+        self.focus = panel;
+        self.at_section = false;
+        self.detail_focus = false;
+        match self.tab {
+            Tab::Everything => self.sections[panel.index()] = true,
+            tab if tab.panel() == Some(panel) => {}
+            _ => self.tab = Tab::of(panel),
+        }
+    }
+
+    /// Whether the Everything tab shows the lines of `panel`. A filter
+    /// opens every area, so no match stays hidden.
+    pub fn section_open(&self, panel: Panel) -> bool {
+        self.sections[panel.index()] || !self.filter.is_empty()
+    }
+
+    pub fn panel_len(&self, panel: Panel) -> usize {
         match panel {
             Panel::Tools => self.tool_items().len(),
             Panel::Presets => self.preset_items().len(),
@@ -881,63 +1082,526 @@ impl App {
         }
     }
 
-    /// Whether Right would open the line the cursor is on.
-    fn on_closed_node(&self) -> bool {
-        match self.focus {
-            Panel::Tools => self
-                .tool_items()
-                .get(self.tools.list.cursor)
-                .and_then(|item| self.tool_node(item))
-                .is_some_and(|(_, open)| !open),
-            Panel::Presets => matches!(
-                self.current_preset_item(),
-                Some(PresetItem::Preset { open: false, .. })
-            ),
-            Panel::Dotfiles => matches!(
-                self.current_dot(),
-                Some(DotRow::Package { open: false, .. })
-            ),
-            Panel::Repos => false,
+    fn panel_cursor(&self, panel: Panel) -> usize {
+        match panel {
+            Panel::Tools => self.tools.list.cursor,
+            Panel::Presets => self.presets.list.cursor,
+            Panel::Dotfiles => self.dotfiles.list.cursor,
+            Panel::Repos => self.repos.list.cursor,
         }
     }
 
-    /// Sends a key to the focused panel. With `cross`, the arrows also leave
-    /// the list: Down past the last line and Up past the first move to the
-    /// panel below or above, and Right on a line with nothing to open moves
-    /// to the detail pane. The wheel passes `false`, so it stops at the ends.
-    fn panel_key(&mut self, key: KeyEvent, cross: bool) -> Effect {
-        if cross {
-            let index = self.focus.index();
-            let len = self.panel_len(self.focus);
-            let cursor = self.panel_list(self.focus).cursor;
-            match key.code {
-                KeyCode::Down | KeyCode::Char('j') if cursor + 1 >= len => {
-                    if let Some(below) = Panel::ALL.get(index + 1).copied() {
-                        self.focus = below;
-                        self.panel_list(below).home();
+    /// Every line of the tree the current tab shows, top to bottom. The To
+    /// do tab has none: it lists [`App::todo_rows`] instead.
+    pub fn nodes(&self) -> Vec<Node> {
+        let lines =
+            |panel: Panel| (0..self.panel_len(panel)).map(move |index| Node::Line(panel, index));
+        match self.tab {
+            Tab::Todo => Vec::new(),
+            Tab::Everything => {
+                let mut nodes = Vec::new();
+                for panel in Panel::ALL {
+                    nodes.push(Node::Section(panel));
+                    if self.section_open(panel) {
+                        nodes.extend(lines(panel));
                     }
-                    return Effect::None;
                 }
-                KeyCode::Up | KeyCode::Char('k') if cursor == 0 => {
-                    if let Some(above) = index.checked_sub(1).map(|index| Panel::ALL[index]) {
-                        self.focus = above;
-                        let len = self.panel_len(above);
-                        self.panel_list(above).end(len);
-                    }
-                    return Effect::None;
-                }
-                KeyCode::Right | KeyCode::Char('l') if !self.on_closed_node() => {
-                    self.detail_focus = true;
-                    return Effect::None;
-                }
-                _ => {}
+                nodes
+            }
+            Tab::Tools | Tab::Presets | Tab::Dotfiles | Tab::Repos => Panel::ALL
+                .into_iter()
+                .filter(|panel| self.tab.panel() == Some(*panel))
+                .flat_map(lines)
+                .collect(),
+        }
+    }
+
+    /// Where the cursor is in `nodes`.
+    pub fn tree_cursor(&self, nodes: &[Node]) -> usize {
+        let wanted = if self.at_section {
+            Node::Section(self.focus)
+        } else {
+            Node::Line(self.focus, self.panel_cursor(self.focus))
+        };
+        nodes
+            .iter()
+            .position(|node| *node == wanted)
+            .or_else(|| {
+                nodes
+                    .iter()
+                    .position(|node| *node == Node::Section(self.focus))
+            })
+            .unwrap_or(0)
+    }
+
+    fn select(&mut self, node: Node) {
+        match node {
+            Node::Section(panel) => {
+                self.focus = panel;
+                self.at_section = true;
+            }
+            Node::Line(panel, index) => {
+                self.focus = panel;
+                self.at_section = false;
+                self.panel_list(panel).cursor = index;
             }
         }
+    }
+
+    /// Moves the cursor of the tree, or of the To do list. `target` gets
+    /// where the cursor is and the last line, and says where it goes.
+    fn step(&mut self, target: impl FnOnce(usize, usize) -> usize) {
+        if self.tab == Tab::Todo {
+            let last = self.todo_rows().len().saturating_sub(1);
+            self.todo.cursor = target(self.todo.cursor.min(last), last).min(last);
+            return;
+        }
+        let nodes = self.nodes();
+        let Some(last) = nodes.len().checked_sub(1) else {
+            return;
+        };
+        let to = target(self.tree_cursor(&nodes), last).min(last);
+        self.select(nodes[to]);
+    }
+
+    /// Brings the cursor in line with what the tab shows, after anything
+    /// that may have changed either.
+    fn normalize(&mut self) {
+        self.clamp_lists();
+        let rows = self.todo_rows().len();
+        self.todo.clamp(rows);
+        match self.tab {
+            Tab::Todo => {}
+            Tab::Everything => {
+                // An area with no lines on screen holds the cursor on its
+                // section line.
+                if !self.section_open(self.focus) || self.panel_len(self.focus) == 0 {
+                    self.at_section = true;
+                }
+            }
+            Tab::Tools | Tab::Presets | Tab::Dotfiles | Tab::Repos => {
+                if let Some(panel) = self.tab.panel() {
+                    self.focus = panel;
+                }
+                self.at_section = false;
+            }
+        }
+    }
+
+    /// Whether the line the cursor is on is open, when it can be opened or
+    /// closed. One the filter pinned open can't.
+    fn node_open(&self) -> Option<bool> {
         match self.focus {
+            Panel::Tools => self
+                .current_item()
+                .and_then(|item| self.tool_node(&item))
+                .map(|(_, open)| open),
+            Panel::Presets => match self.current_preset_item() {
+                Some(PresetItem::Preset {
+                    open,
+                    pinned: false,
+                    ..
+                }) => Some(open),
+                _ => None,
+            },
+            Panel::Dotfiles => match self.current_dot() {
+                Some(DotRow::Package {
+                    open,
+                    pinned: false,
+                    ..
+                }) => Some(open),
+                _ => None,
+            },
+            Panel::Repos => None,
+        }
+    }
+
+    /// How deep the line the cursor is on sits in its area's tree.
+    fn line_depth(&self) -> usize {
+        match self.focus {
+            Panel::Tools => self.current_item().map_or(0, |item| item.depth()),
+            Panel::Presets => self.current_preset_item().map_or(0, |item| item.depth()),
+            Panel::Dotfiles => self.current_dot().map_or(0, |row| row.depth()),
+            Panel::Repos => 0,
+        }
+    }
+
+    /// Sends a key to one area's handler.
+    fn area_key(&mut self, panel: Panel, key: KeyEvent) -> Effect {
+        match panel {
             Panel::Tools => self.tools_key(key),
             Panel::Presets => self.presets_key(key),
             Panel::Dotfiles => self.dotfiles_key(key),
             Panel::Repos => self.repos_key(key),
+        }
+    }
+
+    /// A key for the line the cursor is on. Left and Right work the tree:
+    /// Right opens a closed line and otherwise moves to the detail pane,
+    /// Left closes an open line and otherwise goes up to its parent.
+    fn line_key(&mut self, key: KeyEvent) -> Effect {
+        if self.tab == Tab::Todo {
+            return self.todo_key(key);
+        }
+        let everything = self.tab == Tab::Everything;
+        let panel = self.focus;
+        if self.at_section {
+            let open = self.section_open(panel);
+            match key.code {
+                KeyCode::Right | KeyCode::Char('l') if !open => self.sections[panel.index()] = true,
+                KeyCode::Right | KeyCode::Char('l') => self.detail_focus = true,
+                // A filter holds every area open, so there is nothing to close.
+                KeyCode::Left | KeyCode::Char('h' | ' ') if !self.filter.is_empty() => {}
+                KeyCode::Left | KeyCode::Char('h') => self.sections[panel.index()] = false,
+                KeyCode::Char(' ') => self.sections[panel.index()] = !open,
+                // A section line takes its area's general keys only, so a
+                // key meant for a line never lands on whichever line the
+                // area's cursor was left on.
+                code if area_commands(panel)
+                    .iter()
+                    .any(|command| command.code == code) =>
+                {
+                    return self.area_key(panel, key);
+                }
+                _ => {}
+            }
+            return Effect::None;
+        }
+        match key.code {
+            KeyCode::Right | KeyCode::Char('l') if self.node_open() != Some(false) => {
+                self.detail_focus = true;
+                Effect::None
+            }
+            KeyCode::Left | KeyCode::Char('h')
+                if everything && self.node_open() != Some(true) && self.line_depth() == 0 =>
+            {
+                self.at_section = true;
+                Effect::None
+            }
+            _ => self.area_key(panel, key),
+        }
+    }
+
+    /// Enter opens or closes a line that does nothing else first, and
+    /// otherwise lists what can be done with it. It never starts a job.
+    fn enter(&mut self) -> Effect {
+        match self.menu_actions().first() {
+            None => Effect::None,
+            Some(first)
+                if self.tab != Tab::Todo
+                    && matches!(first.code, KeyCode::Left | KeyCode::Right) =>
+            {
+                self.press(first.code)
+            }
+            Some(_) => {
+                self.open_menu(None);
+                Effect::None
+            }
+        }
+    }
+
+    // ----- to do ----------------------------------------------------------
+
+    /// What is waiting, one line per kind, each with its count.
+    pub fn todo_rows(&self) -> Vec<TodoRow> {
+        let tools = self
+            .tools
+            .plan
+            .as_ref()
+            .map_or(0, |plan| plan.changes().count());
+        [
+            TodoRow::Tools(tools),
+            TodoRow::Deploy(self.dotfiles.pending()),
+            TodoRow::Edited(self.dotfiles.edited.len()),
+            TodoRow::Incoming(self.repos.incoming_commits()),
+        ]
+        .into_iter()
+        .filter(|row| row.count() > 0)
+        .collect()
+    }
+
+    /// The number a tab shows beside its name: the To do tab's lines, or
+    /// what is waiting in an area.
+    pub fn tab_count(&self, tab: Tab) -> usize {
+        let rows = self.todo_rows();
+        match tab.panel() {
+            None if tab == Tab::Todo => rows.len(),
+            None => 0,
+            Some(panel) => rows
+                .iter()
+                .filter(|row| row.panel() == panel)
+                .map(|row| row.count())
+                .sum(),
+        }
+    }
+
+    pub fn current_todo(&self) -> Option<TodoRow> {
+        self.todo_rows().get(self.todo.cursor).copied()
+    }
+
+    /// Whether this host opens the UI on the To do tab.
+    pub fn starts_on_todo(&self) -> bool {
+        self.session.workspace.host.start_tab == Some(StartTab::Todo)
+    }
+
+    fn todo_key(&mut self, key: KeyEvent) -> Effect {
+        match key.code {
+            KeyCode::Right | KeyCode::Char('l') => self.show_todo(),
+            KeyCode::Char('o') => self.toggle_start_tab(),
+            KeyCode::Char('d' | 'c') => return self.dotfiles_key(key),
+            KeyCode::Char('s') => return self.repos_key(key),
+            KeyCode::Char('R') => {
+                self.want(JobRequest::LoadPlan);
+                self.want(JobRequest::LoadDotfiles);
+                self.want(JobRequest::LoadSync);
+                self.info("checking tools, dotfiles, and repos again");
+            }
+            _ => {}
+        }
+        Effect::None
+    }
+
+    /// Shows what the highlighted To do line counts: its area's tab, with
+    /// the cursor on the first line that is waiting.
+    fn show_todo(&mut self) {
+        let Some(row) = self.current_todo() else {
+            return;
+        };
+        // A filter could be hiding the line.
+        self.filter.clear();
+        self.tab = Tab::of(row.panel());
+        self.focus = row.panel();
+        self.at_section = false;
+        let index = match row {
+            TodoRow::Tools(_) => {
+                let rows = self.tools.rows();
+                self.tool_items().iter().position(|item| {
+                    matches!(item, ToolItem::Tool(index) if rows[*index].action.changes_something())
+                })
+            }
+            TodoRow::Deploy(_) => self
+                .dot_rows()
+                .iter()
+                .position(|row| matches!(row, DotRow::Change(_))),
+            TodoRow::Edited(_) => self
+                .dot_rows()
+                .iter()
+                .position(|row| matches!(row, DotRow::Edited(_))),
+            TodoRow::Incoming(_) => self.repo_rows().iter().position(|row| {
+                matches!(row, RepoRow::Root(index) if self
+                    .repos
+                    .incoming(&self.session.workspace.roots[*index].name)
+                    .is_some_and(|repo| !repo.commits.is_empty()))
+            }),
+        };
+        self.panel_list(row.panel()).cursor = index.unwrap_or(0);
+    }
+
+    /// Turns "open on the To do tab" on or off for this host.
+    fn toggle_start_tab(&mut self) {
+        // A job that changes things may be writing host.toml itself.
+        if self.job.as_ref().is_some_and(|job| job.reload) {
+            self.refuse_if_busy();
+            return;
+        }
+        let on = !self.starts_on_todo();
+        let value = on.then_some("todo");
+        if let Err(error) =
+            crate::config_edit::host_set(&self.session.host_path, "start_tab", value)
+        {
+            self.fail(format!("{error:#}"));
+            return;
+        }
+        self.session.workspace.host.start_tab = on.then_some(StartTab::Todo);
+        self.say(
+            if on {
+                "✓ dfutil opens on the To do tab from now on"
+            } else {
+                "✓ dfutil opens on the Everything tab from now on"
+            },
+            Tone::Success,
+        );
+    }
+
+    // ----- menus ----------------------------------------------------------
+
+    /// What the screen region of the line the cursor is on is recorded as.
+    fn cursor_hit(&self) -> Option<Hit> {
+        if self.tab == Tab::Todo {
+            return Some(Hit::Todo(self.todo.cursor));
+        }
+        let nodes = self.nodes();
+        Some(match *nodes.get(self.tree_cursor(&nodes))? {
+            Node::Section(panel) => Hit::Section(panel),
+            Node::Line(Panel::Tools, index) => Hit::ToolItem(index),
+            Node::Line(Panel::Presets, index) => Hit::Preset(index),
+            Node::Line(Panel::Dotfiles, index) => Hit::DotRow(index),
+            Node::Line(Panel::Repos, index) => Hit::RepoRow(index),
+        })
+    }
+
+    /// A short name for the line the cursor is on, as a menu's title.
+    fn selection_name(&self) -> String {
+        if self.tab == Tab::Todo {
+            return Tab::Todo.title().into();
+        }
+        if self.at_section {
+            return self.focus.title().into();
+        }
+        let name = match self.focus {
+            Panel::Tools => match self.current_item() {
+                Some(ToolItem::Header { label, .. }) => Some(label),
+                Some(ToolItem::Package { name, .. } | ToolItem::Binary { name, .. }) => Some(name),
+                Some(ToolItem::File { package, index, .. }) => self
+                    .package_file(&package, index)
+                    .map(|entry| entry.relative.display().to_string()),
+                Some(ToolItem::Tool(_)) => self.current_tool().map(|row| row.name.clone()),
+                None => None,
+            },
+            Panel::Presets => self
+                .current_preset_item()
+                .map(|item| item.name().to_string()),
+            Panel::Dotfiles => match self.current_dot() {
+                Some(DotRow::Package { name, .. } | DotRow::Var(name)) => Some(name),
+                Some(DotRow::File { package, index }) => self
+                    .package_file(&package, index)
+                    .map(|entry| entry.relative.display().to_string()),
+                Some(DotRow::Palette) => Some("Palette".into()),
+                Some(DotRow::Font) => Some("Font".into()),
+                Some(DotRow::Edited(_)) => Some("Edited file".into()),
+                Some(DotRow::Change(_) | DotRow::Current(_) | DotRow::Problem(_)) | None => None,
+            },
+            Panel::Repos => match self.current_repo() {
+                Some(RepoRow::Root(index)) => {
+                    Some(self.session.workspace.roots[index].name.clone())
+                }
+                Some(RepoRow::Schedule) => Some("Schedule".into()),
+                None => None,
+            },
+        };
+        name.unwrap_or_else(|| self.focus.title().into())
+    }
+
+    /// Everything that can be done with the line the cursor is on: the
+    /// detail pane's buttons, plus marking and opening, which the pane
+    /// leaves to the keys.
+    pub fn menu_actions(&self) -> Vec<Button> {
+        let mut actions = self.detail_actions();
+        if self.tab == Tab::Todo || self.at_section {
+            return actions;
+        }
+        match self.focus {
+            Panel::Tools => match self.current_item() {
+                Some(ToolItem::Tool(_)) => {
+                    let marked = self
+                        .current_tool()
+                        .is_some_and(|row| self.tools.marked.contains(&row.name));
+                    actions.push(button(
+                        "space",
+                        KeyCode::Char(' '),
+                        if marked { "Unmark" } else { "Mark" },
+                    ));
+                    if let Some(open) = self.node_open() {
+                        actions.push(open_button(open, ""));
+                    }
+                }
+                Some(ToolItem::Package { open, .. }) => actions.insert(0, open_button(open, "")),
+                Some(ToolItem::File { .. }) => {
+                    actions.insert(0, primary("e", KeyCode::Char('e'), "Edit"));
+                }
+                _ => {}
+            },
+            Panel::Presets => {
+                if let Some(open) = self.node_open() {
+                    actions.push(open_button(open, ""));
+                }
+            }
+            Panel::Dotfiles | Panel::Repos => {}
+        }
+        actions
+    }
+
+    /// Opens the menu for the line the cursor is on, beside `at` or else
+    /// beside the line.
+    fn open_menu(&mut self, at: Option<(u16, u16)>) {
+        let mut items: Vec<MenuItem> = self
+            .menu_actions()
+            .into_iter()
+            .map(|action| MenuItem {
+                keys: action.keys.into(),
+                label: action.label,
+                run: Run::Key(action.code),
+            })
+            .collect();
+        if self.tab == Tab::Everything {
+            items.push(go_to(Tab::of(self.focus), "Show in the"));
+        }
+        if items.is_empty() {
+            return;
+        }
+        let beside = self
+            .cursor_hit()
+            .and_then(|hit| self.hits.rect_of(&hit))
+            .map(|line| (line.x + 4, line.y));
+        self.modal = Some(Modal::Menu(Menu {
+            title: self.selection_name(),
+            items,
+            list: Scroller::default(),
+            filter: None,
+            at: at.or(beside),
+        }));
+    }
+
+    /// Opens the search over every action: the line's own, each area's
+    /// general ones, the ones that work anywhere, and the tabs.
+    fn open_search(&mut self) {
+        let mut items = Vec::new();
+        if self.tab != Tab::Todo && !self.at_section {
+            let name = self.selection_name();
+            items.extend(self.menu_actions().into_iter().map(|action| MenuItem {
+                keys: action.keys.into(),
+                label: format!("{name}: {}", action.label),
+                run: Run::Key(action.code),
+            }));
+        }
+        for panel in Panel::ALL {
+            items.extend(area_commands(panel).into_iter().map(|command| MenuItem {
+                keys: command.keys.into(),
+                label: format!("{}: {}", panel.title(), command.label),
+                run: Run::Area(panel, command.code),
+            }));
+        }
+        let anywhere = [
+            ("a", 'a', "Apply every planned tool change"),
+            ("U", 'U', "Update everything: sync, deploy, apply"),
+            ("/", '/', "Filter the tree"),
+            ("L", 'L', "Show the log"),
+            ("?", '?', "Show the keys"),
+            ("q", 'q', "Quit"),
+        ];
+        items.extend(anywhere.into_iter().map(|(keys, code, label)| MenuItem {
+            keys: keys.into(),
+            label: label.into(),
+            run: Run::Key(KeyCode::Char(code)),
+        }));
+        items.extend(Tab::ALL.into_iter().map(|tab| go_to(tab, "Go to the")));
+        self.modal = Some(Modal::Menu(Menu {
+            title: "Actions".into(),
+            items,
+            list: Scroller::default(),
+            filter: Some(Input::default()),
+            at: None,
+        }));
+    }
+
+    fn run(&mut self, run: Run) -> Effect {
+        match run {
+            Run::Key(code) => self.press(code),
+            Run::Area(panel, code) => self.area_key(panel, KeyEvent::new(code, KeyModifiers::NONE)),
+            Run::Tab(tab) => {
+                self.show_tab(tab);
+                Effect::None
+            }
         }
     }
 
@@ -1061,6 +1725,50 @@ impl App {
                 self.modal = Some(Modal::Fonts(picker));
                 Effect::None
             }
+            Modal::Menu(mut menu) => {
+                let shown = menu.shown();
+                let len = shown.len();
+                match key.code {
+                    KeyCode::Esc => return Effect::None,
+                    KeyCode::Enter => {
+                        return match shown.get(menu.list.cursor) {
+                            Some(index) => self.run(menu.items[*index].run),
+                            None => Effect::None,
+                        };
+                    }
+                    KeyCode::Down => menu.list.down(1, len),
+                    KeyCode::Up => menu.list.up(1),
+                    KeyCode::PageDown => menu.list.down(PAGE, len),
+                    KeyCode::PageUp => menu.list.up(PAGE),
+                    _ => match &mut menu.filter {
+                        Some(filter) => {
+                            let before = filter.text().to_string();
+                            filter.handle(key);
+                            if filter.text() != before {
+                                menu.list.home();
+                            }
+                        }
+                        None => match key.code {
+                            KeyCode::Char('j') => menu.list.down(1, len),
+                            KeyCode::Char('k') => menu.list.up(1),
+                            // An action's own key runs it from the menu too.
+                            code => {
+                                let chosen = menu.items.iter().find(|item| match item.run {
+                                    Run::Key(own) | Run::Area(_, own) => own == code,
+                                    Run::Tab(tab) => {
+                                        KeyCode::Char((b'1' + tab.index() as u8) as char) == code
+                                    }
+                                });
+                                if let Some(item) = chosen {
+                                    return self.run(item.run);
+                                }
+                            }
+                        },
+                    },
+                }
+                self.modal = Some(Modal::Menu(menu));
+                Effect::None
+            }
             Modal::Form(mut form) => match form.handle_key(key) {
                 FormEvent::Pending => {
                     self.modal = Some(Modal::Form(form));
@@ -1111,6 +1819,20 @@ impl App {
                     None => Effect::None,
                 }
             }
+            // A right click on a line lists what can be done with it.
+            MouseEventKind::Down(MouseButton::Right) => {
+                self.quit_armed = false;
+                self.status = None;
+                if self.modal.is_none()
+                    && let Some(hit) = &hit
+                    && self.select_hit(hit)
+                {
+                    self.filtering = false;
+                    self.detail_focus = false;
+                    self.open_menu(Some((mouse.column, mouse.row)));
+                }
+                Effect::None
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(target) = self.drag {
                     self.scroll_to(target, mouse.row);
@@ -1129,7 +1851,13 @@ impl App {
         effect
     }
 
+    /// Presses a key on behalf of a button, a chip, or a menu line.
     fn press(&mut self, code: KeyCode) -> Effect {
+        // An arrow here opens, closes, or shows a line, so it goes to the
+        // tree even while the detail pane has the arrow keys.
+        if matches!(code, KeyCode::Left | KeyCode::Right) {
+            self.detail_focus = false;
+        }
         self.key(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
@@ -1139,9 +1867,9 @@ impl App {
         self.hits.at(column, row)
     }
 
-    /// Whether `hit` is a list line that a click only selects, so a double
-    /// click can stand for Enter. Group headers and packages in the Tools
-    /// tree already open and close on each click.
+    /// Whether `hit` is a line that a click only selects, so a double click
+    /// can stand for Enter. Section lines, group headers, and packages in
+    /// the Tools tree already open and close on each click.
     fn is_plain_line(&self, hit: &Hit) -> bool {
         if self.modal.is_some() {
             return false;
@@ -1150,13 +1878,13 @@ impl App {
             Hit::ToolItem(index) => self.tool_items().get(*index).is_some_and(|item| {
                 !matches!(item, ToolItem::Header { .. } | ToolItem::Package { .. })
             }),
-            Hit::Preset(_) | Hit::DotRow(_) | Hit::RepoRow(_) => true,
+            Hit::Preset(_) | Hit::DotRow(_) | Hit::RepoRow(_) | Hit::Todo(_) => true,
             _ => false,
         }
     }
 
-    /// Moves a list's cursor or the detail pane to where `row` falls on its
-    /// scrollbar, as drawn in the last frame.
+    /// Moves the tree's cursor or the detail pane to where `row` falls on
+    /// its scrollbar, as drawn in the last frame.
     fn scroll_to(&mut self, target: Scroll, row: u16) {
         let Some(track) = self.hits.rect_of(&Hit::Scrollbar(target)) else {
             return;
@@ -1164,10 +1892,9 @@ impl App {
         let offset = row.saturating_sub(track.y) as usize;
         let height = track.height as usize;
         match target {
-            Scroll::Panel(panel) => {
-                self.focus_panel(panel);
-                let last = self.panel_len(panel).saturating_sub(1);
-                self.panel_list(panel).cursor = scroll_position(offset, height, last);
+            Scroll::Tree => {
+                self.detail_focus = false;
+                self.step(|_, last| scroll_position(offset, height, last));
             }
             Scroll::Detail => {
                 self.detail_scroll = scroll_position(offset, height, self.detail_max.get());
@@ -1175,25 +1902,55 @@ impl App {
         }
     }
 
+    /// Puts the cursor on the line `hit` is part of. False when `hit`
+    /// isn't a line.
+    fn select_hit(&mut self, hit: &Hit) -> bool {
+        let node = match *hit {
+            Hit::Todo(index) => {
+                self.todo.cursor = index;
+                return true;
+            }
+            Hit::Section(panel) => Node::Section(panel),
+            Hit::ToolItem(index) | Hit::ToolMark(index) => Node::Line(Panel::Tools, index),
+            Hit::Preset(index) | Hit::PresetToggle(index) | Hit::PresetOpen(index) => {
+                Node::Line(Panel::Presets, index)
+            }
+            Hit::DotRow(index) => Node::Line(Panel::Dotfiles, index),
+            Hit::RepoRow(index) => Node::Line(Panel::Repos, index),
+            _ => return false,
+        };
+        self.select(node);
+        true
+    }
+
     fn click(&mut self, hit: Hit) -> Effect {
         if self.modal.is_some() {
             return self.modal_click(hit);
         }
-        if self.tools.filtering && hit != Hit::Filter {
-            self.tools.filtering = false;
+        if self.filtering {
+            match hit {
+                Hit::Filter => {}
+                // The filter's own chips: keep it or clear it.
+                Hit::Key(code @ (KeyCode::Enter | KeyCode::Esc)) => return self.press(code),
+                _ => self.filtering = false,
+            }
         }
-        // A click in the detail pane gives it the arrow keys, one on a panel
-        // takes them back, and a button or chip leaves them where they are.
+        // A click in the detail pane gives it the arrow keys, one on the
+        // tree takes them back, and a button or chip leaves them where
+        // they are.
         match hit {
             Hit::Detail => self.detail_focus = true,
             Hit::Key(_) | Hit::Palette => {}
             _ => self.detail_focus = false,
         }
+        self.select_hit(&hit);
         match hit {
-            Hit::Focus(panel) => self.focus = panel,
+            Hit::Tab(tab) => self.show_tab(tab),
+            Hit::Section(panel) if self.filter.is_empty() => {
+                self.sections[panel.index()] = !self.section_open(panel);
+            }
+            Hit::Section(_) => {}
             Hit::ToolItem(index) => {
-                self.focus = Panel::Tools;
-                self.tools.list.cursor = index;
                 // Groups and packages open and close on a click; a tool line
                 // is only selected, since a click usually means to act on it.
                 if let Some(item) = self.tool_items().get(index)
@@ -1203,49 +1960,26 @@ impl App {
                     self.set_open(key, !open);
                 }
             }
-            Hit::ToolMark(index) => {
-                self.focus = Panel::Tools;
-                self.tools.list.cursor = index;
-                self.toggle_mark();
-            }
-            Hit::Grouping(grouping) => {
-                self.focus = Panel::Tools;
-                self.change_tools(|tools| tools.grouping = grouping);
-            }
-            Hit::Filter => {
-                self.focus = Panel::Tools;
-                self.tools.filtering = true;
-            }
-            Hit::Preset(index) => {
-                self.focus = Panel::Presets;
-                self.presets.list.cursor = index;
-            }
-            Hit::PresetToggle(index) => {
-                self.focus = Panel::Presets;
-                self.presets.list.cursor = index;
-                self.toggle_preset();
-            }
-            Hit::PresetOpen(index) => {
-                self.focus = Panel::Presets;
-                self.presets.list.cursor = index;
-                self.open_preset(None);
-            }
-            Hit::DotRow(index) => {
-                self.focus = Panel::Dotfiles;
-                self.dotfiles.list.cursor = index;
-            }
-            Hit::RepoRow(index) => {
-                self.focus = Panel::Repos;
-                self.repos.list.cursor = index;
-            }
+            Hit::ToolMark(_) => self.toggle_mark(),
+            Hit::Grouping(grouping) => self.change_tools(|tools| tools.grouping = grouping),
+            Hit::Filter => self.filtering = true,
+            Hit::PresetToggle(_) => self.toggle_preset(),
+            Hit::PresetOpen(_) => self.open_preset(None),
+            Hit::StartTab => self.toggle_start_tab(),
             Hit::Key(code) => return self.press(code),
             Hit::Palette => return self.cycle_palette(),
-            Hit::Detail
+            Hit::Tree
+            | Hit::Todo(_)
+            | Hit::Preset(_)
+            | Hit::DotRow(_)
+            | Hit::RepoRow(_)
+            | Hit::Detail
             | Hit::Scrollbar(_)
             | Hit::Backdrop
             | Hit::ModalBody
             | Hit::FormField(_)
-            | Hit::FontItem(_) => {}
+            | Hit::FontItem(_)
+            | Hit::MenuItem(_) => {}
         }
         Effect::None
     }
@@ -1269,6 +2003,22 @@ impl App {
                     picker.list.cursor = index;
                 }
                 Effect::None
+            }
+            Hit::MenuItem(index) => {
+                // A click on a menu item chooses it.
+                let run = match &self.modal {
+                    Some(Modal::Menu(menu)) => {
+                        menu.shown().get(index).map(|shown| menu.items[*shown].run)
+                    }
+                    _ => None,
+                };
+                match run {
+                    Some(run) => {
+                        self.modal = None;
+                        self.run(run)
+                    }
+                    None => Effect::None,
+                }
             }
             Hit::FormField(index) => {
                 if let Some(Modal::Form(form)) = &mut self.modal
@@ -1314,110 +2064,194 @@ impl App {
                         picker.list.up(WHEEL);
                     }
                 }
+                Modal::Menu(menu) => {
+                    let len = menu.shown().len();
+                    if direction > 0 {
+                        menu.list.down(1, len);
+                    } else {
+                        menu.list.up(1);
+                    }
+                }
             }
             return Effect::None;
         }
         let Some(hit) = hit else {
             return Effect::None;
         };
-        let panel = match hit {
-            Hit::Detail => return self.scroll_detail(WHEEL as isize * direction),
-            Hit::Focus(panel) => panel,
-            Hit::ToolItem(_) | Hit::ToolMark(_) | Hit::Grouping(_) | Hit::Filter => Panel::Tools,
-            Hit::Preset(_) | Hit::PresetToggle(_) | Hit::PresetOpen(_) => Panel::Presets,
-            Hit::DotRow(_) => Panel::Dotfiles,
-            Hit::RepoRow(_) => Panel::Repos,
-            Hit::Scrollbar(Scroll::Panel(panel)) => panel,
-            Hit::Scrollbar(Scroll::Detail) => {
+        match hit {
+            Hit::Detail | Hit::Scrollbar(Scroll::Detail) => {
                 return self.scroll_detail(WHEEL as isize * direction);
             }
+            Hit::Tree
+            | Hit::Section(_)
+            | Hit::Todo(_)
+            | Hit::StartTab
+            | Hit::ToolItem(_)
+            | Hit::ToolMark(_)
+            | Hit::Grouping(_)
+            | Hit::Filter
+            | Hit::Preset(_)
+            | Hit::PresetToggle(_)
+            | Hit::PresetOpen(_)
+            | Hit::DotRow(_)
+            | Hit::RepoRow(_)
+            | Hit::Scrollbar(Scroll::Tree) => {}
             _ => return Effect::None,
-        };
-        self.focus_panel(panel);
-        let code = if direction > 0 {
-            KeyCode::Down
+        }
+        self.detail_focus = false;
+        if direction > 0 {
+            self.step(|at, _| at + 1);
         } else {
-            KeyCode::Up
-        };
-        self.panel_key(KeyEvent::new(code, KeyModifiers::NONE), false)
+            self.step(|at, _| at.saturating_sub(1));
+        }
+        Effect::None
     }
 
     // ----- hints and buttons --------------------------------------------------
 
-    /// The hint bar for the focused panel. Every chip is clickable.
+    /// The hint bar for where the cursor is. Every chip is clickable.
     pub fn hints(&self) -> Vec<Button> {
+        if self.filtering {
+            return vec![
+                button("enter", KeyCode::Enter, "keep filter"),
+                button("esc", KeyCode::Esc, "clear filter"),
+            ];
+        }
         if self.detail_focus {
             return vec![
                 button("↑/↓", KeyCode::Down, "scroll"),
                 button("pgdn", KeyCode::PageDown, "page down"),
                 button("pgup", KeyCode::PageUp, "page up"),
-                button("←", KeyCode::Left, "back to the list"),
+                button("←", KeyCode::Esc, "back to the tree"),
             ];
         }
-        let mut hints = match self.focus {
-            Panel::Tools if self.tools.filtering => vec![
-                button("enter", KeyCode::Enter, "keep filter"),
-                button("esc", KeyCode::Esc, "clear filter"),
-            ],
-            Panel::Tools => vec![
-                button("space", KeyCode::Char(' '), "mark"),
-                button("u", KeyCode::Char('u'), "update"),
-                button("r", KeyCode::Char('r'), "reinstall"),
-                button("b", KeyCode::Char('b'), "roll back"),
-                button("x", KeyCode::Char('x'), "uninstall"),
-                button("g", KeyCode::Char('g'), "group"),
-                button("/", KeyCode::Char('/'), "filter"),
-                button("n", KeyCode::Char('n'), "new tool"),
-            ],
-            Panel::Presets => vec![
-                button("space", KeyCode::Char(' '), "turn on/off"),
-                button("n", KeyCode::Char('n'), "new from marked"),
-            ],
-            Panel::Dotfiles => vec![
+        let mut hints = if self.tab == Tab::Todo {
+            vec![
+                button("enter", KeyCode::Enter, "actions"),
+                button("→", KeyCode::Right, "show"),
                 button("d", KeyCode::Char('d'), "deploy"),
                 button("c", KeyCode::Char('c'), "capture edits"),
-                button("e", KeyCode::Char('e'), "edit"),
-                button("n", KeyCode::Char('n'), "new file"),
-                button("A", KeyCode::Char('A'), "adopt"),
-                button("P", KeyCode::Char('P'), "new package"),
-                button("p", KeyCode::Char('p'), "palette"),
-                button("f", KeyCode::Char('f'), "font"),
-            ],
-            Panel::Repos => vec![
                 button("s", KeyCode::Char('s'), "sync"),
-                button("R", KeyCode::Char('R'), "check again"),
-            ],
+                button("o", KeyCode::Char('o'), "open on this tab"),
+            ]
+        } else if self.at_section {
+            // The rest of the area's commands are buttons in the detail pane.
+            let mut hints = vec![button("enter", KeyCode::Enter, "open/close")];
+            hints.extend(match self.focus {
+                Panel::Tools => vec![
+                    button("g", KeyCode::Char('g'), "group"),
+                    button("n", KeyCode::Char('n'), "new tool"),
+                ],
+                Panel::Presets => vec![button("n", KeyCode::Char('n'), "new from marked")],
+                Panel::Dotfiles => vec![
+                    button("d", KeyCode::Char('d'), "deploy"),
+                    button("c", KeyCode::Char('c'), "capture edits"),
+                ],
+                Panel::Repos => vec![
+                    button("s", KeyCode::Char('s'), "sync"),
+                    button("R", KeyCode::Char('R'), "check again"),
+                ],
+            });
+            hints
+        } else {
+            let mut hints = vec![button("enter", KeyCode::Enter, "actions")];
+            hints.extend(match self.focus {
+                Panel::Tools => vec![
+                    button("space", KeyCode::Char(' '), "mark"),
+                    button("u", KeyCode::Char('u'), "update"),
+                    button("x", KeyCode::Char('x'), "uninstall"),
+                    button("g", KeyCode::Char('g'), "group"),
+                ],
+                Panel::Presets => vec![
+                    button("space", KeyCode::Char(' '), "turn on/off"),
+                    button("n", KeyCode::Char('n'), "new from marked"),
+                ],
+                Panel::Dotfiles => vec![
+                    button("d", KeyCode::Char('d'), "deploy"),
+                    button("c", KeyCode::Char('c'), "capture edits"),
+                    button("e", KeyCode::Char('e'), "edit"),
+                    button("n", KeyCode::Char('n'), "new file"),
+                ],
+                Panel::Repos => vec![
+                    button("s", KeyCode::Char('s'), "sync"),
+                    button("R", KeyCode::Char('R'), "check again"),
+                ],
+            });
+            hints
         };
-        if !self.tools.filtering {
-            let changes = self
-                .tools
-                .plan
-                .as_ref()
-                .map_or(0, |plan| plan.changes().count());
-            hints.push(button(
-                "a",
-                KeyCode::Char('a'),
-                format!("apply all ({changes})"),
-            ));
-            hints.push(button("U", KeyCode::Char('U'), "update everything"));
-            hints.push(button("L", KeyCode::Char('L'), "log"));
-            hints.push(button("?", KeyCode::Char('?'), "help"));
-            hints.push(button("q", KeyCode::Char('q'), "quit"));
+        let changes = self
+            .tools
+            .plan
+            .as_ref()
+            .map_or(0, |plan| plan.changes().count());
+        if self.tab != Tab::Todo {
+            hints.push(button("/", KeyCode::Char('/'), "filter"));
         }
+        hints.push(button(":", KeyCode::Char(':'), "all actions"));
+        hints.push(button(
+            "a",
+            KeyCode::Char('a'),
+            format!("apply all ({changes})"),
+        ));
+        hints.push(button("U", KeyCode::Char('U'), "update everything"));
+        hints.push(button("L", KeyCode::Char('L'), "log"));
+        hints.push(button("?", KeyCode::Char('?'), "help"));
+        hints.push(button("q", KeyCode::Char('q'), "quit"));
         hints
     }
 
-    /// Buttons under the detail pane for the focused selection.
+    /// The buttons for the highlighted To do line: what clears it, then
+    /// where to see it.
+    fn todo_actions(&self) -> Vec<Button> {
+        let Some(row) = self.current_todo() else {
+            return Vec::new();
+        };
+        let mut actions = match row {
+            TodoRow::Tools(count) => vec![primary(
+                "a",
+                KeyCode::Char('a'),
+                format!("Apply {count} change(s)"),
+            )],
+            TodoRow::Deploy(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
+            TodoRow::Edited(_) => vec![primary(
+                "c",
+                KeyCode::Char('c'),
+                "Capture into the templates",
+            )],
+            TodoRow::Incoming(_) => vec![
+                primary("s", KeyCode::Char('s'), "Sync now"),
+                button("U", KeyCode::Char('U'), "Sync and apply"),
+            ],
+        };
+        actions.push(button(
+            "→",
+            KeyCode::Right,
+            format!("Show in the {} tab", row.panel().title()),
+        ));
+        actions
+    }
+
+    /// Buttons under the detail pane for the line the cursor is on.
     pub fn detail_actions(&self) -> Vec<Button> {
+        if self.tab == Tab::Todo {
+            return self.todo_actions();
+        }
+        if self.at_section {
+            let mut actions = area_commands(self.focus);
+            if self.tab == Tab::Everything && self.filter.is_empty() {
+                actions.insert(0, open_button(self.section_open(self.focus), ""));
+            }
+            return actions;
+        }
         match self.focus {
             Panel::Tools => {
                 let Some(row) = self.current_tool() else {
-                    return match self.current_item() {
-                        Some(ToolItem::Header { open, .. }) => vec![primary(
-                            "space",
-                            KeyCode::Char(' '),
-                            if open { "Close group" } else { "Open group" },
-                        )],
+                    return match self.node_open() {
+                        Some(open)
+                            if matches!(self.current_item(), Some(ToolItem::Header { .. })) =>
+                        {
+                            vec![open_button(open, " group")]
+                        }
                         _ => Vec::new(),
                     };
                 };
@@ -1466,20 +2300,26 @@ impl App {
                 }
                 buttons
             }
-            Panel::Presets => match self.current_preset() {
-                Some(name) => {
+            Panel::Presets => {
+                let mut actions = Vec::new();
+                // Only a preset's own line turns it on or off.
+                if let Some(PresetItem::Preset { name, .. }) = self.current_preset_item() {
                     let on = self.session.workspace.host.presets.contains(&name);
-                    vec![
-                        primary(
-                            "space",
-                            KeyCode::Char(' '),
-                            if on { "Turn off" } else { "Turn on" },
-                        ),
-                        button("n", KeyCode::Char('n'), "New preset from marked tools"),
-                    ]
+                    actions.push(primary(
+                        "space",
+                        KeyCode::Char(' '),
+                        if on { "Turn off" } else { "Turn on" },
+                    ));
                 }
-                None => Vec::new(),
-            },
+                if self.current_preset_item().is_some() {
+                    actions.push(button(
+                        "n",
+                        KeyCode::Char('n'),
+                        "New preset from marked tools",
+                    ));
+                }
+                actions
+            }
             Panel::Dotfiles => match self.current_dot() {
                 Some(DotRow::Edited(_)) => vec![
                     primary("c", KeyCode::Char('c'), "Capture into the template"),
@@ -1488,11 +2328,15 @@ impl App {
                 Some(DotRow::Palette) => vec![primary("p", KeyCode::Char('p'), "Next palette")],
                 Some(DotRow::Font) => vec![primary("f", KeyCode::Char('f'), "Pick a font")],
                 Some(DotRow::Var(_)) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
-                Some(DotRow::Package { open, .. }) => vec![
-                    primary("enter", KeyCode::Enter, if open { "Close" } else { "Open" }),
-                    button("n", KeyCode::Char('n'), "New file"),
-                    button("A", KeyCode::Char('A'), "Adopt a file"),
-                ],
+                Some(DotRow::Package { .. }) => self
+                    .node_open()
+                    .map(|open| open_button(open, ""))
+                    .into_iter()
+                    .chain([
+                        button("n", KeyCode::Char('n'), "New file"),
+                        button("A", KeyCode::Char('A'), "Adopt a file"),
+                    ])
+                    .collect(),
                 Some(DotRow::File { .. }) => vec![
                     primary("e", KeyCode::Char('e'), "Edit"),
                     button("d", KeyCode::Char('d'), "Deploy"),
@@ -1512,7 +2356,7 @@ impl App {
         }
     }
 
-    // ----- tools panel ------------------------------------------------------
+    // ----- tools ------------------------------------------------------------
 
     /// Changes the tools view while keeping the cursor on the same item.
     fn change_tools(&mut self, change: impl FnOnce(&mut ToolsState)) {
@@ -1529,20 +2373,68 @@ impl App {
 
     fn filter_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Enter => self.tools.filtering = false,
+            KeyCode::Enter => self.filtering = false,
             KeyCode::Esc => {
-                self.tools.filtering = false;
-                self.change_tools(|tools| tools.filter.clear());
+                self.filtering = false;
+                self.clear_filter();
             }
             _ => {
-                self.tools.filter.handle(key);
-                self.tools.list.home();
-                let len = self.tool_items().len();
-                // Land on the first match rather than its group header.
-                if len > 1 {
-                    self.tools.list.cursor = 1;
+                let before = self.filter.text().to_string();
+                self.filter.handle(key);
+                if self.filter.text() != before {
+                    self.select_first_match();
                 }
             }
+        }
+    }
+
+    /// Drops the filter. What holds the line the cursor is on opens, so
+    /// the cursor stays on the line the filter found.
+    fn clear_filter(&mut self) {
+        if self.tab != Tab::Todo && !self.at_section && self.panel_len(self.focus) > 0 {
+            self.sections[self.focus.index()] = true;
+            match self.focus {
+                Panel::Tools => {
+                    let items = self.tool_items();
+                    let cursor = self.tools.list.cursor.min(items.len() - 1);
+                    let group = items[..=cursor].iter().rev().find_map(|item| match item {
+                        ToolItem::Header { key, .. } => Some(key.clone()),
+                        _ => None,
+                    });
+                    if let Some(key) = group {
+                        self.tools.open.insert(key, true);
+                    }
+                }
+                Panel::Presets => {
+                    if let Some(item) = self.current_preset_item() {
+                        self.presets.open.insert(item.preset().to_string());
+                    }
+                }
+                Panel::Dotfiles => {
+                    if let Some(DotRow::File { package, .. }) = self.current_dot() {
+                        self.dotfiles.open.insert(package);
+                    }
+                }
+                Panel::Repos => {}
+            }
+        }
+        self.keeping_cursors(|app| app.filter.clear());
+    }
+
+    /// Puts the cursor on the first line the filter left, passing over the
+    /// section lines and group headers above it.
+    fn select_first_match(&mut self) {
+        for panel in Panel::ALL {
+            self.panel_list(panel).home();
+        }
+        let tools = self.tool_items();
+        let first = self.nodes().into_iter().find(|node| match node {
+            Node::Section(_) => false,
+            Node::Line(Panel::Tools, index) => !matches!(tools[*index], ToolItem::Header { .. }),
+            Node::Line(..) => true,
+        });
+        if let Some(node) = first {
+            self.select(node);
         }
     }
 
@@ -1561,24 +2453,19 @@ impl App {
         let items = self.tool_items();
         let len = items.len();
         let current = items.get(self.tools.list.cursor).cloned();
-        let list = &mut self.tools.list;
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => list.down(1, len),
-            KeyCode::Up | KeyCode::Char('k') => list.up(1),
-            KeyCode::PageDown => list.down(PAGE, len),
-            KeyCode::PageUp => list.up(PAGE),
-            KeyCode::Home => list.home(),
-            KeyCode::End | KeyCode::Char('G') => list.end(len),
             KeyCode::Char(' ') if matches!(current, Some(ToolItem::Tool(_))) => {
                 self.toggle_mark();
                 self.tools.list.down(1, len);
             }
-            KeyCode::Char(' ') | KeyCode::Enter => {
-                if let Some(ToolItem::File { package, index, .. }) = &current {
-                    return self.edit_package_file(package, *index);
-                }
+            KeyCode::Char(' ') => {
                 if let Some((key, open)) = current.and_then(|item| self.tool_node(&item)) {
                     self.set_open(key, !open);
+                }
+            }
+            KeyCode::Char('e') => {
+                if let Some(ToolItem::File { package, index, .. }) = &current {
+                    return self.edit_package_file(package, *index);
                 }
             }
             KeyCode::Left | KeyCode::Char('h') => {
@@ -1623,7 +2510,6 @@ impl App {
                 self.change_tools(|tools| tools.grouping = next);
                 self.info(format!("tools grouped by {}", next.label()));
             }
-            KeyCode::Char('/') => self.tools.filtering = true,
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadPlan);
                 self.info("looking up tool versions again");
@@ -2075,26 +2961,21 @@ impl App {
         }
     }
 
-    // ----- presets panel ----------------------------------------------------
+    // ----- presets ----------------------------------------------------------
 
     fn presets_key(&mut self, key: KeyEvent) -> Effect {
         let items = self.preset_items();
-        let len = items.len();
         let current = items.get(self.presets.list.cursor).cloned();
         let open = match &current {
-            Some(PresetItem::Preset { open, .. }) => Some(*open),
+            Some(PresetItem::Preset {
+                open,
+                pinned: false,
+                ..
+            }) => Some(*open),
             _ => None,
         };
-        let list = &mut self.presets.list;
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => list.down(1, len),
-            KeyCode::Up | KeyCode::Char('k') => list.up(1),
-            KeyCode::PageDown => list.down(PAGE, len),
-            KeyCode::PageUp => list.up(PAGE),
-            KeyCode::Home => list.home(),
-            KeyCode::End | KeyCode::Char('G') => list.end(len),
             KeyCode::Char(' ') => self.toggle_preset(),
-            KeyCode::Enter => self.open_preset(None),
             KeyCode::Right | KeyCode::Char('l') => {
                 if open == Some(false) {
                     self.open_preset(Some(true));
@@ -2122,7 +3003,12 @@ impl App {
     /// Opens or closes the highlighted preset; `None` flips it. Lines under
     /// a preset are left alone.
     fn open_preset(&mut self, open: Option<bool>) {
-        let Some(PresetItem::Preset { name, open: was }) = self.current_preset_item() else {
+        let Some(PresetItem::Preset {
+            name,
+            open: was,
+            pinned: false,
+        }) = self.current_preset_item()
+        else {
             return;
         };
         if open.unwrap_or(!was) {
@@ -2180,33 +3066,17 @@ impl App {
         )));
     }
 
-    // ----- dotfiles panel ---------------------------------------------------
+    // ----- dotfiles ---------------------------------------------------------
 
     fn dotfiles_key(&mut self, key: KeyEvent) -> Effect {
-        let len = self.dot_rows().len();
         let current = self.current_dot();
-        let list = &mut self.dotfiles.list;
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => list.down(1, len),
-            KeyCode::Up | KeyCode::Char('k') => list.up(1),
-            KeyCode::PageDown => list.down(PAGE, len),
-            KeyCode::PageUp => list.up(PAGE),
-            KeyCode::Home => list.home(),
-            KeyCode::End | KeyCode::Char('G') => list.end(len),
-            KeyCode::Enter => match current {
-                Some(DotRow::Edited(_)) => self.dotfiles_capture(),
-                Some(DotRow::Palette) => return self.cycle_palette(),
-                Some(DotRow::Font) => self.open_fonts(),
-                Some(DotRow::Var(name)) => self.open_edit_var(name),
-                Some(DotRow::Package { name, open, .. }) => self.open_package(name, !open),
-                Some(DotRow::File { package, index }) => {
-                    return self.edit_package_file(&package, index);
-                }
-                _ => {}
-            },
             KeyCode::Right | KeyCode::Char('l') => {
                 if let Some(DotRow::Package {
-                    name, open: false, ..
+                    name,
+                    open: false,
+                    pinned: false,
+                    ..
                 }) = current
                 {
                     self.open_package(name, true);
@@ -2214,7 +3084,10 @@ impl App {
             }
             KeyCode::Left | KeyCode::Char('h') => match current {
                 Some(DotRow::Package {
-                    name, open: true, ..
+                    name,
+                    open: true,
+                    pinned: false,
+                    ..
                 }) => self.open_package(name, false),
                 // From a file, go up to its package.
                 Some(DotRow::File { package, .. }) => {
@@ -2248,7 +3121,7 @@ impl App {
         Effect::None
     }
 
-    /// Opens or closes a package in the Dotfiles panel, keeping the cursor on it.
+    /// Opens or closes a package in the Dotfiles area, keeping the cursor on it.
     fn open_package(&mut self, name: String, open: bool) {
         let key = format!("package:{name}");
         if open {
@@ -2394,7 +3267,7 @@ impl App {
             .reload()
             .map_err(|error| format!("{error:#}"))?;
         self.after_reload();
-        self.focus = Panel::Dotfiles;
+        self.focus_line(Panel::Dotfiles);
         self.open_package(package.to_string(), true);
         self.want(JobRequest::LoadDotfiles);
         Ok(())
@@ -2491,16 +3364,10 @@ impl App {
         )));
     }
 
-    // ----- repos panel ------------------------------------------------------
+    // ----- repos ------------------------------------------------------------
 
     fn repos_key(&mut self, key: KeyEvent) -> Effect {
-        let len = self.repo_rows().len();
-        let list = &mut self.repos.list;
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => list.down(1, len),
-            KeyCode::Up | KeyCode::Char('k') => list.up(1),
-            KeyCode::Home => list.home(),
-            KeyCode::End | KeyCode::Char('G') => list.end(len),
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadSync);
                 self.want(JobRequest::LoadSchedule);
@@ -2537,6 +3404,15 @@ impl App {
             yes: false,
             request: Some(JobRequest::Update),
         }));
+    }
+}
+
+/// The menu item that shows `tab`, chosen with the tab's digit.
+fn go_to(tab: Tab, verb: &str) -> MenuItem {
+    MenuItem {
+        keys: (tab.index() + 1).to_string(),
+        label: format!("{verb} {} tab", tab.title()),
+        run: Run::Tab(tab),
     }
 }
 

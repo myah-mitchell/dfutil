@@ -28,7 +28,7 @@ Config load fails on any unknown key, unknown reference (a preset naming a tool 
 
 ## host.toml
 
-`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments.
+`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments, and so does the terminal UI.
 
 ```toml
 repo = "~/.dotfiles"
@@ -41,6 +41,7 @@ scope = "user"              # or "system"
 build = "prebuilt"          # or "source"
 palette = "latte"
 font = "FiraCode"
+start_tab = "todo"          # or "everything"
 
 [vars]
 git_email = "you@example.com"
@@ -59,6 +60,7 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 | `build` | `source` builds tools that have a `crate` with `cargo install`; `prebuilt` downloads release assets |
 | `palette` | Active palette name |
 | `font` | [Nerd Font](#nerd-fonts) this host uses |
+| `start_tab` | Tab the terminal UI opens on: `everything` (the default) or `todo`. Pressing `o` on the To do tab sets or removes it |
 | `vars` | Template variable values for this host |
 | `sources` | Secondary sources for this host only, in the same form as the repo's `[sources]` |
 
@@ -211,7 +213,7 @@ The `target` is a path under `$HOME`, written without a leading `/` or `~` and w
 
 Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
-The terminal UI's Dotfiles panel creates packages and files and moves existing files into a package. See [Add and edit dotfiles](../README.md#add-and-edit-dotfiles).
+The terminal UI's Dotfiles tab creates packages and files and moves existing files into a package. See [Add and edit dotfiles](../README.md#add-and-edit-dotfiles).
 
 ## Templates and variables
 
@@ -268,7 +270,7 @@ accent = "#cba6f7"
 
 ## Nerd Fonts
 
-`font` names the [Nerd Font](https://www.nerdfonts.com/font-downloads) to use, in the repo's `[settings]` or a host's `host.toml`. `dfutil font list` shows every name with the family it installs, and `dfutil font set FiraCode` installs a font on this host and re-renders every template. In the terminal UI, press `f` in the Dotfiles panel.
+`font` names the [Nerd Font](https://www.nerdfonts.com/font-downloads) to use, in the repo's `[settings]` or a host's `host.toml`. `dfutil font list` shows every name with the family it installs, and `dfutil font set FiraCode` installs a font on this host and re-renders every template. In the terminal UI, press `f` on the Dotfiles tab.
 
 Setting `font` defines a tool called `nerd-font`, so a preset can install it on the hosts that want it:
 
