@@ -976,6 +976,9 @@ impl ReposState {
 
 // ----- helpers --------------------------------------------------------------
 
+/// What stands in for a secret variable's value anywhere it would be shown.
+pub const MASKED: &str = "********";
+
 /// Strips control characters from text that came from outside (log output,
 /// diffs, config descriptions), so it can't move the cursor or inject escape
 /// sequences into the terminal. Tabs become four spaces.

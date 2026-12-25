@@ -112,6 +112,14 @@ Press `:` to search every action by name, whatever the cursor is on. Type to nar
 
 Press `/` to filter the tree by name. The filter covers every area: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
 
+### Preview a file
+
+With the cursor on a package file, in the Dotfiles area or under a tool, the detail pane gives its lower part to a preview of the file: its text with line numbers, highlighted by syntax in your terminal's own colors. Whatever scrolls the detail pane scrolls the preview.
+
+A template shows its source. Press `v`, or click **Show rendered**, to see the file it renders to on this host, and press it again to go back. Secret variables show as `********` in the rendered file.
+
+The preview shows the first 5000 lines or 512 KiB of a file, and a note in place of a file that isn't text or that links to somewhere outside its repo. A line longer than 400 columns is cut and ends in `…`. A detail pane shorter than 16 rows has no room for a preview and shows the detail alone.
+
 ### See what is waiting
 
 The To do tab has one line for each kind of work that is waiting, and says so when there is none. `Right` shows the highlighted line in its own tab, with the cursor on the first thing waiting. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
@@ -120,7 +128,7 @@ To open dfutil on the To do tab from then on, press `o` there or click **Open on
 
 ### Keys and mouse
 
-Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, and both scrollbars take a click or a drag. Press `?` for the full key list.
+Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane or a file's preview, and both scrollbars take a click or a drag. Press `?` for the full key list.
 
 `Right` on a line with nothing to open moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the tree. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
 
@@ -131,7 +139,8 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `h`, `l`, `Left`, `Right` | The tree | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
 | `Enter` | The tree | Opens or closes a line, or opens its menu |
 | `/`, `:` | Anywhere | Filters the tree, searches every action |
-| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane a line or a page |
+| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane, or a file's preview, a line or a page |
+| `v` | A template's file line | Switches the preview between the template's source and the file it renders to |
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
 | `Space`, `m`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, changes the grouping |

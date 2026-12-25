@@ -5,6 +5,7 @@
 use super::app::{App, Effect, Modal, Tone};
 use super::job::{self, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, Scroll};
+use super::preview::{self, Preview};
 use super::state::{
     DotRow, Grouping, Node, Panel, PresetItem, RepoRow, Scroller, Tab, TodoRow, ToolItem,
     scroll_position, tree_guide,
@@ -20,6 +21,7 @@ use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::style::{Color, Modifier};
+use std::collections::HashSet;
 
 const REPO: &str = r#"
 [settings]
@@ -2849,4 +2851,357 @@ fn a_short_list_is_drawn_from_its_top_after_a_long_one() {
     // A taller pane fills up instead of leaving lines hidden above.
     assert_eq!(list.window_at(24, 10, 25), 15..25);
     assert_eq!(list.window_at(22, 20, 25), 5..25);
+}
+
+impl Fixture {
+    /// Rewrites a file of the `zsh` package in the repo.
+    fn write_package_file(&self, relative: &str, content: impl AsRef<[u8]>) {
+        std::fs::write(
+            self.home.path().join("dotfiles/zsh").join(relative),
+            content,
+        )
+        .unwrap();
+    }
+
+    /// Puts the cursor on the `zsh` package's file with this index: 0 is
+    /// the template `theme.zsh`, 1 is `.zshrc`.
+    fn select_package_file(&mut self, index: usize) {
+        let wanted =
+            |row: &DotRow| matches!(row, DotRow::File { index: found, .. } if *found == index);
+        self.select_dot_key("package:zsh");
+        if !self.app.dot_rows().iter().any(wanted) {
+            self.press(KeyCode::Right);
+        }
+        let line = self.app.dot_rows().iter().position(wanted);
+        self.app.dotfiles.list.cursor = line.expect("the package holds the file");
+        // A key that changes nothing lets the app notice its new line.
+        self.ch('K');
+    }
+}
+
+/// The foreground colors a preview gives the text of its first `count` lines.
+fn preview_colors(preview: &mut Preview, count: usize) -> HashSet<Color> {
+    preview
+        .lines(0..count)
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .filter(|span| !span.content.trim().is_empty())
+        .filter_map(|span| span.style.fg)
+        .collect()
+}
+
+#[test]
+fn a_file_line_splits_the_detail_pane_for_a_preview() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_dot_key("package:zsh");
+    assert!(!fixture.screen().contains("Preview"), "a package has none");
+
+    fixture.select_package_file(0);
+    let screen = fixture.screen();
+    // The detail and its buttons stay on top, the file's text goes under.
+    let (_, detail) = position_of(&screen, "Package");
+    let (_, buttons) = position_of(&screen, "e Edit");
+    let (_, preview) = position_of(&screen, "Preview");
+    let (_, text) = position_of(&screen, "1 export EDITOR={{ editor }}");
+    assert!(
+        detail < buttons && buttons < preview && preview < text,
+        "{screen}"
+    );
+    assert!(screen.contains("2 plain line"), "{screen}");
+
+    // A file under a tool gets the same preview.
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::File { .. })
+    ));
+    let screen = fixture.screen();
+    assert!(screen.contains("Preview"), "{screen}");
+    assert!(screen.contains("1 export EDITOR={{ editor }}"), "{screen}");
+
+    // Nothing else is previewed: not a tool, a section line, or the To do tab.
+    fixture.select_tool("hello");
+    assert!(!fixture.screen().contains("Preview"));
+    fixture.select_package_file(1);
+    fixture.ch('1');
+    assert!(!fixture.screen().contains("Preview"));
+}
+
+#[test]
+fn a_preview_is_highlighted_by_file_type_in_the_terminals_colors() {
+    let shell = "# a comment\nexport EDITOR=\"nvim\"\nif [ -n \"$HOME\" ]; then\n  echo hi\nfi\n";
+    for name in [".zshrc", ".bashrc", "theme.zsh", "install.sh"] {
+        let mut preview = Preview::new(name, shell);
+        let colors = preview_colors(&mut preview, 5);
+        assert!(
+            colors.len() > 2,
+            "{name}: {} gives {colors:?}",
+            preview.syntax
+        );
+        // Named colors only, which the terminal's own theme decides.
+        assert!(
+            colors
+                .iter()
+                .all(|color| !matches!(color, Color::Rgb(..) | Color::Indexed(_))),
+            "{name}: {colors:?}"
+        );
+    }
+    for (name, text, syntax) in [
+        ("config.toml", "[section]\nkey = \"value\"\n", "TOML"),
+        (".gitconfig", "[user]\n\tname = someone\n", "Git Config"),
+        ("init.lua", "local x = 1 -- note\n", "Lua"),
+        ("settings.json", "{\"key\": [1, true]}\n", "JSON"),
+    ] {
+        let mut preview = Preview::new(name, text);
+        assert_eq!(preview.syntax, syntax, "{name}");
+        assert!(preview_colors(&mut preview, 2).len() > 1, "{name}");
+    }
+    // The first line names the syntax when the file's name doesn't.
+    assert_eq!(
+        Preview::new("run", "#!/bin/sh\necho hi\n").syntax,
+        Preview::new("a.sh", "").syntax
+    );
+
+    // Text of no known type is drawn plain, in the terminal's default color.
+    let mut plain = Preview::new("notes.unheard-of", "export EDITOR=\"nvim\"\n");
+    assert_eq!(plain.syntax, "Plain Text");
+    assert_eq!(preview_colors(&mut plain, 1), HashSet::from([Color::Reset]));
+}
+
+#[test]
+fn v_flips_a_template_preview_to_what_it_renders_with_secrets_masked() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.write_package_file(
+        ".config/zsh/theme.zsh.tmpl",
+        "export EDITOR={{ editor }}\nexport TOKEN={{ token }}\n",
+    );
+    fixture.select_package_file(0);
+    let screen = fixture.screen();
+    assert!(screen.contains("export TOKEN={{ token }}"), "{screen}");
+    assert!(screen.contains(" source "), "{screen}");
+    assert!(screen.contains("v Show rendered"), "{screen}");
+
+    fixture.ch('v');
+    let screen = fixture.screen();
+    assert!(screen.contains("1 export EDITOR=nvim"), "{screen}");
+    assert!(screen.contains("2 export TOKEN=********"), "{screen}");
+    assert!(screen.contains(" rendered "), "{screen}");
+    assert!(
+        !screen.contains("s3cret"),
+        "a secret's value is never drawn"
+    );
+
+    // The button and the action menu flip it too.
+    fixture.click_text("v Show source");
+    assert!(fixture.screen().contains("export TOKEN={{ token }}"));
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.menu_labels().contains(&"Show rendered".to_string()));
+    fixture.press(KeyCode::Esc);
+
+    // A template that doesn't render says why in place of its text.
+    fixture.ch('v');
+    fixture.write_package_file(".config/zsh/theme.zsh.tmpl", "export NOPE={{ nope }}\n");
+    let screen = fixture.screen();
+    assert!(screen.contains("This template doesn't render"), "{screen}");
+    assert!(screen.contains("unknown variable `nope`"), "{screen}");
+
+    // A file that isn't a template has nothing to flip.
+    fixture.select_package_file(1);
+    let screen = fixture.screen();
+    assert!(!screen.contains("Show source"), "{screen}");
+    assert!(screen.contains("1 plain"), "{screen}");
+    fixture.ch('v');
+    assert!(fixture.app.preview_rendered, "v changes nothing here");
+}
+
+#[test]
+fn the_preview_scrolls_with_the_detail_pane_and_starts_each_file_at_its_top() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    let lines: String = (1..=100)
+        .map(|number| format!("echo line-{number}\n"))
+        .collect();
+    fixture.write_package_file(".zshrc", lines);
+    fixture.select_package_file(1);
+    let screen = fixture.screen();
+    assert!(screen.contains("  1 echo line-1 "), "{screen}");
+    assert!(screen.contains("of 100  J/K scrolls"), "{screen}");
+    let max = fixture.app.detail_max.get();
+    assert!(max > 0 && max < 100);
+
+    fixture.ch('J');
+    fixture.ch('J');
+    assert_eq!(fixture.app.detail_scroll, 2);
+    let screen = fixture.screen();
+    assert!(!screen.contains("echo line-2 "), "{screen}");
+    assert!(screen.contains("  3 echo line-3 "), "{screen}");
+    // The detail above it stays where it was.
+    assert!(screen.contains("Package"), "{screen}");
+
+    fixture.wheel_at("echo line-3 ", true);
+    assert!(fixture.app.detail_scroll > 2);
+    fixture
+        .app
+        .handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    let after_page = fixture.app.detail_scroll;
+    assert!(after_page > 5);
+
+    // Right hands the arrows to the pane, and they scroll the preview.
+    fixture.press(KeyCode::Right);
+    assert!(fixture.app.detail_focus);
+    fixture.press(KeyCode::Down);
+    assert_eq!(fixture.app.detail_scroll, after_page + 1);
+    fixture.press(KeyCode::End);
+    assert_eq!(fixture.app.detail_scroll, max);
+    assert!(fixture.screen().contains("100 echo line-100"));
+    fixture.press(KeyCode::Left);
+
+    // Dragging the scrollbar scrolls it as well.
+    let track = fixture
+        .app
+        .hits
+        .rect_of(&Hit::Scrollbar(Scroll::Detail))
+        .expect("an overflowing preview has a scrollbar");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), track.x, track.y);
+    assert_eq!(fixture.app.detail_scroll, 0);
+
+    fixture.ch('J');
+    fixture.press(KeyCode::Up);
+    assert!(matches!(
+        fixture.app.current_dot(),
+        Some(DotRow::File { index: 0, .. })
+    ));
+    assert_eq!(fixture.app.detail_scroll, 0, "a new file starts at its top");
+}
+
+#[test]
+fn a_preview_shows_only_clean_text_and_says_what_it_cannot_show() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_package_file(1);
+
+    // Escape sequences in a file are text, never sent to the terminal.
+    fixture.write_package_file(".zshrc", "echo \x1b[31mred\x1b[0m\x07\n");
+    let screen = fixture.screen();
+    assert!(screen.contains("echo ?[31mred?[0m?"), "{screen}");
+    assert!(!screen.contains('\x1b') && !screen.contains('\x07'));
+
+    fixture.write_package_file(".zshrc", b"\x7fELF\x00\x01\x02binary");
+    let screen = fixture.screen();
+    assert!(screen.contains("This file isn't text"), "{screen}");
+    assert!(!screen.contains("ELF"), "{screen}");
+
+    fixture.write_package_file(".zshrc", "");
+    assert!(fixture.screen().contains("This file is empty."));
+
+    std::fs::remove_file(fixture.home.path().join("dotfiles/zsh/.zshrc")).unwrap();
+    assert!(fixture.screen().contains("This file can't be read"));
+
+    // A link out of the repo could show anything the user can read, so it
+    // isn't followed; one that stays inside the repo is.
+    let link = fixture.home.path().join("dotfiles/zsh/.zshrc");
+    std::fs::write(fixture.home.path().join("private"), "outside the repo\n").unwrap();
+    std::os::unix::fs::symlink("../../private", &link).unwrap();
+    let screen = fixture.screen();
+    assert!(
+        screen.contains("a link to somewhere outside its repo"),
+        "{screen}"
+    );
+    assert!(!screen.contains("outside the repo"), "{screen}");
+    std::fs::remove_file(&link).unwrap();
+    std::fs::write(
+        fixture.home.path().join("dotfiles/shared"),
+        "inside the repo\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../shared", &link).unwrap();
+    assert!(fixture.screen().contains("1 inside the repo"));
+
+    // A long file is cut and says so; a long line is cut too.
+    let mut long = Preview::new("long.txt", &"line\n".repeat(preview::MAX_LINES + 10));
+    assert_eq!(long.len(), preview::MAX_LINES);
+    assert!(
+        long.note
+            .as_deref()
+            .is_some_and(|note| note.contains("the first 5000 of 5010"))
+    );
+    assert_eq!(long.lines(4998..6000).len(), 2);
+    let mut wide = Preview::new("wide.txt", &"x".repeat(preview::MAX_COLUMNS * 2));
+    let text: String = wide.lines(0..1)[0]
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text, format!("{}…", "x".repeat(preview::MAX_COLUMNS)));
+}
+
+#[test]
+fn a_right_click_on_a_template_lists_its_preview_action() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_package_file(1);
+    fixture.select_tool("hello");
+    fixture.ch('2');
+    // The last frame drew a tool's detail, and the click moves the cursor
+    // and opens the menu before the next one.
+    let (column, row) = position_of(&fixture.screen(), ".config/zsh/theme.zsh  template");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Right), column, row);
+    assert!(matches!(
+        fixture.app.current_dot(),
+        Some(DotRow::File { index: 0, .. })
+    ));
+    assert!(fixture.menu_labels().contains(&"Show rendered".to_string()));
+}
+
+#[test]
+fn the_preview_follows_the_file_on_disk() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_package_file(1);
+    assert!(fixture.screen().contains("1 plain"));
+    // What an editor leaves behind is what the next frame shows.
+    fixture.write_package_file(".zshrc", "alias ll='ls -l'\nexport PAGER=less\n");
+    let screen = fixture.screen();
+    assert!(screen.contains("2 export PAGER=less"), "{screen}");
+    assert!(!screen.contains("1 plain"), "{screen}");
+}
+
+#[test]
+fn a_pane_too_short_for_a_preview_shows_the_detail_alone() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_package_file(1);
+    let full = buffer_text(&draw(&fixture.app, WIDTH, HEIGHT));
+    assert!(full.contains("Preview"), "{full}");
+    fixture.select_package_file(0);
+    assert!(fixture.screen().contains("v Show rendered"));
+    // A pane with a few rows to spare keeps the preview, and the detail
+    // keeps its fields and buttons.
+    let medium = buffer_text(&draw(&fixture.app, WIDTH, 24));
+    for shown in [
+        "Package",
+        "Target",
+        "v Show rendered",
+        "Preview",
+        "2 plain line",
+    ] {
+        assert!(medium.contains(shown), "{shown}: {medium}");
+    }
+    assert!(!medium.contains("arrows scrolls"), "{medium}");
+    let short = buffer_text(&draw(&fixture.app, WIDTH, 18));
+    assert!(!short.contains("Preview"), "{short}");
+    // With no preview there is nothing to flip, by button or by key.
+    assert!(!short.contains("Show rendered"), "{short}");
+    fixture.ch('v');
+    assert!(!fixture.app.preview_rendered);
+    assert!(
+        short.contains("Package") && short.contains("e Edit"),
+        "{short}"
+    );
 }

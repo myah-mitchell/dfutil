@@ -10,6 +10,7 @@ mod app;
 mod input;
 mod job;
 mod mouse;
+mod preview;
 mod state;
 #[cfg(test)]
 mod tests;

@@ -7,8 +7,10 @@ use super::input::Input;
 use super::input::{Field, FieldKind, Form, FormEvent, FormKind};
 use super::job::{JobContext, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, HitMap, Scroll};
+use super::preview::{self, Preview};
 use super::state::*;
 use crate::config::{PresetDef, StartTab, ToolDef, ToolKind, is_valid_name};
+use crate::deploy::template::{self, Vars};
 use crate::deploy::{self, Change, Edited, Entry, Item};
 use crate::fonts::Font;
 use crate::gitops::SyncResult;
@@ -17,10 +19,10 @@ use crate::plan::{Action, Plan, ToolRow};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Lines kept in the log.
 const LOG_CAP: usize = 1000;
@@ -232,6 +234,16 @@ pub fn area_commands(panel: Panel) -> Vec<Button> {
     }
 }
 
+/// A file preview and what it was made from, to tell when it is out of date.
+struct CachedPreview {
+    source: PathBuf,
+    /// The file's modification time and size when it was read.
+    stamp: Option<(SystemTime, u64)>,
+    /// What a template was rendered with; `None` for a file's source.
+    vars: Option<Result<Vars, String>>,
+    preview: Preview,
+}
+
 pub struct App {
     pub session: Session,
     pub tab: Tab,
@@ -281,6 +293,17 @@ pub struct App {
     pub package_files: BTreeMap<String, Vec<Entry>>,
     /// The editor command, from `$VISUAL` or else `$EDITOR`.
     pub editor: Option<String>,
+    /// Set to preview a template as the file it renders to, not its source.
+    pub preview_rendered: bool,
+    /// Whether the detail pane is tall enough to preview a file under the
+    /// detail, set by the renderer. It depends on the pane and not on the
+    /// line, so it still holds when a click moves the cursor and opens a
+    /// menu before the next frame. Without room there is nothing for `v`
+    /// to flip.
+    pub preview_room: Cell<bool>,
+    /// The preview last drawn, so a file is read once and highlighted only
+    /// as far as it has been scrolled.
+    preview: RefCell<Option<CachedPreview>>,
     /// Read-only refreshes waiting for the worker to be free.
     wanted: VecDeque<JobRequest>,
 }
@@ -327,6 +350,9 @@ impl App {
                 .into_iter()
                 .filter_map(|name| std::env::var(name).ok())
                 .find(|command| !command.trim().is_empty()),
+            preview_rendered: false,
+            preview_room: Cell::new(false),
+            preview: RefCell::new(None),
             wanted: VecDeque::new(),
         };
         app.refresh_package_files();
@@ -897,6 +923,79 @@ impl App {
         self.package_files.get(package)?.get(index)
     }
 
+    /// The package file the cursor is on, which the detail pane previews.
+    pub fn preview_entry(&self) -> Option<&Entry> {
+        if self.tab == Tab::Todo || self.at_section {
+            return None;
+        }
+        match self.focus {
+            Panel::Tools => match self.current_item()? {
+                ToolItem::File { package, index, .. } => self.package_file(&package, index),
+                _ => None,
+            },
+            Panel::Dotfiles => match self.current_dot()? {
+                DotRow::File { package, index } => self.package_file(&package, index),
+                _ => None,
+            },
+            Panel::Presets | Panel::Repos => None,
+        }
+    }
+
+    /// Where the content repo with this name is checked out.
+    fn root_path(&self, name: &str) -> Option<&Path> {
+        let roots = &self.session.workspace.roots;
+        let root = roots.iter().find(|root| root.name == name)?;
+        Some(&root.path)
+    }
+
+    /// Whether a template's preview is on screen, to flip between its
+    /// source and what it renders to.
+    fn previews_template(&self) -> bool {
+        self.preview_room.get() && self.preview_entry().is_some_and(|entry| entry.template)
+    }
+
+    /// The preview of `entry`: its source, or for a template with
+    /// [`Self::preview_rendered`] set, what it renders to. The file is read
+    /// again only when it changes on disk, or when a variable a rendered
+    /// template could use does, so a preview is current after an edit
+    /// without being rebuilt on every frame.
+    pub fn preview(&self, entry: &Entry) -> RefMut<'_, Preview> {
+        let stamp = std::fs::metadata(&entry.source)
+            .ok()
+            .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())));
+        let vars = (self.preview_rendered && entry.template).then(|| self.masked_vars());
+        let mut cached = self.preview.borrow_mut();
+        let current = cached.as_ref().is_some_and(|cached| {
+            cached.source == entry.source && cached.stamp == stamp && cached.vars == vars
+        });
+        if !current {
+            *cached = Some(CachedPreview {
+                source: entry.source.clone(),
+                stamp,
+                preview: preview::load(entry, self.root_path(&entry.root), vars.as_ref()),
+                vars,
+            });
+        }
+        RefMut::map(cached, |cached| {
+            &mut cached.as_mut().expect("filled in above").preview
+        })
+    }
+
+    /// The variables templates render with, each secret's value replaced by
+    /// [`MASKED`], so a rendered preview can't put a secret on screen.
+    fn masked_vars(&self) -> Result<Vars, String> {
+        let workspace = &self.session.workspace;
+        let mut vars = template::workspace_vars(workspace).map_err(|error| format!("{error:#}"))?;
+        for (name, definition) in &workspace.config.vars {
+            if definition.is_secret()
+                && let Some(value) = vars.get_mut(name)
+            {
+                *value = MASKED.into();
+            }
+        }
+        Ok(vars)
+    }
+
     pub fn current_dot(&self) -> Option<DotRow> {
         self.dot_rows().get(self.dotfiles.list.cursor).cloned()
     }
@@ -1009,6 +1108,9 @@ impl App {
             KeyCode::Char('L') => self.modal = Some(Modal::Log { scroll: None }),
             KeyCode::Char('J') => return self.scroll_detail(1),
             KeyCode::Char('K') => return self.scroll_detail(-1),
+            KeyCode::Char('v') if self.previews_template() => {
+                self.preview_rendered = !self.preview_rendered;
+            }
             KeyCode::Char('a') => self.apply_all(),
             KeyCode::Char('U') => self.confirm_update(),
             KeyCode::Char(':') => self.open_search(),
@@ -2233,6 +2335,22 @@ impl App {
 
     /// Buttons under the detail pane for the line the cursor is on.
     pub fn detail_actions(&self) -> Vec<Button> {
+        let mut actions = self.line_actions();
+        if self.previews_template() {
+            actions.push(button(
+                "v",
+                KeyCode::Char('v'),
+                if self.preview_rendered {
+                    "Show source"
+                } else {
+                    "Show rendered"
+                },
+            ));
+        }
+        actions
+    }
+
+    fn line_actions(&self) -> Vec<Button> {
         if self.tab == Tab::Todo {
             return self.todo_actions();
         }

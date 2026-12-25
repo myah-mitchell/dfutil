@@ -1247,6 +1247,17 @@ impl Detail {
     }
 }
 
+/// The fewest rows a file preview is worth showing in: six lines and its
+/// border.
+const PREVIEW_MIN_HEIGHT: u16 = 8;
+
+/// The shortest detail pane that is split for a preview. It leaves the
+/// detail eight rows: its border, four lines, and its buttons.
+const PREVIEW_PANE_MIN_HEIGHT: u16 = PREVIEW_MIN_HEIGHT + 8;
+
+/// Draws the right side: what the line under the cursor is and what can be
+/// done with it. On a file line in a pane tall enough, the detail takes the
+/// rows it needs and a preview of the file fills the rest.
 fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let width = area.width.saturating_sub(4) as usize;
     let detail = if app.tab == Tab::Todo {
@@ -1270,9 +1281,28 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
         title.push(pill(text, *color));
         title.push(Span::raw(" "));
     }
+    // Set before the buttons are read: a template's has one for its preview.
+    app.preview_room.set(area.height >= PREVIEW_PANE_MIN_HEIGHT);
+    let actions = app.detail_actions();
+    let button_rows = if actions.is_empty() { 0 } else { 2 };
+    let preview = app.preview_entry().filter(|_| app.preview_room.get());
+    let (area, preview_area) = match preview {
+        Some(_) => {
+            // The detail gives up its last lines, the advice under the
+            // fields, before the preview goes below its fewest rows.
+            let needed = (detail.lines.len() as u16).saturating_add(button_rows + 2);
+            let detail_height = needed.min(area.height - PREVIEW_MIN_HEIGHT);
+            let [detail_area, preview_area] =
+                Layout::vertical([Constraint::Length(detail_height), Constraint::Min(0)])
+                    .areas(area);
+            (detail_area, preview_area)
+        }
+        None => (area, Rect::default()),
+    };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(if app.detail_focus {
+        // With a preview under it, scrolling belongs to the preview.
+        .border_style(if app.detail_focus && preview.is_none() {
             fg(ACCENT)
         } else {
             fg(Color::DarkGray)
@@ -1281,16 +1311,24 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area).inner(Margin::new(1, 0));
     app.hits.add(area, Hit::Detail);
     frame.render_widget(block, area);
-    let actions = app.detail_actions();
-    let [body, buttons] = Layout::vertical([
-        Constraint::Min(0),
-        Constraint::Length(if actions.is_empty() { 0 } else { 2 }),
-    ])
-    .areas(inner);
+    let [body, buttons] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(button_rows)]).areas(inner);
     let height = body.height as usize;
-    let max = detail.lines.len().saturating_sub(height);
-    app.detail_max.set(max);
-    let scroll = app.detail_scroll.min(max);
+    // With a preview, the detail stays at its top and the preview scrolls.
+    let max = match preview {
+        Some(_) => 0,
+        None => detail.lines.len().saturating_sub(height),
+    };
+    let scroll = match preview {
+        Some(entry) => {
+            draw_preview(frame, preview_area, app, entry);
+            0
+        }
+        None => {
+            app.detail_max.set(max);
+            app.detail_scroll.min(max)
+        }
+    };
     let mut lines: Vec<Line> = detail.lines.into_iter().skip(scroll).take(height).collect();
     if max > 0
         && let Some(last) = lines.last_mut()
@@ -1318,6 +1356,97 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
         let row = Rect::new(buttons.x, buttons.y + 1, buttons.width, 1);
         draw_buttons(frame, row, app, &actions);
     }
+}
+
+/// Draws a file's text under its detail: line numbers, then the text
+/// highlighted by its syntax. Whatever scrolls the detail pane scrolls this.
+fn draw_preview(frame: &mut Frame, area: Rect, app: &App, entry: &Entry) {
+    let mut preview = app.preview(entry);
+    let len = preview.len();
+    let mut title = vec![
+        Span::raw(" "),
+        Span::styled("Preview", bold()),
+        Span::raw(" "),
+    ];
+    if len > 0 {
+        title.push(Span::styled(format!("{} ", clean(&preview.syntax)), dim()));
+    }
+    if entry.template {
+        let shown = if app.preview_rendered {
+            "rendered"
+        } else {
+            "source"
+        };
+        title.push(pill(shown, ACCENT));
+        title.push(Span::raw(" "));
+    }
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(if app.detail_focus {
+            fg(ACCENT)
+        } else {
+            fg(Color::DarkGray)
+        })
+        .title(Line::from(title));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    let height = inner.height as usize;
+    let max = len.saturating_sub(height);
+    app.detail_max.set(max);
+    let scroll = app.detail_scroll.min(max);
+    // The bottom border says what part of the file is on screen.
+    let mut foot = Vec::new();
+    if len > 0 {
+        foot.extend(preview.note.clone());
+        if max > 0 {
+            foot.push(format!(
+                "{}-{} of {len}  J/K scrolls",
+                scroll + 1,
+                scroll + height
+            ));
+        }
+    }
+    let block = if foot.is_empty() {
+        block
+    } else {
+        block.title_bottom(Line::styled(format!(" {} ", foot.join("  ")), dim()).right_aligned())
+    };
+    app.hits.add(area, Hit::Detail);
+    frame.render_widget(block, area);
+    if len == 0 {
+        // Nothing to show but why: an empty file, one that isn't text, a
+        // template that doesn't render.
+        let mut reason = Detail::new("");
+        reason.prose(
+            preview.note.as_deref().unwrap_or_default(),
+            inner.width as usize,
+            dim(),
+        );
+        frame.render_widget(Paragraph::new(reason.lines), inner);
+        return;
+    }
+    let digits = len.to_string().len();
+    let lines: Vec<Line> = preview
+        .lines(scroll..scroll + height)
+        .iter()
+        .enumerate()
+        .map(|(row, line)| {
+            let mut spans = vec![Span::styled(
+                format!("{:>digits$} ", scroll + row + 1),
+                dim(),
+            )];
+            spans.extend(line.spans.iter().cloned());
+            Line::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+    draw_scrollbar(
+        frame,
+        app,
+        Rect::new(area.right().saturating_sub(1), inner.y, 1, inner.height),
+        Scroll::Detail,
+        len,
+        scroll,
+    );
 }
 
 fn button_spans(button: &Button) -> Vec<Span<'static>> {
@@ -2139,7 +2268,7 @@ pub fn var_display(definition: &VarDef, host_value: Option<&String>) -> (String,
     };
     match value {
         None => ("(unset)".into(), "needs a value"),
-        Some(_) if definition.is_secret() => ("********".into(), source),
+        Some(_) if definition.is_secret() => (MASKED.into(), source),
         Some(value) => (clean(value), source),
     }
 }
@@ -2337,7 +2466,11 @@ const HELP: &[(&str, &str)] = &[
     ("right click", "list a line's actions"),
     ("/", "filter the tree by name; Esc clears"),
     (":", "search every action"),
-    ("J/K, Ctrl-d/u", "scroll the detail pane from anywhere"),
+    (
+        "J/K, Ctrl-d/u",
+        "scroll the detail pane, or a file's preview, from anywhere",
+    ),
+    ("v", "preview a template as it renders, or as its source"),
     ("Everywhere", ""),
     ("a", "apply every planned tool change (asks first)"),
     ("U", "sync the repos, deploy, and apply (asks first)"),
