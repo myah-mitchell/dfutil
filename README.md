@@ -61,7 +61,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 
 | Command | Does |
 | --- | --- |
-| `init --repo <path-or-url>` | Writes `~/.config/dfutil/host.toml`, cloning the repo first when given a URL. On a terminal it asks for presets and for variables without a default |
+| `init --repo <path-or-url>` | Writes `~/.config/dfutil/host.toml`, cloning the repo first when given a URL, into `~/.dotfiles` unless `--clone-to` names another path. On a terminal it asks for presets and for variables without a default |
 | `status [--all]` | Lists tools with installed and available versions |
 | `plan`, `apply` | Shows or makes the changes: installs, upgrades, removals, dotfile links. `--reinstall [names]` and `--only <names>` narrow it |
 | `install`, `uninstall <tools>` | One-off changes on this host, saved to `host.toml` |

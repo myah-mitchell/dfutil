@@ -440,7 +440,7 @@ pub fn init(
     let checkout = if looks_remote {
         let destination = match clone_to {
             Some(path) => std::path::absolute(path)?,
-            None => home.join("dotfiles"),
+            None => home.join(".dotfiles"),
         };
         if destination.exists() {
             bail!(
@@ -651,6 +651,31 @@ post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_url_clones_into_dot_dotfiles_unless_something_is_already_there() {
+        let home = tempfile::tempdir().unwrap();
+        let taken = home.path().join(".dotfiles");
+        std::fs::create_dir_all(&taken).unwrap();
+        let host = home.path().join(".config/dfutil/host.toml");
+        let quiet = |_: String| {};
+        let error = init(
+            &host,
+            home.path(),
+            "git@git.example.com:me/dotfiles.git",
+            None,
+            vec![],
+            None,
+            &quiet,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("{} already exists", taken.display()))
+        );
+        assert!(!host.exists());
     }
 
     #[test]
