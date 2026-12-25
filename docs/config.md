@@ -211,6 +211,8 @@ The `target` is a path under `$HOME`, written without a leading `/` or `~` and w
 
 Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
+The terminal UI's Dotfiles panel creates packages and files and moves existing files into a package. See [Add and edit dotfiles](../README.md#add-and-edit-dotfiles).
+
 ## Templates and variables
 
 A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/.gitconfig.tmpl` deploys to `~/.gitconfig`. The rendered copy lives under `~/.local/share/dfutil/rendered/`, and the link in `$HOME` points there.

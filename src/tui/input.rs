@@ -174,6 +174,12 @@ pub enum FormKind {
     AddTool,
     CreatePreset,
     EditVar(String),
+    /// Declare a dotfile package in the main repo.
+    NewPackage,
+    /// Create an empty file in a package and open it.
+    NewFile,
+    /// Move a file from `$HOME` into a package.
+    Adopt,
 }
 
 #[derive(Clone, Debug)]

@@ -5,10 +5,10 @@
 
 use super::input::{Field, FieldKind, Form, FormEvent, FormKind};
 use super::job::{JobContext, JobEvent, JobOutput, JobRequest};
-use super::mouse::{Hit, HitMap};
+use super::mouse::{Hit, HitMap, Scroll};
 use super::state::*;
 use crate::config::{PresetDef, ToolDef, ToolKind, is_valid_name};
-use crate::deploy::{self, Change, Edited, Item};
+use crate::deploy::{self, Change, Edited, Entry, Item};
 use crate::fonts::Font;
 use crate::gitops::SyncResult;
 use crate::ops::{self, ApplyReport, Session};
@@ -18,7 +18,8 @@ use ratatui::crossterm::event::{
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Lines kept in the log.
 const LOG_CAP: usize = 1000;
@@ -26,6 +27,8 @@ const LOG_CAP: usize = 1000;
 const PAGE: usize = 10;
 /// Lines the scroll wheel moves a scrollable pane.
 const WHEEL: usize = 3;
+/// Two clicks on a line this close together are a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Field positions in the add-tool form.
 pub const F_NAME: usize = 0;
@@ -50,6 +53,9 @@ pub enum Effect {
     Quit,
     /// Run this job on a worker thread. The app has already marked it running.
     Start(JobRequest),
+    /// Hand the terminal to the user's editor on this file, then call
+    /// [`App::after_edit`].
+    Edit(PathBuf),
 }
 
 /// A yes/no dialog. Without a request it only shows information.
@@ -58,6 +64,9 @@ pub struct Confirm {
     pub title: String,
     pub lines: Vec<String>,
     pub scroll: usize,
+    /// Which button Enter presses. It starts on No, so Enter alone never
+    /// runs anything.
+    pub yes: bool,
     pub request: Option<JobRequest>,
 }
 
@@ -149,6 +158,14 @@ pub struct App {
     /// Animation frame for the running-job indicator.
     pub frame: usize,
     pub detail_scroll: usize,
+    /// Set while the detail pane has the arrow keys in place of the panel.
+    pub detail_focus: bool,
+    /// The cell under the mouse pointer, for the hover highlight.
+    pub hover: Option<(u16, u16)>,
+    /// The last left click, to tell a double click.
+    pub last_click: Option<(Hit, Instant)>,
+    /// The scrollbar being dragged.
+    drag: Option<Scroll>,
     /// The last scroll position the detail pane can use, set by the renderer.
     pub detail_max: Cell<usize>,
     /// The last scroll position the open dialog can use, set by the renderer.
@@ -156,6 +173,11 @@ pub struct App {
     /// The selection the detail pane was showing, so a new one starts at the top.
     detail_for: String,
     pub hits: HitMap,
+    /// Every declared package's files, read when the session loads so the
+    /// trees don't walk the repo on each frame.
+    pub package_files: BTreeMap<String, Vec<Entry>>,
+    /// The editor command, from `$VISUAL` or else `$EDITOR`.
+    pub editor: Option<String>,
     /// Read-only refreshes waiting for the worker to be free.
     wanted: VecDeque<JobRequest>,
 }
@@ -176,12 +198,22 @@ impl App {
             quit_armed: false,
             frame: 0,
             detail_scroll: 0,
+            detail_focus: false,
+            hover: None,
+            last_click: None,
+            drag: None,
             detail_max: Cell::new(0),
             modal_max: Cell::new(0),
             detail_for: String::new(),
             hits: HitMap::default(),
+            package_files: BTreeMap::new(),
+            editor: ["VISUAL", "EDITOR"]
+                .into_iter()
+                .filter_map(|name| std::env::var(name).ok())
+                .find(|command| !command.trim().is_empty()),
             wanted: VecDeque::new(),
         };
+        app.refresh_package_files();
         app.want(JobRequest::LoadPlan);
         app.want(JobRequest::LoadDotfiles);
         app.want(JobRequest::LoadSchedule);
@@ -340,15 +372,54 @@ impl App {
 
     fn reload_session(&mut self) {
         match self.session.reload() {
-            Ok(()) => self.clamp_lists(),
+            Ok(()) => self.after_reload(),
             Err(error) => self.fail(format!("reloading the config failed: {error:#}")),
         }
+    }
+
+    /// Brings the trees in line with a freshly loaded session, keeping each
+    /// cursor on the line it was on.
+    fn after_reload(&mut self) {
+        let tool = self.tool_anchor();
+        let preset = self.current_preset_item().map(|item| item.key());
+        let dot = self.current_dot().map(|row| row.key());
+        self.refresh_package_files();
+        self.restore_tool_anchor(tool);
+        self.select_dot(dot.as_deref());
+        if let Some(key) = preset
+            && let Some(index) = self
+                .preset_items()
+                .iter()
+                .position(|item| item.key() == key)
+        {
+            self.presets.list.cursor = index;
+        }
+        self.clamp_lists();
+    }
+
+    /// Reads the files of every declared package from the content repos.
+    fn refresh_package_files(&mut self) {
+        let workspace = &self.session.workspace;
+        let declared: BTreeSet<String> = workspace.config.packages.keys().cloned().collect();
+        let mut files: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+        match deploy::collect(workspace, &declared) {
+            Ok(entries) => {
+                for entry in entries.into_values() {
+                    files.entry(entry.package.clone()).or_default().push(entry);
+                }
+            }
+            Err(error) => self.log_error(format!("reading the packages failed: {error:#}")),
+        }
+        for entries in files.values_mut() {
+            entries.sort_by(|left, right| left.relative.cmp(&right.relative));
+        }
+        self.package_files = files;
     }
 
     fn clamp_lists(&mut self) {
         let lens = (
             self.tool_items().len(),
-            self.preset_names().len(),
+            self.preset_items().len(),
             self.dot_rows().len(),
             self.repo_rows().len(),
         );
@@ -377,9 +448,21 @@ impl App {
                 for problem in &problems {
                     self.log_error(problem);
                 }
+                let tool = self.tool_anchor();
+                // The first read leaves the cursor at the top; later ones
+                // keep it on its line as changes come and go above it.
+                let dot = self
+                    .dotfiles
+                    .items
+                    .as_ref()
+                    .and_then(|_| self.current_dot())
+                    .map(|row| row.key());
+                self.refresh_package_files();
                 self.dotfiles.items = Some(items);
                 self.dotfiles.edited = edited;
                 self.dotfiles.problems = problems;
+                self.restore_tool_anchor(tool);
+                self.select_dot(dot.as_deref());
                 let len = self.dot_rows().len();
                 self.dotfiles.list.clamp(len);
             }
@@ -515,9 +598,12 @@ impl App {
     }
 
     pub fn tool_items(&self) -> Vec<ToolItem> {
+        let config = &self.session.workspace.config;
         self.tools.items(
-            &self.session.workspace.config.presets,
+            &config.tools,
+            &config.presets,
             &self.active_presets(),
+            &self.package_files,
         )
     }
 
@@ -525,11 +611,42 @@ impl App {
         self.tool_items().get(self.tools.list.cursor).cloned()
     }
 
+    /// The highlighted tool, or the tool the highlighted line sits under.
     pub fn current_tool(&self) -> Option<&ToolRow> {
         match self.current_item()? {
             ToolItem::Tool(index) => self.tools.rows().get(index),
             ToolItem::Header { .. } => None,
+            ToolItem::Package { tool, .. }
+            | ToolItem::File { tool, .. }
+            | ToolItem::Binary { tool, .. } => self.tools.row(&tool),
         }
+    }
+
+    /// The open-state key of a line that can be opened, and whether it is
+    /// open. Tools count only when they have packages or binaries to show.
+    fn tool_node(&self, item: &ToolItem) -> Option<(String, bool)> {
+        match item {
+            ToolItem::Header { key, open, .. } => Some((key.clone(), *open)),
+            ToolItem::Package {
+                tool, name, open, ..
+            } => Some((ToolItem::package_key(tool, name), *open)),
+            ToolItem::Tool(index) => {
+                let name = &self.tools.rows().get(*index)?.name;
+                let tool = self.session.workspace.config.tools.get(name)?;
+                if tool.packages.is_empty() && tool.bins.is_empty() {
+                    return None;
+                }
+                let key = ToolItem::tool_key(name);
+                let open = self.tools.is_open(&key);
+                Some((key, open))
+            }
+            ToolItem::File { .. } | ToolItem::Binary { .. } => None,
+        }
+    }
+
+    /// Whether the tool on line `index` of the plan can be opened, and is.
+    pub fn tool_open(&self, index: usize) -> Option<bool> {
+        self.tool_node(&ToolItem::Tool(index)).map(|(_, open)| open)
     }
 
     /// Marked tool names, or the highlighted one when nothing is marked.
@@ -580,8 +697,18 @@ impl App {
             .collect()
     }
 
+    pub fn preset_items(&self) -> Vec<PresetItem> {
+        self.presets.items(&self.session.workspace.config.presets)
+    }
+
+    pub fn current_preset_item(&self) -> Option<PresetItem> {
+        self.preset_items().get(self.presets.list.cursor).cloned()
+    }
+
+    /// The highlighted preset, or the preset the highlighted line sits under.
     pub fn current_preset(&self) -> Option<String> {
-        self.preset_names().get(self.presets.list.cursor).cloned()
+        self.current_preset_item()
+            .map(|item| item.preset().to_string())
     }
 
     pub fn palette_names(&self) -> Vec<String> {
@@ -592,11 +719,35 @@ impl App {
         self.session.workspace.config.vars.keys().cloned().collect()
     }
 
+    pub fn package_names(&self) -> Vec<String> {
+        let packages = &self.session.workspace.config.packages;
+        packages.keys().cloned().collect()
+    }
+
     pub fn dot_rows(&self) -> Vec<DotRow> {
         self.dotfiles.rows(
+            &self.package_names(),
+            &self.session.selection.packages,
+            &self.package_files,
             !self.session.workspace.palettes.is_empty(),
             &self.var_names(),
         )
+    }
+
+    /// Puts the Dotfiles cursor on the line with this key, if it's there.
+    fn select_dot(&mut self, key: Option<&str>) {
+        let rows = self.dot_rows();
+        if let Some(key) = key
+            && let Some(index) = rows.iter().position(|row| row.key() == key)
+        {
+            self.dotfiles.list.cursor = index;
+        }
+        self.dotfiles.list.clamp(rows.len());
+    }
+
+    /// The package file a tree line stands for, in either tree.
+    pub fn package_file(&self, package: &str, index: usize) -> Option<&Entry> {
+        self.package_files.get(package)?.get(index)
     }
 
     pub fn current_dot(&self) -> Option<DotRow> {
@@ -620,7 +771,7 @@ impl App {
     fn detail_key(&self) -> String {
         let which = match self.focus {
             Panel::Tools => format!("{:?}", self.tool_anchor()),
-            Panel::Presets => format!("{:?}", self.current_preset()),
+            Panel::Presets => format!("{:?}", self.current_preset_item()),
             Panel::Dotfiles => format!("{:?}", self.current_dot()),
             Panel::Repos => format!("{:?}", self.current_repo()),
         };
@@ -657,6 +808,24 @@ impl App {
             self.filter_key(key);
             return Effect::None;
         }
+        if self.detail_focus && !control {
+            let max = self.detail_max.get() as isize;
+            match key.code {
+                KeyCode::Down | KeyCode::Char('j') => return self.scroll_detail(1),
+                KeyCode::Up | KeyCode::Char('k') => return self.scroll_detail(-1),
+                KeyCode::PageDown => return self.scroll_detail(PAGE as isize),
+                KeyCode::PageUp => return self.scroll_detail(-(PAGE as isize)),
+                KeyCode::Home => return self.scroll_detail(-max),
+                KeyCode::End | KeyCode::Char('G') => return self.scroll_detail(max),
+                KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => {
+                    self.detail_focus = false;
+                    return Effect::None;
+                }
+                KeyCode::Right | KeyCode::Char('l') => return Effect::None,
+                // Any other key acts on the panel's selection as usual.
+                _ => {}
+            }
+        }
         match key.code {
             KeyCode::Char('d') if control => return self.scroll_detail(PAGE as isize),
             KeyCode::Char('u') if control => return self.scroll_detail(-(PAGE as isize)),
@@ -673,10 +842,10 @@ impl App {
                 }
                 return Effect::None;
             }
-            KeyCode::Tab => self.focus = self.focus.next(),
-            KeyCode::BackTab => self.focus = self.focus.prev(),
+            KeyCode::Tab => self.focus_panel(self.focus.next()),
+            KeyCode::BackTab => self.focus_panel(self.focus.prev()),
             KeyCode::Char(digit @ '1'..='4') => {
-                self.focus = Panel::ALL[digit as usize - '1' as usize];
+                self.focus_panel(Panel::ALL[digit as usize - '1' as usize]);
             }
             KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
             KeyCode::Char('L') => self.modal = Some(Modal::Log { scroll: None }),
@@ -684,16 +853,92 @@ impl App {
             KeyCode::Char('K') => return self.scroll_detail(-1),
             KeyCode::Char('a') => self.apply_all(),
             KeyCode::Char('U') => self.confirm_update(),
-            _ => {
-                return match self.focus {
-                    Panel::Tools => self.tools_key(key),
-                    Panel::Presets => self.presets_key(key),
-                    Panel::Dotfiles => self.dotfiles_key(key),
-                    Panel::Repos => self.repos_key(key),
-                };
-            }
+            _ => return self.panel_key(key, true),
         }
         Effect::None
+    }
+
+    fn focus_panel(&mut self, panel: Panel) {
+        self.focus = panel;
+        self.detail_focus = false;
+    }
+
+    fn panel_len(&self, panel: Panel) -> usize {
+        match panel {
+            Panel::Tools => self.tool_items().len(),
+            Panel::Presets => self.preset_items().len(),
+            Panel::Dotfiles => self.dot_rows().len(),
+            Panel::Repos => self.repo_rows().len(),
+        }
+    }
+
+    fn panel_list(&mut self, panel: Panel) -> &mut Scroller {
+        match panel {
+            Panel::Tools => &mut self.tools.list,
+            Panel::Presets => &mut self.presets.list,
+            Panel::Dotfiles => &mut self.dotfiles.list,
+            Panel::Repos => &mut self.repos.list,
+        }
+    }
+
+    /// Whether Right would open the line the cursor is on.
+    fn on_closed_node(&self) -> bool {
+        match self.focus {
+            Panel::Tools => self
+                .tool_items()
+                .get(self.tools.list.cursor)
+                .and_then(|item| self.tool_node(item))
+                .is_some_and(|(_, open)| !open),
+            Panel::Presets => matches!(
+                self.current_preset_item(),
+                Some(PresetItem::Preset { open: false, .. })
+            ),
+            Panel::Dotfiles => matches!(
+                self.current_dot(),
+                Some(DotRow::Package { open: false, .. })
+            ),
+            Panel::Repos => false,
+        }
+    }
+
+    /// Sends a key to the focused panel. With `cross`, the arrows also leave
+    /// the list: Down past the last line and Up past the first move to the
+    /// panel below or above, and Right on a line with nothing to open moves
+    /// to the detail pane. The wheel passes `false`, so it stops at the ends.
+    fn panel_key(&mut self, key: KeyEvent, cross: bool) -> Effect {
+        if cross {
+            let index = self.focus.index();
+            let len = self.panel_len(self.focus);
+            let cursor = self.panel_list(self.focus).cursor;
+            match key.code {
+                KeyCode::Down | KeyCode::Char('j') if cursor + 1 >= len => {
+                    if let Some(below) = Panel::ALL.get(index + 1).copied() {
+                        self.focus = below;
+                        self.panel_list(below).home();
+                    }
+                    return Effect::None;
+                }
+                KeyCode::Up | KeyCode::Char('k') if cursor == 0 => {
+                    if let Some(above) = index.checked_sub(1).map(|index| Panel::ALL[index]) {
+                        self.focus = above;
+                        let len = self.panel_len(above);
+                        self.panel_list(above).end(len);
+                    }
+                    return Effect::None;
+                }
+                KeyCode::Right | KeyCode::Char('l') if !self.on_closed_node() => {
+                    self.detail_focus = true;
+                    return Effect::None;
+                }
+                _ => {}
+            }
+        }
+        match self.focus {
+            Panel::Tools => self.tools_key(key),
+            Panel::Presets => self.presets_key(key),
+            Panel::Dotfiles => self.dotfiles_key(key),
+            Panel::Repos => self.repos_key(key),
+        }
     }
 
     fn scroll_detail(&mut self, by: isize) -> Effect {
@@ -748,7 +993,19 @@ impl App {
             }
             Modal::Confirm(mut confirm) => {
                 match key.code {
-                    KeyCode::Char('y' | 'Y') if confirm.request.is_some() => {
+                    KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Tab
+                    | KeyCode::BackTab
+                    | KeyCode::Char('h' | 'l')
+                        if confirm.request.is_some() =>
+                    {
+                        confirm.yes = !confirm.yes;
+                    }
+                    KeyCode::Char('y' | 'Y') | KeyCode::Enter
+                        if confirm.request.is_some()
+                            && (confirm.yes || key.code != KeyCode::Enter) =>
+                    {
                         if let Some(job) = &self.job {
                             // Keep the dialog so the choice isn't lost.
                             let label = job.label.clone();
@@ -768,7 +1025,8 @@ impl App {
                     KeyCode::PageDown => confirm.scroll += PAGE,
                     KeyCode::PageUp => confirm.scroll = confirm.scroll.saturating_sub(PAGE),
                     KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => return Effect::None,
-                    KeyCode::Enter if confirm.request.is_none() => return Effect::None,
+                    // Enter on No, or in a dialog that only informs.
+                    KeyCode::Enter => return Effect::None,
                     _ => {}
                 }
                 confirm.scroll = confirm.scroll.min(self.modal_max.get());
@@ -825,14 +1083,43 @@ impl App {
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent) -> Effect {
         let hit = self.hits.at(mouse.column, mouse.row);
+        self.hover = Some((mouse.column, mouse.row));
         let effect = match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.quit_armed = false;
                 self.status = None;
+                self.drag = None;
+                let now = Instant::now();
+                let double = self.last_click.take().is_some_and(|(last, at)| {
+                    Some(&last) == hit.as_ref() && now.duration_since(at) <= DOUBLE_CLICK
+                });
                 match hit {
-                    Some(hit) => self.click(hit),
+                    Some(Hit::Scrollbar(target)) if self.modal.is_none() => {
+                        self.drag = Some(target);
+                        self.scroll_to(target, mouse.row);
+                        Effect::None
+                    }
+                    // The second click of a pair on a list line is Enter.
+                    Some(hit) if double && self.is_plain_line(&hit) => {
+                        self.click(hit);
+                        self.press(KeyCode::Enter)
+                    }
+                    Some(hit) => {
+                        self.last_click = Some((hit.clone(), now));
+                        self.click(hit)
+                    }
                     None => Effect::None,
                 }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(target) = self.drag {
+                    self.scroll_to(target, mouse.row);
+                }
+                Effect::None
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.drag = None;
+                Effect::None
             }
             MouseEventKind::ScrollDown => self.wheel(hit, 1),
             MouseEventKind::ScrollUp => self.wheel(hit, -1),
@@ -846,6 +1133,48 @@ impl App {
         self.key(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
+    /// The list line or scrollbar under the mouse pointer.
+    pub fn hovered(&self) -> Option<Hit> {
+        let (column, row) = self.hover?;
+        self.hits.at(column, row)
+    }
+
+    /// Whether `hit` is a list line that a click only selects, so a double
+    /// click can stand for Enter. Group headers and packages in the Tools
+    /// tree already open and close on each click.
+    fn is_plain_line(&self, hit: &Hit) -> bool {
+        if self.modal.is_some() {
+            return false;
+        }
+        match hit {
+            Hit::ToolItem(index) => self.tool_items().get(*index).is_some_and(|item| {
+                !matches!(item, ToolItem::Header { .. } | ToolItem::Package { .. })
+            }),
+            Hit::Preset(_) | Hit::DotRow(_) | Hit::RepoRow(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Moves a list's cursor or the detail pane to where `row` falls on its
+    /// scrollbar, as drawn in the last frame.
+    fn scroll_to(&mut self, target: Scroll, row: u16) {
+        let Some(track) = self.hits.rect_of(&Hit::Scrollbar(target)) else {
+            return;
+        };
+        let offset = row.saturating_sub(track.y) as usize;
+        let height = track.height as usize;
+        match target {
+            Scroll::Panel(panel) => {
+                self.focus_panel(panel);
+                let last = self.panel_len(panel).saturating_sub(1);
+                self.panel_list(panel).cursor = scroll_position(offset, height, last);
+            }
+            Scroll::Detail => {
+                self.detail_scroll = scroll_position(offset, height, self.detail_max.get());
+            }
+        }
+    }
+
     fn click(&mut self, hit: Hit) -> Effect {
         if self.modal.is_some() {
             return self.modal_click(hit);
@@ -853,13 +1182,25 @@ impl App {
         if self.tools.filtering && hit != Hit::Filter {
             self.tools.filtering = false;
         }
+        // A click in the detail pane gives it the arrow keys, one on a panel
+        // takes them back, and a button or chip leaves them where they are.
+        match hit {
+            Hit::Detail => self.detail_focus = true,
+            Hit::Key(_) | Hit::Palette => {}
+            _ => self.detail_focus = false,
+        }
         match hit {
             Hit::Focus(panel) => self.focus = panel,
             Hit::ToolItem(index) => {
                 self.focus = Panel::Tools;
                 self.tools.list.cursor = index;
-                if let Some(ToolItem::Header { key, open, .. }) = self.tool_items().get(index) {
-                    self.set_open(key.clone(), !open);
+                // Groups and packages open and close on a click; a tool line
+                // is only selected, since a click usually means to act on it.
+                if let Some(item) = self.tool_items().get(index)
+                    && !matches!(item, ToolItem::Tool(_))
+                    && let Some((key, open)) = self.tool_node(item)
+                {
+                    self.set_open(key, !open);
                 }
             }
             Hit::ToolMark(index) => {
@@ -884,6 +1225,11 @@ impl App {
                 self.presets.list.cursor = index;
                 self.toggle_preset();
             }
+            Hit::PresetOpen(index) => {
+                self.focus = Panel::Presets;
+                self.presets.list.cursor = index;
+                self.open_preset(None);
+            }
             Hit::DotRow(index) => {
                 self.focus = Panel::Dotfiles;
                 self.dotfiles.list.cursor = index;
@@ -894,8 +1240,12 @@ impl App {
             }
             Hit::Key(code) => return self.press(code),
             Hit::Palette => return self.cycle_palette(),
-            Hit::Detail | Hit::Backdrop | Hit::ModalBody | Hit::FormField(_) | Hit::FontItem(_) => {
-            }
+            Hit::Detail
+            | Hit::Scrollbar(_)
+            | Hit::Backdrop
+            | Hit::ModalBody
+            | Hit::FormField(_)
+            | Hit::FontItem(_) => {}
         }
         Effect::None
     }
@@ -974,24 +1324,36 @@ impl App {
             Hit::Detail => return self.scroll_detail(WHEEL as isize * direction),
             Hit::Focus(panel) => panel,
             Hit::ToolItem(_) | Hit::ToolMark(_) | Hit::Grouping(_) | Hit::Filter => Panel::Tools,
-            Hit::Preset(_) | Hit::PresetToggle(_) => Panel::Presets,
+            Hit::Preset(_) | Hit::PresetToggle(_) | Hit::PresetOpen(_) => Panel::Presets,
             Hit::DotRow(_) => Panel::Dotfiles,
             Hit::RepoRow(_) => Panel::Repos,
+            Hit::Scrollbar(Scroll::Panel(panel)) => panel,
+            Hit::Scrollbar(Scroll::Detail) => {
+                return self.scroll_detail(WHEEL as isize * direction);
+            }
             _ => return Effect::None,
         };
-        self.focus = panel;
+        self.focus_panel(panel);
         let code = if direction > 0 {
             KeyCode::Down
         } else {
             KeyCode::Up
         };
-        self.press(code)
+        self.panel_key(KeyEvent::new(code, KeyModifiers::NONE), false)
     }
 
     // ----- hints and buttons --------------------------------------------------
 
     /// The hint bar for the focused panel. Every chip is clickable.
     pub fn hints(&self) -> Vec<Button> {
+        if self.detail_focus {
+            return vec![
+                button("↑/↓", KeyCode::Down, "scroll"),
+                button("pgdn", KeyCode::PageDown, "page down"),
+                button("pgup", KeyCode::PageUp, "page up"),
+                button("←", KeyCode::Left, "back to the list"),
+            ];
+        }
         let mut hints = match self.focus {
             Panel::Tools if self.tools.filtering => vec![
                 button("enter", KeyCode::Enter, "keep filter"),
@@ -1014,9 +1376,12 @@ impl App {
             Panel::Dotfiles => vec![
                 button("d", KeyCode::Char('d'), "deploy"),
                 button("c", KeyCode::Char('c'), "capture edits"),
+                button("e", KeyCode::Char('e'), "edit"),
+                button("n", KeyCode::Char('n'), "new file"),
+                button("A", KeyCode::Char('A'), "adopt"),
+                button("P", KeyCode::Char('P'), "new package"),
                 button("p", KeyCode::Char('p'), "palette"),
                 button("f", KeyCode::Char('f'), "font"),
-                button("e", KeyCode::Char('e'), "edit variable"),
             ],
             Panel::Repos => vec![
                 button("s", KeyCode::Char('s'), "sync"),
@@ -1053,8 +1418,7 @@ impl App {
                             KeyCode::Char(' '),
                             if open { "Close group" } else { "Open group" },
                         )],
-                        None => Vec::new(),
-                        Some(ToolItem::Tool(_)) => Vec::new(),
+                        _ => Vec::new(),
                     };
                 };
                 let available = row.available.clone().unwrap_or_default();
@@ -1124,6 +1488,15 @@ impl App {
                 Some(DotRow::Palette) => vec![primary("p", KeyCode::Char('p'), "Next palette")],
                 Some(DotRow::Font) => vec![primary("f", KeyCode::Char('f'), "Pick a font")],
                 Some(DotRow::Var(_)) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
+                Some(DotRow::Package { open, .. }) => vec![
+                    primary("enter", KeyCode::Enter, if open { "Close" } else { "Open" }),
+                    button("n", KeyCode::Char('n'), "New file"),
+                    button("A", KeyCode::Char('A'), "Adopt a file"),
+                ],
+                Some(DotRow::File { .. }) => vec![
+                    primary("e", KeyCode::Char('e'), "Edit"),
+                    button("d", KeyCode::Char('d'), "Deploy"),
+                ],
                 Some(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
                 None => Vec::new(),
             },
@@ -1174,6 +1547,9 @@ impl App {
     }
 
     fn toggle_mark(&mut self) {
+        if !matches!(self.current_item(), Some(ToolItem::Tool(_))) {
+            return;
+        }
         if let Some(name) = self.current_tool().map(|row| row.name.clone())
             && !self.tools.marked.remove(&name)
         {
@@ -1193,28 +1569,36 @@ impl App {
             KeyCode::PageUp => list.up(PAGE),
             KeyCode::Home => list.home(),
             KeyCode::End | KeyCode::Char('G') => list.end(len),
-            KeyCode::Char(' ') | KeyCode::Enter => match current {
-                Some(ToolItem::Header { key, open, .. }) => self.set_open(key, !open),
-                Some(ToolItem::Tool(_)) if key.code == KeyCode::Char(' ') => {
-                    self.toggle_mark();
-                    self.tools.list.down(1, len);
+            KeyCode::Char(' ') if matches!(current, Some(ToolItem::Tool(_))) => {
+                self.toggle_mark();
+                self.tools.list.down(1, len);
+            }
+            KeyCode::Char(' ') | KeyCode::Enter => {
+                if let Some(ToolItem::File { package, index, .. }) = &current {
+                    return self.edit_package_file(package, *index);
                 }
-                _ => {}
-            },
+                if let Some((key, open)) = current.and_then(|item| self.tool_node(&item)) {
+                    self.set_open(key, !open);
+                }
+            }
             KeyCode::Left | KeyCode::Char('h') => {
-                // Close the group the cursor is in, and land on its header.
-                let header = items[..=self.tools.list.cursor.min(len.saturating_sub(1))]
-                    .iter()
-                    .rposition(|item| matches!(item, ToolItem::Header { .. }));
-                if let Some(index) = header
-                    && let ToolItem::Header { key, .. } = &items[index]
-                {
-                    self.tools.list.cursor = index;
-                    self.set_open(key.clone(), false);
+                // Close an open line; from anywhere else, go up to the parent.
+                match current.as_ref().and_then(|item| self.tool_node(item)) {
+                    Some((key, true)) => self.set_open(key, false),
+                    _ => {
+                        let cursor = self.tools.list.cursor.min(len.saturating_sub(1));
+                        let depth = current.map_or(0, |item| item.depth());
+                        if let Some(parent) = items[..cursor]
+                            .iter()
+                            .rposition(|item| item.depth() < depth)
+                        {
+                            self.tools.list.cursor = parent;
+                        }
+                    }
                 }
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                if let Some(ToolItem::Header { key, .. }) = current {
+                if let Some((key, false)) = current.and_then(|item| self.tool_node(&item)) {
                     self.set_open(key, true);
                 }
             }
@@ -1223,7 +1607,7 @@ impl App {
                     .iter()
                     .filter_map(|item| match item {
                         ToolItem::Tool(index) => Some(self.tools.rows()[*index].name.clone()),
-                        ToolItem::Header { .. } => None,
+                        _ => None,
                     })
                     .collect();
                 if names.iter().all(|name| self.tools.marked.contains(name)) {
@@ -1279,6 +1663,7 @@ impl App {
             title: format!("Apply {count} change(s)?"),
             lines,
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Apply(plan)),
         }));
     }
@@ -1334,6 +1719,7 @@ impl App {
             title: format!("Update {} tool(s)?", names.len()),
             lines,
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Install(names)),
         }));
     }
@@ -1364,6 +1750,7 @@ impl App {
             title: format!("Reinstall {} tool(s)?", names.len()),
             lines,
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Reinstall(names)),
         }));
     }
@@ -1403,6 +1790,7 @@ impl App {
             title: format!("Uninstall {} tool(s)?", names.len()),
             lines,
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Uninstall(names)),
         }));
     }
@@ -1429,6 +1817,7 @@ impl App {
                 "Updates skip the version you roll back from until a newer one is out.".into(),
             ],
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Rollback(name)),
         }));
     }
@@ -1568,6 +1957,7 @@ impl App {
                 self.session.reload().map_err(|error| {
                     format!("{error:#}\nthe new definition is in {}", file.display())
                 })?;
+                self.after_reload();
                 self.log_line(format!("added tools.{name} to {}", file.display()));
                 self.say(format!("✓ added {name}"), Tone::Success);
                 self.want(JobRequest::LoadPlan);
@@ -1608,12 +1998,56 @@ impl App {
                 self.session.reload().map_err(|error| {
                     format!("{error:#}\nthe new preset is in {}", file.display())
                 })?;
+                self.after_reload();
                 self.log_line(format!("added presets.{name} to {}", file.display()));
                 self.say(
                     format!("✓ created preset {name}; turn it on in the Presets panel"),
                     Tone::Success,
                 );
                 Ok(Effect::None)
+            }
+            FormKind::NewPackage => {
+                let name = form.value(0).to_string();
+                let description = form.value(1);
+                let directory = deploy::author::create_package(
+                    &self.session.workspace,
+                    &name,
+                    (!description.is_empty()).then_some(description),
+                )
+                .map_err(|error| format!("{error:#}"))?;
+                self.log_line(format!("created package {name} at {}", directory.display()));
+                if form.checked(2) {
+                    self.deploy_package_here(&name)?;
+                }
+                self.reload_onto_package(&name)?;
+                self.say(
+                    format!("✓ created package {name}; press n to add a file or A to adopt one"),
+                    Tone::Success,
+                );
+                Ok(Effect::None)
+            }
+            FormKind::NewFile => {
+                let package = form.value(0).to_string();
+                let file =
+                    deploy::author::create_file(&self.session.workspace, &package, form.value(1))
+                        .map_err(|error| format!("{error:#}"))?;
+                self.log_line(format!("created {}", file.display()));
+                self.reload_onto_package(&package)?;
+                self.say(format!("✓ created {}", file.display()), Tone::Success);
+                Ok(self.edit(file))
+            }
+            FormKind::Adopt => {
+                let package = form.value(1).to_string();
+                let home = self.session.workspace.paths.home.clone();
+                let path = crate::util::home_path(form.value(0), &home);
+                // The move comes first and the deploy after it, so a failed
+                // deploy leaves the file in the package, never nowhere.
+                let moved = deploy::author::adopt(&self.session.workspace, &path, &package)
+                    .map_err(|error| format!("{error:#}"))?;
+                self.log_line(format!("moved {} to {}", path.display(), moved.display()));
+                self.deploy_package_here(&package)?;
+                self.reload_onto_package(&package)?;
+                Ok(self.start(JobRequest::Deploy))
             }
             FormKind::EditVar(name) => {
                 let secret = self
@@ -1632,6 +2066,7 @@ impl App {
                 self.session
                     .reload()
                     .map_err(|error| format!("{error:#}"))?;
+                self.after_reload();
                 self.log_line(format!("set variable {name}"));
                 self.say(format!("✓ set {name}; press d to deploy"), Tone::Success);
                 self.want(JobRequest::LoadDotfiles);
@@ -1643,25 +2078,67 @@ impl App {
     // ----- presets panel ----------------------------------------------------
 
     fn presets_key(&mut self, key: KeyEvent) -> Effect {
-        let len = self.preset_names().len();
+        let items = self.preset_items();
+        let len = items.len();
+        let current = items.get(self.presets.list.cursor).cloned();
+        let open = match &current {
+            Some(PresetItem::Preset { open, .. }) => Some(*open),
+            _ => None,
+        };
         let list = &mut self.presets.list;
         match key.code {
-            KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') => list.down(1, len),
-            KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => list.up(1),
+            KeyCode::Down | KeyCode::Char('j') => list.down(1, len),
+            KeyCode::Up | KeyCode::Char('k') => list.up(1),
+            KeyCode::PageDown => list.down(PAGE, len),
+            KeyCode::PageUp => list.up(PAGE),
             KeyCode::Home => list.home(),
             KeyCode::End | KeyCode::Char('G') => list.end(len),
-            KeyCode::Char(' ') | KeyCode::Enter => self.toggle_preset(),
+            KeyCode::Char(' ') => self.toggle_preset(),
+            KeyCode::Enter => self.open_preset(None),
+            KeyCode::Right | KeyCode::Char('l') => {
+                if open == Some(false) {
+                    self.open_preset(Some(true));
+                }
+            }
+            KeyCode::Left | KeyCode::Char('h') => match (open, current) {
+                (Some(true), _) => self.open_preset(Some(false)),
+                // From a line under a preset, go up to the preset.
+                (None, Some(item)) => {
+                    let parent = items
+                        .iter()
+                        .position(|other| other.depth() == 0 && other.preset() == item.preset());
+                    if let Some(parent) = parent {
+                        self.presets.list.cursor = parent;
+                    }
+                }
+                _ => {}
+            },
             KeyCode::Char('n') => self.open_create_preset(),
             _ => {}
         }
         Effect::None
     }
 
+    /// Opens or closes the highlighted preset; `None` flips it. Lines under
+    /// a preset are left alone.
+    fn open_preset(&mut self, open: Option<bool>) {
+        let Some(PresetItem::Preset { name, open: was }) = self.current_preset_item() else {
+            return;
+        };
+        if open.unwrap_or(!was) {
+            self.presets.open.insert(name);
+        } else {
+            self.presets.open.remove(&name);
+        }
+    }
+
     fn toggle_preset(&mut self) {
         if self.refuse_if_busy() {
             return;
         }
-        let Some(name) = self.current_preset() else {
+        // Only a preset's own line turns it on or off, so a stray space on
+        // one of its tools changes nothing.
+        let Some(PresetItem::Preset { name, .. }) = self.current_preset_item() else {
             return;
         };
         let selected = self.session.workspace.host.presets.contains(&name);
@@ -1721,8 +2198,33 @@ impl App {
                 Some(DotRow::Palette) => return self.cycle_palette(),
                 Some(DotRow::Font) => self.open_fonts(),
                 Some(DotRow::Var(name)) => self.open_edit_var(name),
+                Some(DotRow::Package { name, open, .. }) => self.open_package(name, !open),
+                Some(DotRow::File { package, index }) => {
+                    return self.edit_package_file(&package, index);
+                }
                 _ => {}
             },
+            KeyCode::Right | KeyCode::Char('l') => {
+                if let Some(DotRow::Package {
+                    name, open: false, ..
+                }) = current
+                {
+                    self.open_package(name, true);
+                }
+            }
+            KeyCode::Left | KeyCode::Char('h') => match current {
+                Some(DotRow::Package {
+                    name, open: true, ..
+                }) => self.open_package(name, false),
+                // From a file, go up to its package.
+                Some(DotRow::File { package, .. }) => {
+                    self.select_dot(Some(&format!("package:{package}")));
+                }
+                _ => {}
+            },
+            KeyCode::Char('n') => self.open_new_file(),
+            KeyCode::Char('A') => self.open_adopt(),
+            KeyCode::Char('P') => self.open_new_package(),
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadDotfiles);
                 self.info("checking dotfiles again");
@@ -1733,6 +2235,9 @@ impl App {
             KeyCode::Char('f') => self.open_fonts(),
             KeyCode::Char('e') => match current {
                 Some(DotRow::Var(name)) => self.open_edit_var(name),
+                Some(DotRow::File { package, index }) => {
+                    return self.edit_package_file(&package, index);
+                }
                 _ => match self.var_names().first().cloned() {
                     Some(name) => self.open_edit_var(name),
                     None => self.info("this config declares no template variables"),
@@ -1741,6 +2246,158 @@ impl App {
             _ => {}
         }
         Effect::None
+    }
+
+    /// Opens or closes a package in the Dotfiles panel, keeping the cursor on it.
+    fn open_package(&mut self, name: String, open: bool) {
+        let key = format!("package:{name}");
+        if open {
+            self.dotfiles.open.insert(name);
+        } else {
+            self.dotfiles.open.remove(&name);
+        }
+        self.select_dot(Some(&key));
+    }
+
+    // ----- editing and adding dotfiles ------------------------------------
+
+    /// Asks the event loop to open a package file's source in the editor.
+    fn edit_package_file(&mut self, package: &str, index: usize) -> Effect {
+        match self.package_file(package, index) {
+            Some(entry) => self.edit(entry.source.clone()),
+            None => Effect::None,
+        }
+    }
+
+    fn edit(&mut self, path: PathBuf) -> Effect {
+        if self.editor.is_none() {
+            self.fail("set $VISUAL or $EDITOR to edit files from here");
+            return Effect::None;
+        }
+        Effect::Edit(path)
+    }
+
+    /// Records how an editor run on `path` went and re-reads the dotfiles,
+    /// since the edit may change what a deploy would do.
+    pub fn after_edit(&mut self, path: &Path, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.log_line(format!("edited {}", path.display()));
+                self.say(
+                    format!("✓ edited {}; press d to deploy", path.display()),
+                    Tone::Success,
+                );
+            }
+            Err(error) => self.fail(format!("editing {} failed: {error}", path.display())),
+        }
+        self.want(JobRequest::LoadDotfiles);
+        self.settle();
+    }
+
+    /// The package the Dotfiles cursor is on or in, as an index into the
+    /// declared packages, for a form's package choice.
+    fn current_package_index(&self) -> usize {
+        let package = match self.current_dot() {
+            Some(DotRow::Package { name, .. }) => Some(name),
+            Some(DotRow::File { package, .. }) => Some(package),
+            _ => None,
+        };
+        self.package_names()
+            .iter()
+            .position(|name| Some(name) == package.as_ref())
+            .unwrap_or(0)
+    }
+
+    /// A form's package choice, or a message when there's nothing to choose.
+    fn package_field(&mut self) -> Option<Field> {
+        let names = self.package_names();
+        if names.is_empty() {
+            self.info("this config declares no packages; press P to create one");
+            return None;
+        }
+        let options: Vec<&str> = names.iter().map(String::as_str).collect();
+        Some(Field::choice(
+            "package",
+            "left/right or click to change",
+            &options,
+            self.current_package_index(),
+        ))
+    }
+
+    fn open_new_package(&mut self) {
+        self.modal = Some(Modal::Form(Form::new(
+            FormKind::NewPackage,
+            "Create a dotfile package",
+            vec![
+                Field::text("name", "the package's directory in the repo", ""),
+                Field::text("description", "one line, optional", ""),
+                Field::check(
+                    "deploy here",
+                    "space or click toggles; adds the package to this host's host.toml",
+                    true,
+                ),
+            ],
+        )));
+    }
+
+    fn open_new_file(&mut self) {
+        let Some(package) = self.package_field() else {
+            return;
+        };
+        self.modal = Some(Modal::Form(Form::new(
+            FormKind::NewFile,
+            "Create a file in a package",
+            vec![
+                package,
+                Field::text(
+                    "path",
+                    "relative to $HOME, such as .config/tool/config.toml; end it in .tmpl for a template",
+                    "",
+                ),
+            ],
+        )));
+    }
+
+    fn open_adopt(&mut self) {
+        let Some(package) = self.package_field() else {
+            return;
+        };
+        self.modal = Some(Modal::Form(Form::new(
+            FormKind::Adopt,
+            "Adopt a file from your home directory",
+            vec![
+                Field::text(
+                    "file",
+                    "such as ~/.config/tool/config.toml; it moves into the repo and is linked back. Don't adopt keys or tokens: the repo is pushed",
+                    "~/",
+                ),
+                package,
+            ],
+        )));
+    }
+
+    /// Makes sure this host deploys `package`, adding it to `host.toml`.
+    fn deploy_package_here(&mut self, package: &str) -> Result<(), String> {
+        if self.session.selection.packages.contains(package) {
+            return Ok(());
+        }
+        crate::config_edit::host_list(&self.session.host_path, "packages", package, true)
+            .map_err(|error| format!("{error:#}"))?;
+        self.log_line(format!("added package {package} to host.toml"));
+        Ok(())
+    }
+
+    /// Reloads after a form changed the repo or `host.toml`, and puts the
+    /// Dotfiles cursor on `package`, opened.
+    fn reload_onto_package(&mut self, package: &str) -> Result<(), String> {
+        self.session
+            .reload()
+            .map_err(|error| format!("{error:#}"))?;
+        self.after_reload();
+        self.focus = Panel::Dotfiles;
+        self.open_package(package.to_string(), true);
+        self.want(JobRequest::LoadDotfiles);
+        Ok(())
     }
 
     fn pick_palette(&mut self, name: String) -> Effect {
@@ -1802,6 +2459,7 @@ impl App {
             },
             lines,
             scroll: 0,
+            yes: false,
             request,
         }));
     }
@@ -1876,6 +2534,7 @@ impl App {
             title: "Update everything now?".into(),
             lines,
             scroll: 0,
+            yes: false,
             request: Some(JobRequest::Update),
         }));
     }

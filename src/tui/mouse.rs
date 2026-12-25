@@ -7,6 +7,13 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use std::cell::RefCell;
 
+/// Something a scrollbar moves: a panel's list or the detail pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    Panel(Panel),
+    Detail,
+}
+
 /// What a region of the screen does when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -21,14 +28,18 @@ pub enum Hit {
     Filter,
     /// The palette in the top bar: switches to the next one.
     Palette,
-    /// A preset chip's name: selects it.
+    /// A line of the presets tree (item index): selects it.
     Preset(usize),
-    /// A preset chip's check box: turns it on or off.
+    /// A preset's check box: turns it on or off.
     PresetToggle(usize),
+    /// The arrow before a preset: opens or closes it.
+    PresetOpen(usize),
     DotRow(usize),
     RepoRow(usize),
-    /// The detail pane, for the scroll wheel.
+    /// The detail pane: a click gives it the arrow keys, the wheel scrolls it.
     Detail,
+    /// A scrollbar's track: a click or a drag moves what it scrolls there.
+    Scrollbar(Scroll),
     /// A hint chip or a button: acts as if this key was pressed.
     Key(KeyCode),
     /// Everything behind an open dialog.

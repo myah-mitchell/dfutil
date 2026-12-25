@@ -86,24 +86,51 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 
 `dfutil` with no arguments opens a panel view. Four panels stack down the left side (Tools, Presets, Dotfiles, and Repos), and a detail pane beside them describes whatever is selected, with buttons for the actions that apply to it. In a terminal narrower than 90 columns, the detail pane moves under the panels. A job strip above the hint bar shows the running action or the last result, and actions run one at a time.
 
-Everything works with the mouse as well as the keyboard: click a panel, a line, a mark box, a hint chip, or a button; click the palette in the top bar to switch it; scroll the wheel over a list or the detail pane. Press `?` for the full key list.
+Everything works with the mouse as well as the keyboard: click a panel, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. Scroll the wheel over a list or the detail pane, or click or drag its scrollbar. Press `?` for the full key list.
 
-The Tools panel groups tools by status, by preset, or by `category` (see the [configuration reference](docs/config.md#tools)). Press `g`, or click the group switch, to change the grouping. Groups that need attention start open.
+The arrow keys move through the whole screen. `Down` on a panel's last line moves to the panel below, and `Up` on its first line to the panel above. `Right` opens the line under the cursor; on a line with nothing to open, it moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the list. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
+
+The Tools, Presets, and Dotfiles panels are trees. `Right` or `Enter` opens a line, and `Left` closes it or moves to its parent.
+
+| Panel | A line opens to |
+| --- | --- |
+| Tools | A group's tools, then each tool's dotfile packages, their files, and the tool's linked binaries |
+| Presets | What the preset extends, its tools, and its packages |
+| Dotfiles | Each package's files |
+
+The Tools panel groups tools by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open. A tool lists the packages named in its `packages` key (see the [configuration reference](docs/config.md#tools)).
 
 | Keys | Where | Does |
 | --- | --- | --- |
 | `1` to `4`, `Tab` | Anywhere | Focuses a panel |
-| `j`, `k`, `G` | Lists | Moves down, up, to the bottom |
+| `j`, `k`, `G`, arrows | Lists | Moves down, up, to the bottom |
+| `h`, `l`, `Left`, `Right` | Lists | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
 | `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane a line or a page |
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
-| `Space`, `m`, `/` | Tools | Marks the tool or opens a group, marks every tool shown, filters |
-| `h`, `l`, `g` | Tools | Closes a group, opens it, changes the grouping |
+| `Space`, `m`, `/`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, filters, changes the grouping |
 | `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back |
 | `n` | Tools | Adds a tool to `dfutil.toml` |
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
-| `d`, `c`, `p`, `f`, `e` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font, edits a variable |
+| `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
+| `e`, `n`, `A`, `P` | Dotfiles | Edits a file or a variable, creates a file, adopts a file, creates a package |
 | `s`, `R` | Repos | Syncs, checks again |
+
+### Add and edit dotfiles
+
+The Dotfiles panel lists every package in `dfutil.toml` and whether this host deploys it. Everything it creates goes in the main content repo, uncommitted, for you to review and push.
+
+| Key | Does |
+| --- | --- |
+| `e` or `Enter` on a file | Opens the file's source in the editor named by `VISUAL`, or else `EDITOR`. A linked file is live as soon as you save; a template needs a deploy (`d`) to render again |
+| `P` | Declares a package in `dfutil.toml`, creates its directory, and optionally adds it to this host's `host.toml` |
+| `n` | Creates an empty file in a package, at the path it should have under your home directory, and opens it in the editor |
+| `A` | Adopts a file: moves it from your home directory into a package, adds the package to this host if needed, and deploys so the original path becomes a link |
+
+Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools panel open in the editor the same way.
+
+> [!WARNING]
+> An adopted file is committed and pushed with the rest of the repo. Don't adopt files that hold keys, tokens, or passwords.
 
 `Esc` clears the filter, then the marks, then quits.
 

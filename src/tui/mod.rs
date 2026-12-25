@@ -25,6 +25,11 @@ use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
 };
 use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use std::path::Path;
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -76,6 +81,10 @@ fn event_loop(
             match effect {
                 Effect::Quit => return Ok(()),
                 Effect::Start(request) => start(request, app),
+                Effect::Edit(path) => {
+                    let result = run_editor(terminal, app.editor.as_deref(), &path);
+                    app.after_edit(&path, result);
+                }
                 Effect::None => {}
             }
         }
@@ -83,5 +92,32 @@ fn event_loop(
             app.on_event(event);
         }
         app.frame = app.frame.wrapping_add(1);
+    }
+}
+
+/// Runs the editor on `path` with the terminal handed back to it: the UI
+/// leaves the alternate screen and stops reading the mouse, waits for the
+/// editor to exit, then takes the screen back and redraws from scratch.
+fn run_editor(
+    terminal: &mut DefaultTerminal,
+    editor: Option<&str>,
+    path: &Path,
+) -> Result<(), String> {
+    // `$EDITOR` may carry arguments, as in `code --wait`.
+    let mut words = editor.unwrap_or_default().split_whitespace();
+    let program = words.next().ok_or("no editor is set")?;
+    let describe = |error: std::io::Error| error.to_string();
+    disable_raw_mode().map_err(describe)?;
+    let _ = execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
+    let status = Command::new(program).args(words).arg(path).status();
+    let restored = enable_raw_mode()
+        .and_then(|()| execute!(std::io::stdout(), EnterAlternateScreen, EnableMouseCapture))
+        .and_then(|()| terminal.clear());
+    let status = status.map_err(|error| format!("running {program}: {error}"))?;
+    restored.map_err(describe)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
     }
 }

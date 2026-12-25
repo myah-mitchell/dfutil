@@ -2,8 +2,8 @@
 //! delivered. Everything here is plain data with no terminal attached.
 
 use super::input::Input;
-use crate::config::PresetDef;
-use crate::deploy::{Change, Edited, Item};
+use crate::config::{PresetDef, ToolDef};
+use crate::deploy::{Change, Edited, Entry, Item};
 use crate::fonts::{FONTS, Font};
 use crate::gitops::{Incoming, Outgoing};
 use crate::plan::{Action, Plan, ToolRow};
@@ -90,6 +90,41 @@ impl Scroller {
         self.offset.set(offset);
         offset..(offset + height).min(len)
     }
+}
+
+/// The guide drawn before line `index` of a tree whose lines sit at
+/// `depths`: a branch for the line itself and a rule for every ancestor that
+/// still has lines below. Top-level lines get none.
+/// Where a click on a scrollbar lands: `offset` cells down a track of
+/// `track` cells maps onto positions `0..=last`, the track's ends onto the
+/// first and last.
+pub fn scroll_position(offset: usize, track: usize, last: usize) -> usize {
+    if track <= 1 {
+        return 0;
+    }
+    let offset = offset.min(track - 1);
+    // Rounded, so the middle of the track is the middle of the content.
+    (offset * last + (track - 1) / 2) / (track - 1)
+}
+
+pub fn tree_guide(depths: &[usize], index: usize) -> String {
+    let depth = depths[index];
+    let more_at = |level: usize| {
+        depths[index + 1..]
+            .iter()
+            .take_while(|below| **below >= level)
+            .any(|below| *below == level)
+    };
+    let mut guide = String::new();
+    for level in 1..=depth {
+        guide.push_str(match (level == depth, more_at(level)) {
+            (true, true) => "├─ ",
+            (true, false) => "└─ ",
+            (false, true) => "│  ",
+            (false, false) => "   ",
+        });
+    }
+    guide
 }
 
 // ----- tools ----------------------------------------------------------------
@@ -199,6 +234,42 @@ pub enum ToolItem {
     },
     /// Index into the plan's rows.
     Tool(usize),
+    /// A dotfile package the tool brings with it, under an opened tool.
+    Package {
+        tool: String,
+        name: String,
+        files: usize,
+        open: bool,
+    },
+    /// One file of an opened package (index into the package's files).
+    File {
+        tool: String,
+        package: String,
+        index: usize,
+    },
+    /// A binary the tool links into the bin directory.
+    Binary { tool: String, name: String },
+}
+
+impl ToolItem {
+    /// How far the line is nested: groups at 0, tools at 1, and so on.
+    pub fn depth(&self) -> usize {
+        match self {
+            ToolItem::Header { .. } => 0,
+            ToolItem::Tool(_) => 1,
+            ToolItem::Package { .. } | ToolItem::Binary { .. } => 2,
+            ToolItem::File { .. } => 3,
+        }
+    }
+
+    /// The key a tool's or a tool package's open state is stored under.
+    pub fn tool_key(tool: &str) -> String {
+        format!("tool:{tool}")
+    }
+
+    pub fn package_key(tool: &str, package: &str) -> String {
+        format!("package:{tool}/{package}")
+    }
 }
 
 /// What the cursor sits on, so it can follow its item when the list changes.
@@ -206,6 +277,9 @@ pub enum ToolItem {
 pub enum ToolAnchor {
     Header(String),
     Tool(String),
+    /// A line under a tool, as `tool/package`, `tool/package/index`, or
+    /// `tool/bin:name`.
+    Child(String),
 }
 
 #[derive(Debug)]
@@ -246,12 +320,53 @@ impl ToolsState {
         self.rows().iter().find(|row| row.name == name)
     }
 
-    /// The grouped, filtered list. `presets` are the config's presets and
-    /// `active` the ones in effect on this host (extends included).
+    /// Whether a tool or a tool's package was opened by hand. Both start closed.
+    pub fn is_open(&self, key: &str) -> bool {
+        self.open.get(key).copied().unwrap_or(false)
+    }
+
+    /// The lines under an opened tool: its packages, each followed by its
+    /// files when opened, then its binaries.
+    fn children(
+        &self,
+        name: &str,
+        tool: &ToolDef,
+        files: &BTreeMap<String, Vec<Entry>>,
+    ) -> Vec<ToolItem> {
+        let mut items = Vec::new();
+        for package in &tool.packages {
+            let count = files.get(package).map_or(0, Vec::len);
+            let open = self.is_open(&ToolItem::package_key(name, package));
+            items.push(ToolItem::Package {
+                tool: name.to_string(),
+                name: package.clone(),
+                files: count,
+                open,
+            });
+            if open {
+                items.extend((0..count).map(|index| ToolItem::File {
+                    tool: name.to_string(),
+                    package: package.clone(),
+                    index,
+                }));
+            }
+        }
+        items.extend(tool.bins.iter().map(|binary| ToolItem::Binary {
+            tool: name.to_string(),
+            name: binary.split('=').next().unwrap_or(binary).to_string(),
+        }));
+        items
+    }
+
+    /// The grouped, filtered tree. `tools` and `presets` are the config's,
+    /// `active` the presets in effect on this host (extends included), and
+    /// `files` every package's files.
     pub fn items(
         &self,
+        tools: &BTreeMap<String, ToolDef>,
         presets: &BTreeMap<String, PresetDef>,
         active: &BTreeSet<String>,
+        files: &BTreeMap<String, Vec<Entry>>,
     ) -> Vec<ToolItem> {
         let rows = self.rows();
         let needle = self.filter.text().to_lowercase();
@@ -347,8 +462,17 @@ impl ToolsState {
                 active,
                 open,
             });
-            if open {
-                items.extend(members.into_iter().map(ToolItem::Tool));
+            if !open {
+                continue;
+            }
+            for index in members {
+                items.push(ToolItem::Tool(index));
+                let name = &rows[index].name;
+                if let Some(tool) = tools.get(name)
+                    && self.is_open(&ToolItem::tool_key(name))
+                {
+                    items.extend(self.children(name, tool, files));
+                }
             }
         }
         items
@@ -358,6 +482,13 @@ impl ToolsState {
         match item {
             ToolItem::Header { key, .. } => ToolAnchor::Header(key.clone()),
             ToolItem::Tool(index) => ToolAnchor::Tool(rows[*index].name.clone()),
+            ToolItem::Package { tool, name, .. } => ToolAnchor::Child(format!("{tool}/{name}")),
+            ToolItem::File {
+                tool,
+                package,
+                index,
+            } => ToolAnchor::Child(format!("{tool}/{package}/{index}")),
+            ToolItem::Binary { tool, name } => ToolAnchor::Child(format!("{tool}/bin:{name}")),
         }
     }
 
@@ -371,9 +502,94 @@ impl ToolsState {
 
 // ----- presets --------------------------------------------------------------
 
+/// One line of the presets tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresetItem {
+    Preset {
+        name: String,
+        open: bool,
+    },
+    /// Another preset this one includes.
+    Extends {
+        preset: String,
+        name: String,
+    },
+    Tool {
+        preset: String,
+        name: String,
+    },
+    Package {
+        preset: String,
+        name: String,
+    },
+}
+
+impl PresetItem {
+    pub fn depth(&self) -> usize {
+        match self {
+            PresetItem::Preset { .. } => 0,
+            _ => 1,
+        }
+    }
+
+    /// The preset the line is, or sits under.
+    pub fn preset(&self) -> &str {
+        match self {
+            PresetItem::Preset { name, .. } => name,
+            PresetItem::Extends { preset, .. }
+            | PresetItem::Tool { preset, .. }
+            | PresetItem::Package { preset, .. } => preset,
+        }
+    }
+
+    /// Identifies the line whether its preset is open or closed, so the
+    /// cursor can follow it when the tree changes.
+    pub fn key(&self) -> String {
+        match self {
+            PresetItem::Preset { name, .. } => name.clone(),
+            PresetItem::Extends { preset, name } => format!("{preset}/extends/{name}"),
+            PresetItem::Tool { preset, name } => format!("{preset}/tool/{name}"),
+            PresetItem::Package { preset, name } => format!("{preset}/package/{name}"),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct PresetsState {
     pub list: Scroller,
+    /// Presets opened to show what they hold.
+    pub open: BTreeSet<String>,
+}
+
+impl PresetsState {
+    /// Every preset in name order, each followed by what it extends, its
+    /// tools, and its packages when opened.
+    pub fn items(&self, presets: &BTreeMap<String, PresetDef>) -> Vec<PresetItem> {
+        let mut items = Vec::new();
+        for (name, preset) in presets {
+            let open = self.open.contains(name);
+            items.push(PresetItem::Preset {
+                name: name.clone(),
+                open,
+            });
+            if !open {
+                continue;
+            }
+            items.extend(preset.extends.iter().map(|parent| PresetItem::Extends {
+                preset: name.clone(),
+                name: parent.clone(),
+            }));
+            items.extend(preset.tools.iter().map(|tool| PresetItem::Tool {
+                preset: name.clone(),
+                name: tool.clone(),
+            }));
+            items.extend(preset.packages.iter().map(|package| PresetItem::Package {
+                preset: name.clone(),
+                name: package.clone(),
+            }));
+        }
+        items
+    }
 }
 
 // ----- dotfiles -------------------------------------------------------------
@@ -389,9 +605,39 @@ pub enum DotRow {
     Change(usize),
     /// Every target a deploy would leave alone, as one line.
     Current(usize),
+    /// A declared package, with whether this host deploys it.
+    Package {
+        name: String,
+        files: usize,
+        open: bool,
+        deployed: bool,
+    },
+    /// One source file of an opened package (index into the package's files).
+    File {
+        package: String,
+        index: usize,
+    },
     Palette,
     Font,
     Var(String),
+}
+
+impl DotRow {
+    pub fn depth(&self) -> usize {
+        match self {
+            DotRow::File { .. } => 1,
+            _ => 0,
+        }
+    }
+
+    /// Identifies the line whether its package is open or closed, so the
+    /// cursor can follow it when the list changes.
+    pub fn key(&self) -> String {
+        match self {
+            DotRow::Package { name, .. } => format!("package:{name}"),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -400,11 +646,23 @@ pub struct DotfilesState {
     pub items: Option<Vec<Item>>,
     pub edited: Vec<Edited>,
     pub problems: Vec<String>,
+    /// Packages opened to show their files.
+    pub open: BTreeSet<String>,
     pub list: Scroller,
 }
 
 impl DotfilesState {
-    pub fn rows(&self, has_palettes: bool, vars: &[String]) -> Vec<DotRow> {
+    /// The panel's lines: what the last preview found, then every declared
+    /// package (`deployed` holds the ones this host deploys, `files` each
+    /// package's files), then the palette, font, and variables.
+    pub fn rows(
+        &self,
+        packages: &[String],
+        deployed: &BTreeSet<String>,
+        files: &BTreeMap<String, Vec<Entry>>,
+        has_palettes: bool,
+        vars: &[String],
+    ) -> Vec<DotRow> {
         let mut rows: Vec<DotRow> = (0..self.problems.len()).map(DotRow::Problem).collect();
         rows.extend((0..self.edited.len()).map(DotRow::Edited));
         let edited: BTreeSet<_> = self.edited.iter().map(|edit| &edit.target).collect();
@@ -419,6 +677,22 @@ impl DotfilesState {
         }
         if current > 0 {
             rows.push(DotRow::Current(current));
+        }
+        for name in packages {
+            let count = files.get(name).map_or(0, Vec::len);
+            let open = self.open.contains(name);
+            rows.push(DotRow::Package {
+                name: name.clone(),
+                files: count,
+                open,
+                deployed: deployed.contains(name),
+            });
+            if open {
+                rows.extend((0..count).map(|index| DotRow::File {
+                    package: name.clone(),
+                    index,
+                }));
+            }
         }
         if has_palettes {
             rows.push(DotRow::Palette);
