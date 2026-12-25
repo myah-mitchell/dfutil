@@ -1,5 +1,5 @@
-//! The file preview: a file's text with its syntax highlighted in the
-//! terminal's own colors.
+//! The preview under the detail: a file's text, or the release notes of a
+//! tool's update, with its syntax highlighted in the terminal's own colors.
 //!
 //! Highlighting is lazy. A [`Preview`] keeps the text and highlights only as
 //! far down as it has been asked to show, so opening a long file costs what
@@ -8,6 +8,7 @@
 use super::state::clean;
 use crate::deploy::Entry;
 use crate::deploy::template::{self, Vars};
+use crate::remote::ReleaseNote;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::io::Read;
@@ -56,6 +57,77 @@ const TERMINAL_COLORS: [Color; 16] = [
     Color::LightCyan,
     Color::White,
 ];
+
+/// How many terminal columns `text` takes: two for a wide character such
+/// as an emoji, none for a combining mark.
+fn columns(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// Wraps one line of Markdown to `width` columns. Lines after the first
+/// keep the line's indent, and sit under the text of a list item, not
+/// under its marker. A word longer than a line is broken, so nothing is
+/// lost off the edge. Inside a code fence (`fenced`) the line is broken
+/// by columns alone, since its spacing means something.
+fn wrap_markdown(line: &str, width: usize, fenced: bool) -> Vec<String> {
+    let width = width.max(16);
+    if columns(line) <= width {
+        return vec![line.to_string()];
+    }
+    let (first, hanging, words) = if fenced {
+        (0, 0, vec![line])
+    } else {
+        let rest = line.trim_start_matches(' ');
+        let indent = line.len() - rest.len();
+        let marker = match rest.split_once(' ') {
+            Some((first, _)) if matches!(first, "-" | "*" | "+" | ">") => first.len() + 1,
+            Some((first, _))
+                if first.len() > 1
+                    && first.ends_with('.')
+                    && first[..first.len() - 1]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit()) =>
+            {
+                first.len() + 1
+            }
+            _ => 0,
+        };
+        // Deep nesting in a narrow pane still leaves room for words.
+        (
+            indent.min(width / 2),
+            (indent + marker).min(width / 2),
+            rest.split_whitespace().collect(),
+        )
+    };
+    let mut lines = Vec::new();
+    let mut current = " ".repeat(first);
+    let mut used = first;
+    let mut words_on_line = 0;
+    for word in words {
+        if words_on_line > 0 && used + 1 + columns(word) > width {
+            lines.push(std::mem::replace(&mut current, " ".repeat(hanging)));
+            used = hanging;
+            words_on_line = 0;
+        }
+        if words_on_line > 0 {
+            current.push(' ');
+            used += 1;
+        }
+        // A word longer than the line goes on across lines.
+        for character in word.chars() {
+            let wide = columns(character.encode_utf8(&mut [0; 4]));
+            if used + wide > width {
+                lines.push(std::mem::replace(&mut current, " ".repeat(hanging)));
+                used = hanging;
+            }
+            current.push(character);
+            used += wide;
+        }
+        words_on_line += 1;
+    }
+    lines.push(current);
+    lines
+}
 
 /// The text of one file, highlighted as far as it has been shown.
 pub struct Preview {
@@ -125,6 +197,44 @@ impl Preview {
             lines: Vec::new(),
             highlighter: HighlightLines::new(syntax, &THEME),
         }
+    }
+
+    /// The notes of the releases an update brings, newest first, as one
+    /// Markdown text: each release under a heading with its tag and the
+    /// day it was published, its lines wrapped to `width` columns. The
+    /// notes are a stranger's text, and go through the same cleaning as a
+    /// file's.
+    pub fn release_notes(notes: &[ReleaseNote], width: usize) -> Self {
+        let mut lines: Vec<String> = Vec::new();
+        for note in notes {
+            // More than a preview shows, which says so itself.
+            if lines.len() > MAX_LINES {
+                break;
+            }
+            // The day of an RFC 3339 time.
+            let day = note.candidate.published_at.as_deref();
+            let day = day.and_then(|time| time.get(..10)).unwrap_or_default();
+            let heading = format!("# {}  {day}", note.candidate.tag);
+            lines.push(heading.trim_end().to_string());
+            lines.push(String::new());
+            let body = note.body.trim();
+            if body.is_empty() {
+                lines.push("No notes were published with this release.".into());
+            }
+            let mut fenced = false;
+            for line in body.lines() {
+                if line.trim_start().starts_with("```") {
+                    fenced = !fenced;
+                }
+                // Cleaned first, so the wrap measures what is drawn.
+                lines.extend(wrap_markdown(&clean(line), width, fenced));
+            }
+            lines.push(String::new());
+        }
+        if lines.is_empty() {
+            return Self::note("There are no release notes to show.");
+        }
+        Self::new("notes.md", lines.join("\n").trim_end())
     }
 
     /// A preview with nothing to show but the reason why.

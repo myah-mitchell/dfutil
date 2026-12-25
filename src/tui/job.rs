@@ -6,10 +6,10 @@
 use crate::deploy::{self, Edited, Item};
 use crate::gitops::{self, Incoming, Outgoing};
 use crate::ops::{ApplyReport, Log, Session};
-use crate::plan::{Mode, Options, Plan};
+use crate::plan::{Mode, Notes, Options, Plan};
 use crate::schedule;
 use anyhow::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
@@ -38,7 +38,8 @@ impl JobContext {
 /// Something the user (or a refresh) asked the worker to do.
 #[derive(Clone, Debug)]
 pub enum JobRequest {
-    /// Version lookups for every tool (network).
+    /// Version lookups for every tool, and the release notes of the
+    /// updates they find (network).
     LoadPlan,
     /// Deploy dry run plus the capture preview.
     LoadDotfiles,
@@ -97,7 +98,11 @@ impl JobRequest {
 /// What a finished job produced.
 #[derive(Debug)]
 pub enum JobOutput {
-    Plan(Plan),
+    Plan {
+        plan: Plan,
+        /// What each waiting update brings, by tool name.
+        notes: BTreeMap<String, Notes>,
+    },
     Dotfiles {
         items: Vec<Item>,
         edited: Vec<Edited>,
@@ -126,7 +131,11 @@ pub enum JobEvent {
 pub fn run(request: JobRequest, context: &JobContext, log: Log) -> Result<JobOutput> {
     let mut session = Session::load(&context.host_path, context.home.as_deref(), context.offline)?;
     match request {
-        JobRequest::LoadPlan => Ok(JobOutput::Plan(session.plan(&Options::default(), true)?)),
+        JobRequest::LoadPlan => {
+            let plan = session.plan(&Options::default(), true)?;
+            let notes = session.release_notes(&plan);
+            Ok(JobOutput::Plan { plan, notes })
+        }
         JobRequest::LoadDotfiles => {
             let mut problems = Vec::new();
             let items = session

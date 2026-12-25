@@ -92,7 +92,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | Everything | Tools, Presets, Dotfiles, and Repos as one tree, each area under its own section line |
 | Tools, Presets, Dotfiles, Repos | That area alone |
 
-The UI opens on the Everything tab, with the Tools and Dotfiles sections open. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. The cursor stays on its line when you move between Everything and an area's own tab.
+The UI opens on the Everything tab, with the Tools and Dotfiles sections open. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. The cursor stays on its line when you move between Everything and an area's own tab, and follows a package to wherever the tab you move to lists it.
 
 Each area is a tree. `Right` opens a line, and `Left` closes it or moves to its parent.
 
@@ -104,21 +104,31 @@ Each area is a tree. `Right` opens a line, and `Left` closes it or moves to its 
 
 Tools are grouped by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open. A tool lists the packages named in its `packages` key (see the [configuration reference](docs/config.md#tools)).
 
+On the Everything tab, a package that a tool names is listed under that tool only. The Dotfiles section there holds the packages no tool names, along with the pending changes, the palette, the font, and the variables. The Dotfiles tab lists every package.
+
 ### Act on a line
 
 `Enter` opens or closes a line that can be opened. On any other line it opens a menu of the line's actions: `Up` and `Down` choose one and `Enter` runs it. `Esc` closes the menu. A right click opens the same menu for the line under the pointer. Each action also has its own key, shown beside it in the menu, which runs the action with or without the menu open.
 
 Press `:` to search every action by name, whatever the cursor is on. Type to narrow the list, then press `Enter` to run the first match.
 
-Press `/` to filter the tree by name. The filter covers every area: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
+Press `/` to filter the tree by name. The filter covers every area: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. A tool is found by the names of its packages and the paths of their files as well as by its own name. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
 
 ### Preview a file
 
-With the cursor on a package file, in the Dotfiles area or under a tool, the detail pane gives its lower part to a preview of the file: its text with line numbers, highlighted by syntax in your terminal's own colors. Whatever scrolls the detail pane scrolls the preview.
+With the cursor on a package file, in the Dotfiles area or under a tool, the detail pane gives its lower part to a preview of the file: its text with line numbers, highlighted by syntax in your terminal's own colors. Whatever scrolls the detail pane scrolls the preview. When the detail has more lines than its part of the pane, scrolling goes through the rest of the detail first.
 
 A template shows its source. Press `v`, or click **Show rendered**, to see the file it renders to on this host, and press it again to go back. Secret variables show as `********` in the rendered file.
 
 The preview shows the first 5000 lines or 512 KiB of a file, and a note in place of a file that isn't text or that links to somewhere outside its repo. A line longer than 400 columns is cut and ends in `…`. A detail pane shorter than 16 rows has no room for a preview and shows the detail alone.
+
+### Read an update's release notes
+
+With the cursor on a tool that has an update waiting, either to apply or held back after a rollback, the detail pane gives its lower part to the update's release notes. They cover each release above the installed version, up to the available one, newest first. Each release has a heading with its tag and the day it was published, and its notes are wrapped to the pane and highlighted as Markdown. The notes scroll the way a file's preview does.
+
+The notes come from the GitHub releases of the tool's `repo`, read along with the version lookup. Prereleases between the two versions are left out, unless the tool's pin follows a tag prefix. Only a repo's newest 100 releases are read. The pane says why when there are no notes: the tool has no `repo`, it takes its versions from git tags, or the lookup failed.
+
+A detail pane shorter than 16 rows shows the detail alone.
 
 ### See what is waiting
 
@@ -128,7 +138,7 @@ To open dfutil on the To do tab from then on, press `o` there or click **Open on
 
 ### Keys and mouse
 
-Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane or a file's preview, and both scrollbars take a click or a drag. Press `?` for the full key list.
+Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, a file's preview, or an update's release notes, and both scrollbars take a click or a drag. Press `?` for the full key list.
 
 `Right` on a line with nothing to open moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the tree. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
 
@@ -139,7 +149,7 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `h`, `l`, `Left`, `Right` | The tree | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
 | `Enter` | The tree | Opens or closes a line, or opens its menu |
 | `/`, `:` | Anywhere | Filters the tree, searches every action |
-| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane, or a file's preview, a line or a page |
+| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane, a file's preview, or an update's release notes, a line or a page |
 | `v` | A template's file line | Switches the preview between the template's source and the file it renders to |
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
@@ -156,7 +166,7 @@ On a section line of the Everything tab, only that area's general keys act (depl
 
 ### Add and edit dotfiles
 
-The Dotfiles area lists every package in `dfutil.toml` and whether this host deploys it. Everything it creates goes in the main content repo, uncommitted, for you to review and push.
+The Dotfiles tab lists every package in `dfutil.toml` and whether this host deploys it. The keys below act in the Dotfiles area of either tab. Everything they create goes in the main content repo, uncommitted, for you to review and push.
 
 | Key | Does |
 | --- | --- |
@@ -165,7 +175,7 @@ The Dotfiles area lists every package in `dfutil.toml` and whether this host dep
 | `n` | Creates an empty file in a package, at the path it should have under your home directory, and opens it in the editor |
 | `A` | Adopts a file: moves it from your home directory into a package, adds the package to this host if needed, and deploys so the original path becomes a link |
 
-Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools area open in the editor the same way.
+Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools area open in the editor the same way. The forms for `n` and `A` offer every package, including the ones listed under a tool.
 
 > [!WARNING]
 > An adopted file is committed and pushed with the rest of the repo. Don't adopt files that hold keys, tokens, or passwords.

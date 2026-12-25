@@ -15,7 +15,7 @@ use crate::deploy::{self, Change, Edited, Entry, Item};
 use crate::fonts::Font;
 use crate::gitops::SyncResult;
 use crate::ops::{self, ApplyReport, Session};
-use crate::plan::{Action, Plan, ToolRow};
+use crate::plan::{Action, Notes, Plan, ToolRow};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -244,6 +244,23 @@ struct CachedPreview {
     preview: Preview,
 }
 
+/// The release notes last drawn and what they were laid out for.
+struct CachedNotes {
+    tool: String,
+    width: usize,
+    preview: Preview,
+}
+
+/// What the detail pane shows under the detail, in a pane tall enough.
+#[derive(Clone, Copy)]
+pub enum Lower<'a> {
+    /// A preview of the package file the cursor is on.
+    File(&'a Entry),
+    /// The release notes of the update waiting for the tool the cursor is
+    /// on.
+    Notes(&'a ToolRow),
+}
+
 pub struct App {
     pub session: Session,
     pub tab: Tab,
@@ -304,6 +321,9 @@ pub struct App {
     /// The preview last drawn, so a file is read once and highlighted only
     /// as far as it has been scrolled.
     preview: RefCell<Option<CachedPreview>>,
+    /// The release notes last drawn, so they are wrapped once for a width
+    /// and highlighted only as far as they have been scrolled.
+    notes: RefCell<Option<CachedNotes>>,
     /// Read-only refreshes waiting for the worker to be free.
     wanted: VecDeque<JobRequest>,
 }
@@ -353,6 +373,7 @@ impl App {
             preview_rendered: false,
             preview_room: Cell::new(false),
             preview: RefCell::new(None),
+            notes: RefCell::new(None),
             wanted: VecDeque::new(),
         };
         app.refresh_package_files();
@@ -591,14 +612,14 @@ impl App {
 
     fn apply_output(&mut self, output: JobOutput, label: Option<&str>) {
         match output {
-            JobOutput::Plan(plan) => {
+            JobOutput::Plan { plan, notes } => {
                 let errors = plan.errors().count();
                 if errors > 0 {
                     self.log_error(format!(
                         "{errors} tool(s) could not be looked up (see Needs attention)"
                     ));
                 }
-                self.set_plan(plan);
+                self.set_plan(plan, notes);
             }
             JobOutput::Dotfiles {
                 items,
@@ -788,33 +809,45 @@ impl App {
         }
     }
 
-    /// The open-state key of a line that can be opened, and whether it is
-    /// open. Tools count only when they have packages or binaries to show,
-    /// and groups only without a filter, which holds every group open.
+    /// The open-state key of a line that can be opened or closed, and
+    /// whether it is open. Tools count only when they have packages or
+    /// binaries to show, and groups only without a filter, which holds
+    /// every group open. A tool or package the filter holds open for what
+    /// it found there doesn't count either.
     fn tool_node(&self, item: &ToolItem) -> Option<(String, bool)> {
         match item {
             ToolItem::Header { .. } if !self.filter.is_empty() => None,
             ToolItem::Header { key, open, .. } => Some((key.clone(), *open)),
+            ToolItem::Package { pinned: true, .. } => None,
             ToolItem::Package {
                 tool, name, open, ..
             } => Some((ToolItem::package_key(tool, name), *open)),
             ToolItem::Tool(index) => {
-                let name = &self.tools.rows().get(*index)?.name;
-                let tool = self.session.workspace.config.tools.get(name)?;
-                if tool.packages.is_empty() && tool.bins.is_empty() {
-                    return None;
-                }
-                let key = ToolItem::tool_key(name);
-                let open = self.tools.is_open(&key);
-                Some((key, open))
+                let (key, open, pinned) = self.tool_state(*index)?;
+                (!pinned).then_some((key, open))
             }
             ToolItem::File { .. } | ToolItem::Binary { .. } => None,
         }
     }
 
+    /// For the tool on line `index` of the plan, when it has packages or
+    /// binaries to show: its open-state key, whether it is open, and
+    /// whether the filter is what holds it open.
+    fn tool_state(&self, index: usize) -> Option<(String, bool, bool)> {
+        let name = &self.tools.rows().get(index)?.name;
+        let tool = self.session.workspace.config.tools.get(name)?;
+        if tool.packages.is_empty() && tool.bins.is_empty() {
+            return None;
+        }
+        let key = ToolItem::tool_key(name);
+        let pinned = ToolsState::found_under(tool, &self.package_files, &self.needle());
+        let open = pinned || self.tools.is_open(&key);
+        Some((key, open, pinned))
+    }
+
     /// Whether the tool on line `index` of the plan can be opened, and is.
     pub fn tool_open(&self, index: usize) -> Option<bool> {
-        self.tool_node(&ToolItem::Tool(index)).map(|(_, open)| open)
+        self.tool_state(index).map(|(_, open, _)| open)
     }
 
     /// Marked tool names, or the highlighted one when nothing is marked.
@@ -845,14 +878,51 @@ impl App {
         self.tools.list.clamp(items.len());
     }
 
-    fn set_plan(&mut self, plan: Plan) {
+    /// Puts the Tools cursor on `anchor`, opening the group it is in when
+    /// that group is closed.
+    fn reveal_tool_line(&mut self, anchor: &ToolAnchor) {
+        let closed: Vec<String> = self
+            .tool_items()
+            .into_iter()
+            .filter_map(|item| match item {
+                ToolItem::Header {
+                    key, open: false, ..
+                } => Some(key),
+                _ => None,
+            })
+            .collect();
+        // As the tree stands, then with each closed group opened in turn.
+        for key in std::iter::once(None).chain(closed.into_iter().map(Some)) {
+            let before = key
+                .as_ref()
+                .map(|key| self.tools.open.insert(key.clone(), true));
+            let items = self.tool_items();
+            if let Some(index) = ToolsState::find(&items, self.tools.rows(), anchor) {
+                self.tools.list.cursor = index;
+                return;
+            }
+            match (key, before) {
+                (Some(key), Some(Some(open))) => self.tools.open.insert(key, open),
+                (Some(key), _) => self.tools.open.remove(&key),
+                (None, _) => None,
+            };
+        }
+    }
+
+    fn set_plan(&mut self, plan: Plan, notes: BTreeMap<String, Notes>) {
         let anchor = self.tool_anchor();
+        // The tools a plan lists decide which packages the Everything tab
+        // shows under a tool, so the Dotfiles lines can change with it.
+        let dot = self.current_dot();
         self.tools
             .marked
             .retain(|marked| plan.rows.iter().any(|row| &row.name == marked));
         self.tools.plan = Some(plan);
+        self.tools.notes = notes;
+        *self.notes.borrow_mut() = None;
         self.tools.error = None;
         self.restore_tool_anchor(anchor);
+        self.restore_dot(dot);
     }
 
     pub fn preset_names(&self) -> Vec<String> {
@@ -893,6 +963,38 @@ impl App {
         packages.keys().cloned().collect()
     }
 
+    /// The tool whose lines hold `package`: the first tool in the tools
+    /// list that brings it along. `None` until a version lookup has listed
+    /// the tools, so a package is never left without a line.
+    fn package_tool(&self, package: &str) -> Option<&str> {
+        let tools = &self.session.workspace.config.tools;
+        self.tools
+            .rows()
+            .iter()
+            .find(|row| {
+                tools
+                    .get(&row.name)
+                    .is_some_and(|tool| tool.packages.iter().any(|name| name == package))
+            })
+            .map(|row| row.name.as_str())
+    }
+
+    /// The packages the Everything tab lists under a tool and so leaves
+    /// out of its Dotfiles section. The other tabs keep every package in
+    /// the Dotfiles area.
+    fn packages_under_tools(&self) -> BTreeSet<String> {
+        if self.tab != Tab::Everything {
+            return BTreeSet::new();
+        }
+        let tools = &self.session.workspace.config.tools;
+        self.tools
+            .rows()
+            .iter()
+            .filter_map(|row| tools.get(&row.name))
+            .flat_map(|tool| tool.packages.iter().cloned())
+            .collect()
+    }
+
     pub fn dot_rows(&self) -> Vec<DotRow> {
         self.dotfiles.rows(
             DotSources {
@@ -902,9 +1004,69 @@ impl App {
                 files: &self.package_files,
                 has_palettes: !self.session.workspace.palettes.is_empty(),
                 vars: &self.var_names(),
+                under_tools: &self.packages_under_tools(),
             },
             &self.needle(),
         )
+    }
+
+    /// Puts the Dotfiles cursor back on `row` after the tab or the tools
+    /// list changed which lines the area has. When the row is a package,
+    /// or a file of one, that the Everything tab lists under a tool, and
+    /// the tree's cursor was on it, the cursor follows it there.
+    fn restore_dot(&mut self, row: Option<DotRow>) {
+        let Some(row) = row else {
+            return;
+        };
+        let (package, file) = match &row {
+            DotRow::Package { name, .. } => (Some(name.clone()), None),
+            DotRow::File { package, index } => (Some(package.clone()), Some(*index)),
+            _ => (None, None),
+        };
+        if let Some(package) = &package
+            && self.tab == Tab::Everything
+            && self.focus == Panel::Dotfiles
+            && !self.at_section
+            && let Some(tool) = self.package_tool(package).map(str::to_string)
+        {
+            self.show_under_tool(&tool, package, file);
+        }
+        // A file whose package is closed leaves the cursor on the package.
+        if let Some(package) = &package {
+            self.select_dot(Some(&format!("package:{package}")));
+        }
+        self.select_dot(Some(&row.key()));
+    }
+
+    /// Moves the tree's cursor to a package under `tool`, opened to its
+    /// files, or to one of those files.
+    fn show_under_tool(&mut self, tool: &str, package: &str, file: Option<usize>) {
+        self.focus_line(Panel::Tools);
+        self.tools.open.insert(ToolItem::tool_key(tool), true);
+        self.tools
+            .open
+            .insert(ToolItem::package_key(tool, package), true);
+        let line = match file {
+            Some(index) => format!("{tool}/{package}/{index}"),
+            None => format!("{tool}/{package}"),
+        };
+        self.reveal_tool_line(&ToolAnchor::Child(line));
+    }
+
+    /// Moves the tree's cursor to a package's line, opened to its files:
+    /// under its tool where the Everything tab lists it there, else in the
+    /// Dotfiles area.
+    fn show_package(&mut self, package: &str) {
+        let tool = self.package_tool(package).map(str::to_string);
+        match tool {
+            Some(tool) if self.tab == Tab::Everything => {
+                self.show_under_tool(&tool, package, None);
+            }
+            _ => {
+                self.focus_line(Panel::Dotfiles);
+                self.open_package(package.to_string(), true);
+            }
+        }
     }
 
     /// Puts the Dotfiles cursor on the line with this key, if it's there.
@@ -939,6 +1101,51 @@ impl App {
             },
             Panel::Presets | Panel::Repos => None,
         }
+    }
+
+    /// The tool the cursor is on, when an update is waiting for it: the
+    /// detail pane shows that update's release notes.
+    fn notes_tool(&self) -> Option<&ToolRow> {
+        if self.tab == Tab::Todo || self.at_section || self.focus != Panel::Tools {
+            return None;
+        }
+        let ToolItem::Tool(index) = self.current_item()? else {
+            return None;
+        };
+        let row = self.tools.rows().get(index)?;
+        row.update_waiting().map(|_| row)
+    }
+
+    /// What goes under the detail for the line the cursor is on.
+    pub fn lower(&self) -> Option<Lower<'_>> {
+        self.preview_entry()
+            .map(Lower::File)
+            .or_else(|| self.notes_tool().map(Lower::Notes))
+    }
+
+    /// The release notes of the update waiting for `row`'s tool, wrapped
+    /// to `width` columns, or the reason there are none. They arrive with
+    /// the plan, so drawing them reads nothing.
+    pub fn release_notes(&self, row: &ToolRow, width: usize) -> RefMut<'_, Preview> {
+        let mut cached = self.notes.borrow_mut();
+        let current = cached
+            .as_ref()
+            .is_some_and(|cached| cached.tool == row.name && cached.width == width);
+        if !current {
+            let preview = match self.tools.notes.get(&row.name) {
+                Some(Ok(notes)) => Preview::release_notes(notes, width),
+                Some(Err(reason)) => Preview::note(reason),
+                None => Preview::note("No release notes were looked up for this tool."),
+            };
+            *cached = Some(CachedNotes {
+                tool: row.name.clone(),
+                width,
+                preview,
+            });
+        }
+        RefMut::map(cached, |cached| {
+            &mut cached.as_mut().expect("filled in above").preview
+        })
     }
 
     /// Where the content repo with this name is checked out.
@@ -1136,9 +1343,30 @@ impl App {
     // ----- tabs and the tree ----------------------------------------------
 
     fn show_tab(&mut self, tab: Tab) {
+        // The Everything tab lists some packages under their tools, so the
+        // Dotfiles lines differ between it and the other tabs. Going to the
+        // Dotfiles tab, the cursor follows a package under a tool to its
+        // own line there. Going the other way, it follows it to the tool.
+        let on_tool_line = self.focus == Panel::Tools && !self.at_section;
+        let under_tool = match self.current_item() {
+            _ if !on_tool_line || tab != Tab::Dotfiles => None,
+            Some(ToolItem::Package { name, .. }) => Some((name, None)),
+            Some(ToolItem::File { package, index, .. }) => Some((package, Some(index))),
+            _ => None,
+        };
+        let dot = self.current_dot();
         self.tab = tab;
         self.detail_focus = false;
         self.filtering = false;
+        match under_tool {
+            Some((package, file)) => {
+                self.open_package(package.clone(), true);
+                if let Some(index) = file {
+                    self.select_dot(Some(&DotRow::File { package, index }.key()));
+                }
+            }
+            None => self.restore_dot(dot),
+        }
         // Coming back to Everything from a line in an area's own tab, open
         // that area so the cursor stays on the line.
         if tab == Tab::Everything && !self.at_section && self.panel_len(self.focus) > 0 {
@@ -1607,7 +1835,12 @@ impl App {
                         actions.push(open_button(open, ""));
                     }
                 }
-                Some(ToolItem::Package { open, .. }) => actions.insert(0, open_button(open, "")),
+                Some(ToolItem::Package { .. }) => {
+                    // A package the filter holds open can't be closed.
+                    if let Some(open) = self.node_open() {
+                        actions.insert(0, open_button(open, ""));
+                    }
+                }
                 Some(ToolItem::File { .. }) => {
                     actions.insert(0, primary("e", KeyCode::Char('e'), "Edit"));
                 }
@@ -2522,6 +2755,20 @@ impl App {
                     if let Some(key) = group {
                         self.tools.open.insert(key, true);
                     }
+                    // A package or file found under a tool keeps the tool
+                    // open, and a file its package.
+                    let (tool, package) = match &items[cursor] {
+                        ToolItem::Package { tool, .. } => (Some(tool), None),
+                        ToolItem::File { tool, package, .. } => (Some(tool), Some(package)),
+                        _ => (None, None),
+                    };
+                    if let Some(tool) = tool {
+                        self.tools.open.insert(ToolItem::tool_key(tool), true);
+                        if let Some(package) = package {
+                            let key = ToolItem::package_key(tool, package);
+                            self.tools.open.insert(key, true);
+                        }
+                    }
                 }
                 Panel::Presets => {
                     if let Some(item) = self.current_preset_item() {
@@ -3285,14 +3532,21 @@ impl App {
         self.settle();
     }
 
-    /// The package the Dotfiles cursor is on or in, as an index into the
-    /// declared packages, for a form's package choice.
+    /// The package the cursor is on or in, as an index into the declared
+    /// packages, for a form's package choice: the one under a tool when
+    /// the tree's cursor is there, or else the Dotfiles cursor's.
     fn current_package_index(&self) -> usize {
-        let package = match self.current_dot() {
+        let under_tool = match self.current_item() {
+            _ if self.focus != Panel::Tools || self.at_section => None,
+            Some(ToolItem::Package { name, .. }) => Some(name),
+            Some(ToolItem::File { package, .. }) => Some(package),
+            _ => None,
+        };
+        let package = under_tool.or_else(|| match self.current_dot() {
             Some(DotRow::Package { name, .. }) => Some(name),
             Some(DotRow::File { package, .. }) => Some(package),
             _ => None,
-        };
+        });
         self.package_names()
             .iter()
             .position(|name| Some(name) == package.as_ref())
@@ -3385,8 +3639,7 @@ impl App {
             .reload()
             .map_err(|error| format!("{error:#}"))?;
         self.after_reload();
-        self.focus_line(Panel::Dotfiles);
-        self.open_package(package.to_string(), true);
+        self.show_package(package);
         self.want(JobRequest::LoadDotfiles);
         Ok(())
     }

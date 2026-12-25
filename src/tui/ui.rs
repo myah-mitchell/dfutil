@@ -2,7 +2,7 @@
 //! lands on whatever the last frame showed at that cell.
 
 use super::app::{
-    App, Button, Confirm, Menu, Modal, Tone, capture_preview, change_verb, plan_lines,
+    App, Button, Confirm, Lower, Menu, Modal, Tone, capture_preview, change_verb, plan_lines,
 };
 use super::input::{FieldKind, Form, Input};
 use super::mouse::{Hit, Scroll};
@@ -564,7 +564,7 @@ fn empty_message(app: &App, panel: Panel) -> Line<'static> {
     }
     let text = match (panel, app.filter.is_empty()) {
         (Panel::Tools, true) => "This config defines no tools. Press n to add one.",
-        (Panel::Tools, false) => "No tool name matches the filter. Esc clears it.",
+        (Panel::Tools, false) => "No tool matches the filter. Esc clears it.",
         (Panel::Presets, true) => "This config defines no presets.",
         (Panel::Presets, false) => "No preset matches the filter. Esc clears it.",
         (Panel::Dotfiles, true) => "Nothing to show.",
@@ -1256,8 +1256,9 @@ const PREVIEW_MIN_HEIGHT: u16 = 8;
 const PREVIEW_PANE_MIN_HEIGHT: u16 = PREVIEW_MIN_HEIGHT + 8;
 
 /// Draws the right side: what the line under the cursor is and what can be
-/// done with it. On a file line in a pane tall enough, the detail takes the
-/// rows it needs and a preview of the file fills the rest.
+/// done with it. In a pane tall enough, the detail of a file line or of a
+/// tool with an update waiting takes the rows it needs, and a preview of
+/// the file or the update's release notes fills the rest.
 fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let width = area.width.saturating_sub(4) as usize;
     let detail = if app.tab == Tab::Todo {
@@ -1285,7 +1286,7 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     app.preview_room.set(area.height >= PREVIEW_PANE_MIN_HEIGHT);
     let actions = app.detail_actions();
     let button_rows = if actions.is_empty() { 0 } else { 2 };
-    let preview = app.preview_entry().filter(|_| app.preview_room.get());
+    let preview = app.lower().filter(|_| app.preview_room.get());
     let (area, preview_area) = match preview {
         Some(_) => {
             // The detail gives up its last lines, the advice under the
@@ -1314,71 +1315,88 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let [body, buttons] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(button_rows)]).areas(inner);
     let height = body.height as usize;
-    // With a preview, the detail stays at its top and the preview scrolls.
-    let max = match preview {
-        Some(_) => 0,
-        None => detail.lines.len().saturating_sub(height),
+    // One scroll position runs down the whole pane: through the lines the
+    // detail has no room for, then through what is under it.
+    // A detail with more lines than rows gives its last row to a line
+    // that says so.
+    let len = detail.lines.len();
+    let rows = if len > height {
+        height.saturating_sub(1)
+    } else {
+        height
     };
-    let scroll = match preview {
-        Some(entry) => {
-            draw_preview(frame, preview_area, app, entry);
-            0
-        }
-        None => {
-            app.detail_max.set(max);
-            app.detail_scroll.min(max)
-        }
-    };
-    let mut lines: Vec<Line> = detail.lines.into_iter().skip(scroll).take(height).collect();
-    if max > 0
-        && let Some(last) = lines.last_mut()
-    {
-        // Say there's more, on the last visible line.
-        *last = Line::styled(
+    let max = len.saturating_sub(rows);
+    match preview {
+        Some(lower) => draw_preview(frame, preview_area, app, lower, max),
+        None => app.detail_max.set(max),
+    }
+    let scroll = app.detail_scroll.min(max);
+    let mut lines: Vec<Line> = detail.lines.into_iter().skip(scroll).take(rows).collect();
+    if max > 0 {
+        lines.push(Line::styled(
             format!(
-                "{}/{}  J/K, the wheel, or right then arrows scrolls",
-                scroll + height,
-                max + height
+                "{}/{len}  J/K, the wheel, or right then arrows scrolls",
+                (scroll + rows).min(len)
             ),
             dim(),
-        );
+        ));
     }
     frame.render_widget(Paragraph::new(lines), body);
-    draw_scrollbar(
-        frame,
-        app,
-        Rect::new(area.right().saturating_sub(1), body.y, 1, body.height),
-        Scroll::Detail,
-        max + height,
-        scroll,
-    );
+    // With a preview under the detail, the one scrollbar is the preview's.
+    if preview.is_none() {
+        draw_scrollbar(
+            frame,
+            app,
+            Rect::new(area.right().saturating_sub(1), body.y, 1, body.height),
+            Scroll::Detail,
+            max + height,
+            scroll,
+        );
+    }
     if !actions.is_empty() {
         let row = Rect::new(buttons.x, buttons.y + 1, buttons.width, 1);
         draw_buttons(frame, row, app, &actions);
     }
 }
 
-/// Draws a file's text under its detail: line numbers, then the text
-/// highlighted by its syntax. Whatever scrolls the detail pane scrolls this.
-fn draw_preview(frame: &mut Frame, area: Rect, app: &App, entry: &Entry) {
-    let mut preview = app.preview(entry);
+/// Draws what goes under a detail, highlighted by its syntax: a file's
+/// text behind line numbers, or the release notes of a tool's update.
+/// Whatever scrolls the detail pane scrolls this, once it has scrolled
+/// through the `above` lines the detail over it had no room for.
+fn draw_preview(frame: &mut Frame, area: Rect, app: &App, lower: Lower, above: usize) {
+    // The block's border, and a column of space inside it on each side.
+    let width = area.width.saturating_sub(4) as usize;
+    let mut preview = match lower {
+        Lower::File(entry) => app.preview(entry),
+        Lower::Notes(row) => app.release_notes(row, width),
+    };
     let len = preview.len();
-    let mut title = vec![
-        Span::raw(" "),
-        Span::styled("Preview", bold()),
-        Span::raw(" "),
-    ];
-    if len > 0 {
-        title.push(Span::styled(format!("{} ", clean(&preview.syntax)), dim()));
-    }
-    if entry.template {
-        let shown = if app.preview_rendered {
-            "rendered"
-        } else {
-            "source"
-        };
-        title.push(pill(shown, ACCENT));
-        title.push(Span::raw(" "));
+    let mut title = vec![Span::raw(" ")];
+    match lower {
+        Lower::File(entry) => {
+            title.push(Span::styled("Preview", bold()));
+            title.push(Span::raw(" "));
+            if len > 0 {
+                title.push(Span::styled(format!("{} ", clean(&preview.syntax)), dim()));
+            }
+            if entry.template {
+                let shown = if app.preview_rendered {
+                    "rendered"
+                } else {
+                    "source"
+                };
+                title.push(pill(shown, ACCENT));
+                title.push(Span::raw(" "));
+            }
+        }
+        Lower::Notes(row) => {
+            title.push(Span::styled("Release notes", bold()));
+            title.push(Span::raw(" "));
+            if let Some((installed, available)) = row.update_waiting() {
+                let versions = format!("{} to {} ", clean(installed), clean(available));
+                title.push(Span::styled(versions, dim()));
+            }
+        }
     }
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1391,8 +1409,9 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, entry: &Entry) {
     let inner = block.inner(area).inner(Margin::new(1, 0));
     let height = inner.height as usize;
     let max = len.saturating_sub(height);
-    app.detail_max.set(max);
-    let scroll = app.detail_scroll.min(max);
+    app.detail_max.set(above + max);
+    let position = app.detail_scroll.min(above + max);
+    let scroll = position.saturating_sub(above);
     // The bottom border says what part of the file is on screen.
     let mut foot = Vec::new();
     if len > 0 {
@@ -1424,18 +1443,26 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, entry: &Entry) {
         frame.render_widget(Paragraph::new(reason.lines), inner);
         return;
     }
-    let digits = len.to_string().len();
+    // A file's lines are numbered. Notes are wrapped to the pane, so a
+    // number would count the pane's lines, not the notes'.
+    let digits = match lower {
+        Lower::File(_) => Some(len.to_string().len()),
+        Lower::Notes(_) => None,
+    };
     let lines: Vec<Line> = preview
         .lines(scroll..scroll + height)
         .iter()
         .enumerate()
-        .map(|(row, line)| {
-            let mut spans = vec![Span::styled(
-                format!("{:>digits$} ", scroll + row + 1),
-                dim(),
-            )];
-            spans.extend(line.spans.iter().cloned());
-            Line::from(spans)
+        .map(|(row, line)| match digits {
+            Some(digits) => {
+                let mut spans = vec![Span::styled(
+                    format!("{:>digits$} ", scroll + row + 1),
+                    dim(),
+                )];
+                spans.extend(line.spans.iter().cloned());
+                Line::from(spans)
+            }
+            None => line.clone(),
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1444,8 +1471,8 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, entry: &Entry) {
         app,
         Rect::new(area.right().saturating_sub(1), inner.y, 1, inner.height),
         Scroll::Detail,
-        len,
-        scroll,
+        above + len,
+        position,
     );
 }
 
@@ -1564,7 +1591,7 @@ fn section_detail(app: &App, panel: Panel, width: usize) -> Detail {
             "Named sets of tools and packages. A preset that is on brings what it holds to this host."
         }
         Panel::Dotfiles => {
-            "The packages of files deployed into your home directory, and the palette, font, and variables they are rendered with."
+            "The packages of files deployed into your home directory, and the palette, font, and variables they are rendered with. A package that a tool brings along is listed under that tool."
         }
         Panel::Repos => "The repos this host reads its config from, and the update schedule.",
     };
@@ -2468,7 +2495,7 @@ const HELP: &[(&str, &str)] = &[
     (":", "search every action"),
     (
         "J/K, Ctrl-d/u",
-        "scroll the detail pane, or a file's preview, from anywhere",
+        "scroll the detail pane, a file's preview, or release notes",
     ),
     ("v", "preview a template as it renders, or as its source"),
     ("Everywhere", ""),

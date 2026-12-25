@@ -23,6 +23,15 @@ pub struct Asset {
     pub url: String,
 }
 
+/// What a GitHub release says about itself.
+#[derive(Clone, Debug)]
+pub struct ReleaseNote {
+    pub candidate: Candidate,
+    /// The release's description, as the Markdown its author wrote. Empty
+    /// when the release has none.
+    pub body: String,
+}
+
 /// Fields read from the GitHub releases API.
 #[derive(Deserialize)]
 struct ApiRelease {
@@ -40,6 +49,18 @@ struct ApiRelease {
 struct ApiAsset {
     name: String,
     browser_download_url: String,
+}
+
+/// The fields of the GitHub releases API that a release's notes come from.
+#[derive(Deserialize)]
+struct ApiReleaseNote {
+    tag_name: String,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
+    published_at: Option<String>,
+    body: Option<String>,
 }
 
 /// Fields read from the GitHub tags API.
@@ -78,14 +99,40 @@ impl Remote {
         }
     }
 
-    /// Releases of `owner/name`, newest first, drafts excluded.
-    pub fn github_releases(&self, repo: &str) -> Result<Vec<Release>> {
+    /// The release listing of `owner/name`, as GitHub answers it.
+    fn github_release_listing(&self, repo: &str) -> Result<String> {
         let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
-        let body = self.get_cached(
+        self.get_cached(
             &url,
             &format!("github/{}.json", repo.replace('/', "__")),
             true,
-        )?;
+        )
+    }
+
+    /// The notes of the releases of `owner/name`, newest first, drafts
+    /// excluded. They are read from the listing [`Self::github_releases`]
+    /// reads, so after a version lookup the answer is already cached.
+    pub fn github_release_notes(&self, repo: &str) -> Result<Vec<ReleaseNote>> {
+        let body = self.github_release_listing(repo)?;
+        let releases: Vec<ApiReleaseNote> = serde_json::from_str(&body)
+            .with_context(|| format!("parsing the GitHub releases of {repo}"))?;
+        Ok(releases
+            .into_iter()
+            .filter(|release| !release.draft)
+            .map(|release| ReleaseNote {
+                candidate: Candidate {
+                    tag: release.tag_name,
+                    prerelease: release.prerelease,
+                    published_at: release.published_at,
+                },
+                body: release.body.unwrap_or_default(),
+            })
+            .collect())
+    }
+
+    /// Releases of `owner/name`, newest first, drafts excluded.
+    pub fn github_releases(&self, repo: &str) -> Result<Vec<Release>> {
+        let body = self.github_release_listing(repo)?;
         let releases: Vec<ApiRelease> = serde_json::from_str(&body)
             .with_context(|| format!("parsing the GitHub releases of {repo}"))?;
         Ok(releases

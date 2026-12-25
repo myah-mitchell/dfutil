@@ -5,11 +5,12 @@
 //! [`resolve_all`] looks up versions (in parallel), and [`build`] is a pure
 //! function of the workspace, selection, state, and those lookups.
 
-use crate::config::{ToolDef, Workspace};
+use crate::config::{ToolDef, VersionSource, Workspace};
 use crate::install::{self, InstallContext, Resolved};
-use crate::remote::Remote;
+use crate::remote::{ReleaseNote, Remote};
 use crate::selection::Selection;
 use crate::state::{Method, ToolRecord, ToolState};
+use crate::version::{Pin, Version};
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,6 +89,20 @@ pub struct ToolRow {
     pub in_scope: bool,
 }
 
+impl ToolRow {
+    /// The installed and the available version, when a different version
+    /// is waiting: an upgrade the plan would make, or one held back after
+    /// a rollback.
+    pub fn update_waiting(&self) -> Option<(&str, &str)> {
+        if self.action != Action::Upgrade && !self.held {
+            return None;
+        }
+        let installed = self.installed.as_deref()?;
+        let available = self.available.as_deref()?;
+        (installed != available).then_some((installed, available))
+    }
+}
+
 /// A computed plan: one row per known or installed tool, in name order.
 #[derive(Clone, Debug, Serialize)]
 pub struct Plan {
@@ -141,6 +156,118 @@ pub fn resolve_all(
         }
     });
     results.into_inner().unwrap()
+}
+
+/// What a tool's waiting update brings: the notes of the releases it moves
+/// through, newest first, or a sentence saying why there are none to show.
+pub type Notes = Result<Vec<ReleaseNote>, String>;
+
+/// The notes of every tool with an update waiting (see
+/// [`ToolRow::update_waiting`]), by tool name, with up to `threads`
+/// lookups at once. They come from the GitHub releases of the tool's
+/// `repo`: the listing a version lookup of those releases has cached, and
+/// one request for a tool whose versions come from somewhere else.
+pub fn release_notes(
+    workspace: &Workspace,
+    remote: &Remote,
+    plan: &Plan,
+    threads: usize,
+) -> BTreeMap<String, Notes> {
+    let waiting: Vec<(&ToolRow, &ToolDef)> = plan
+        .rows
+        .iter()
+        .filter(|row| row.update_waiting().is_some())
+        .filter_map(|row| Some((row, workspace.config.tools.get(&row.name)?)))
+        .collect();
+    let threads = threads.clamp(1, waiting.len().max(1));
+    let queue = Mutex::new(waiting);
+    let results = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let Some((row, tool)) = queue.lock().unwrap().pop() else {
+                        break;
+                    };
+                    let Some((installed, available)) = row.update_waiting() else {
+                        continue;
+                    };
+                    let notes = tool_notes(remote, &row.name, tool, installed, available);
+                    results.lock().unwrap().insert(row.name.clone(), notes);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap()
+}
+
+fn tool_notes(
+    remote: &Remote,
+    name: &str,
+    tool: &ToolDef,
+    installed: &str,
+    available: &str,
+) -> Notes {
+    let Some(repo) = &tool.repo else {
+        return Err(format!(
+            "Release notes are read from GitHub releases, and {name} has no `repo` set."
+        ));
+    };
+    if tool.versions == VersionSource::Tags {
+        return Err(format!(
+            "{name} takes its versions from the git tags of {repo}, which carry no release notes."
+        ));
+    }
+    let releases = remote
+        .github_release_notes(repo)
+        .map_err(|error| format!("The release notes of {repo} couldn't be read: {error:#}"))?;
+    let pin = tool.pin().unwrap_or(Pin::Latest);
+    let notes: Vec<ReleaseNote> = notes_between(&releases, installed, available, &pin)
+        .into_iter()
+        .cloned()
+        .collect();
+    if notes.is_empty() {
+        return Err(format!(
+            "{repo} has no release between {installed} and {available}."
+        ));
+    }
+    Ok(notes)
+}
+
+/// The releases an update from `installed` to `available` moves through,
+/// newest first: every release with a version above the installed one, up
+/// to and including the available one. Prereleases on the way are left
+/// out, since a stable pin never installs them. A prefix pin
+/// (`fork-v1.2-*`) follows one family of tags, prereleases included, so
+/// it keeps exactly the tags with its prefix. Versions with no order to go
+/// by (a tag such as `nightly`) leave only the release tagged `available`.
+pub fn notes_between<'a>(
+    releases: &'a [ReleaseNote],
+    installed: &str,
+    available: &str,
+    pin: &Pin,
+) -> Vec<&'a ReleaseNote> {
+    let (Some(from), Some(to)) = (Version::parse(installed), Version::parse(available)) else {
+        return releases
+            .iter()
+            .filter(|note| note.candidate.tag == available)
+            .take(1)
+            .collect();
+    };
+    let mut notes: Vec<(Version, &ReleaseNote)> = releases
+        .iter()
+        .filter_map(|note| {
+            let tag = &note.candidate.tag;
+            let version = Version::parse(tag)?;
+            let wanted = match pin {
+                Pin::Prefix(prefix) => tag.starts_with(prefix.as_str()),
+                _ => version == to || (!note.candidate.prerelease && version.pre.is_none()),
+            };
+            (wanted && from < version && version <= to).then_some((version, note))
+        })
+        .collect();
+    notes.sort_by(|left, right| right.0.cmp(&left.0));
+    notes.into_iter().map(|(_, note)| note).collect()
 }
 
 /// Tools whose versions a plan needs: selected or installed ones, plus every
@@ -649,6 +776,163 @@ mod tests {
         let workspace = workspace_with(home.path(), SAMPLE, host).unwrap();
         let selection = Selection::compute(&workspace).unwrap();
         (home, workspace, selection)
+    }
+
+    fn note(tag: &str, prerelease: bool) -> ReleaseNote {
+        ReleaseNote {
+            candidate: crate::version::Candidate {
+                tag: tag.into(),
+                prerelease,
+                published_at: None,
+            },
+            body: format!("notes of {tag}"),
+        }
+    }
+
+    fn tags(notes: &[&ReleaseNote]) -> Vec<String> {
+        notes
+            .iter()
+            .map(|note| note.candidate.tag.clone())
+            .collect()
+    }
+
+    #[test]
+    fn notes_cover_the_releases_an_update_moves_through() {
+        // As GitHub lists them: by date, which a backport puts out of order.
+        let releases = [
+            note("v1.3.0-rc.1", true),
+            note("v1.1.1", false),
+            note("v1.2.0", false),
+            note("v1.2.0-beta.1", true),
+            note("v1.1.0", false),
+            note("v1.0.0", false),
+            note("nightly", true),
+        ];
+        let between = |installed: &str, available: &str| {
+            tags(&notes_between(
+                &releases,
+                installed,
+                available,
+                &Pin::Latest,
+            ))
+        };
+        // Above the installed version, up to the available one, newest
+        // first, whether or not the installed version is written with a v.
+        assert_eq!(between("1.0.0", "v1.2.0"), ["v1.2.0", "v1.1.1", "v1.1.0"]);
+        assert_eq!(between("v1.1.0", "v1.1.1"), ["v1.1.1"]);
+        // A prerelease is listed only as the version being installed.
+        assert_eq!(between("v1.1.1", "v1.3.0-rc.1"), ["v1.3.0-rc.1", "v1.2.0"]);
+        // Leaving a prerelease for its release is a move through it.
+        assert_eq!(between("v1.2.0-beta.1", "v1.2.0"), ["v1.2.0"]);
+        // Nothing newer: a rollback's own version is not a release note.
+        assert!(between("v1.2.0", "v1.2.0").is_empty());
+        assert!(between("v1.2.0", "v1.4.0").is_empty());
+        // Tags with no order to go by: the release being installed alone.
+        assert_eq!(between("v1.0.0", "nightly"), ["nightly"]);
+        assert!(between("build-a", "build-b").is_empty());
+    }
+
+    #[test]
+    fn notes_of_a_prefix_pin_stay_in_its_family_of_tags() {
+        let releases = [
+            note("fork-v1.2.0", true),
+            note("v1.1.5", false),
+            note("fork-v1.1.0", true),
+            note("fork-v1.0.0", true),
+        ];
+        let pin = Pin::parse("fork-v*").unwrap();
+        assert_eq!(
+            tags(&notes_between(
+                &releases,
+                "fork-v1.0.0",
+                "fork-v1.2.0",
+                &pin
+            )),
+            ["fork-v1.2.0", "fork-v1.1.0"]
+        );
+    }
+
+    #[test]
+    fn release_notes_come_from_the_cached_listing_or_say_why_not() {
+        let (home, workspace, selection) = setup(HostConfig {
+            presets: vec!["claude".into()],
+            ..HostConfig::default()
+        });
+        let mut state = ToolState::default();
+        for (name, version) in [
+            ("ripgrep", "14.1.0"),
+            ("node", "v22.0.0"),
+            ("ccstatusline", "1.9.0"),
+        ] {
+            state
+                .tools
+                .insert(name.into(), record(&workspace, name, version));
+        }
+        let lookups: BTreeMap<_, _> = [
+            ("ripgrep".to_string(), resolved("14.1.0", Method::Prebuilt)),
+            ("node".to_string(), resolved("v22.2.0", Method::Prebuilt)),
+            ("ccstatusline".to_string(), resolved("2.0.0", Method::Npm)),
+        ]
+        .into();
+        let plan = build(
+            &workspace,
+            &selection,
+            &state,
+            &lookups,
+            &Options::default(),
+        );
+        let cache = home.path().join("cache");
+        let remote = Remote::new(&cache, std::time::Duration::from_secs(3600), true);
+
+        // With nothing cached and no network, each tool says why.
+        let notes = release_notes(&workspace, &remote, &plan, 4);
+        // A tool with no update waiting has no entry.
+        assert_eq!(
+            notes.keys().collect::<Vec<_>>(),
+            ["ccstatusline", "node"],
+            "{notes:?}"
+        );
+        let reason = notes["ccstatusline"].as_ref().unwrap_err();
+        assert!(reason.contains("no `repo`"), "{reason}");
+        let reason = notes["node"].as_ref().unwrap_err();
+        assert!(reason.contains("nodejs/node") && reason.contains("couldn't be read"));
+
+        // The listing the version lookup caches answers for the notes.
+        std::fs::create_dir_all(cache.join("github")).unwrap();
+        std::fs::write(
+            cache.join("github/nodejs__node.json"),
+            r#"[
+                {"tag_name": "v23.0.0", "published_at": "2026-05-01T00:00:00Z", "body": "next"},
+                {"tag_name": "v22.2.0", "published_at": "2026-04-01T10:00:00Z", "body": "two", "assets": []},
+                {"tag_name": "v22.1.5", "draft": true, "body": "not out"},
+                {"tag_name": "v22.1.0", "body": null},
+                {"tag_name": "v22.0.0", "body": "installed"}
+            ]"#,
+        )
+        .unwrap();
+        let notes = release_notes(&workspace, &remote, &plan, 1);
+        let node = notes["node"].as_ref().unwrap();
+        assert_eq!(
+            tags(&node.iter().collect::<Vec<_>>()),
+            ["v22.2.0", "v22.1.0"]
+        );
+        assert_eq!(node[0].body, "two");
+        assert_eq!(
+            node[0].candidate.published_at.as_deref(),
+            Some("2026-04-01T10:00:00Z")
+        );
+        assert_eq!(node[1].body, "");
+
+        // No release in the range, and versions that come from git tags.
+        let tool = &workspace.config.tools["node"];
+        let reason = tool_notes(&remote, "node", tool, "v30.0.0", "v31.0.0").unwrap_err();
+        assert!(reason.contains("no release between v30.0.0 and v31.0.0"));
+        let tagged = ToolDef {
+            versions: VersionSource::Tags,
+            ..tool.clone()
+        };
+        let reason = tool_notes(&remote, "node", &tagged, "v22.0.0", "v22.2.0").unwrap_err();
+        assert!(reason.contains("git tags"), "{reason}");
     }
 
     fn action(plan: &Plan, name: &str) -> Action {

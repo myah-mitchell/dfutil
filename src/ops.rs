@@ -12,7 +12,7 @@ use crate::selection::Selection;
 use crate::state::{self, DeployState, Lock, ToolState};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -101,6 +101,12 @@ impl Session {
             &resolved,
             options,
         ))
+    }
+
+    /// What the updates waiting in `plan` bring, by tool name. A tool
+    /// resolved from GitHub releases is answered from the response cache.
+    pub fn release_notes(&self, plan: &Plan) -> BTreeMap<String, plan::Notes> {
+        plan::release_notes(&self.workspace, &self.remote, plan, LOOKUP_THREADS)
     }
 
     /// Installs, upgrades, and removes tools per `options`, then deploys

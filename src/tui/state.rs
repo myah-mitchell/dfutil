@@ -7,7 +7,7 @@ use crate::config::{PresetDef, ToolDef};
 use crate::deploy::{Change, Edited, Entry, Item};
 use crate::fonts::{FONTS, Font};
 use crate::gitops::{Incoming, Outgoing};
-use crate::plan::{Action, Plan, ToolRow};
+use crate::plan::{Action, Notes, Plan, ToolRow};
 use crate::schedule;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -360,6 +360,9 @@ pub enum ToolItem {
         name: String,
         files: usize,
         open: bool,
+        /// Open because the filter matched files in it, so it can't be
+        /// closed while it does.
+        pinned: bool,
     },
     /// One file of an opened package (index into the package's files).
     File {
@@ -405,6 +408,8 @@ pub enum ToolAnchor {
 #[derive(Debug)]
 pub struct ToolsState {
     pub plan: Option<Plan>,
+    /// What each update waiting in the plan brings, by tool name.
+    pub notes: BTreeMap<String, Notes>,
     /// Why the last lookup failed, if it did.
     pub error: Option<String>,
     pub marked: BTreeSet<String>,
@@ -418,6 +423,7 @@ impl Default for ToolsState {
     fn default() -> Self {
         Self {
             plan: None,
+            notes: BTreeMap::new(),
             error: None,
             marked: BTreeSet::new(),
             grouping: Grouping::Status,
@@ -441,43 +447,72 @@ impl ToolsState {
         self.open.get(key).copied().unwrap_or(false)
     }
 
-    /// The lines under an opened tool: its packages, each followed by its
-    /// files when opened, then its binaries.
+    /// Whether a filter (`needle`, lower case) matches something under the
+    /// tool: one of its packages by name, or a file of one by path. Such a
+    /// tool is listed and held open while the filter stands.
+    pub fn found_under(tool: &ToolDef, files: &BTreeMap<String, Vec<Entry>>, needle: &str) -> bool {
+        !needle.is_empty()
+            && tool.packages.iter().any(|package| {
+                package.to_lowercase().contains(needle)
+                    || files
+                        .get(package)
+                        .is_some_and(|entries| entries.iter().any(|entry| in_path(entry, needle)))
+            })
+    }
+
+    /// The lines under a tool: its packages, each followed by its files
+    /// when opened, then its binaries. Under a tool the filter holds open
+    /// for what it found, only the packages and files that match.
     fn children(
         &self,
         name: &str,
         tool: &ToolDef,
         files: &BTreeMap<String, Vec<Entry>>,
+        needle: &str,
     ) -> Vec<ToolItem> {
+        // Opened by hand, and not narrowed by a filter that passed over
+        // the tool's own name.
+        let everything =
+            self.is_open(&ToolItem::tool_key(name)) && name.to_lowercase().contains(needle);
         let mut items = Vec::new();
         for package in &tool.packages {
-            let count = files.get(package).map_or(0, Vec::len);
-            let open = self.is_open(&ToolItem::package_key(name, package));
+            let entries = files.get(package).map_or(&[][..], Vec::as_slice);
+            let mut shown: Vec<usize> = (0..entries.len()).collect();
+            let pinned = !needle.is_empty() && entries.iter().any(|entry| in_path(entry, needle));
+            if pinned {
+                shown.retain(|index| in_path(&entries[*index], needle));
+            } else if !everything && !package.to_lowercase().contains(needle) {
+                continue;
+            }
+            let open = pinned || self.is_open(&ToolItem::package_key(name, package));
             items.push(ToolItem::Package {
                 tool: name.to_string(),
                 name: package.clone(),
-                files: count,
+                files: entries.len(),
                 open,
+                pinned,
             });
             if open {
-                items.extend((0..count).map(|index| ToolItem::File {
+                items.extend(shown.into_iter().map(|index| ToolItem::File {
                     tool: name.to_string(),
                     package: package.clone(),
                     index,
                 }));
             }
         }
-        items.extend(tool.bins.iter().map(|binary| ToolItem::Binary {
-            tool: name.to_string(),
-            name: binary.split('=').next().unwrap_or(binary).to_string(),
-        }));
+        if everything {
+            items.extend(tool.bins.iter().map(|binary| ToolItem::Binary {
+                tool: name.to_string(),
+                name: binary.split('=').next().unwrap_or(binary).to_string(),
+            }));
+        }
         items
     }
 
-    /// The grouped tree of the tools whose name contains `needle` (lower
-    /// case; empty keeps all). `tools` and `presets` are the config's,
-    /// `active` the presets in effect on this host (extends included), and
-    /// `files` every package's files.
+    /// The grouped tree of the tools `needle` matches (lower case; empty
+    /// keeps all): by name, or by a package or file under them. `tools`
+    /// and `presets` are the config's, `active` the presets in effect on
+    /// this host (extends included), and `files` every package's files.
     pub fn items(
         &self,
         needle: &str,
@@ -487,8 +522,16 @@ impl ToolsState {
         files: &BTreeMap<String, Vec<Entry>>,
     ) -> Vec<ToolItem> {
         let rows = self.rows();
+        let found = |name: &str| {
+            tools
+                .get(name)
+                .is_some_and(|tool| Self::found_under(tool, files, needle))
+        };
         let shown: Vec<usize> = (0..rows.len())
-            .filter(|index| rows[*index].name.to_lowercase().contains(needle))
+            .filter(|index| {
+                let name = &rows[*index].name;
+                name.to_lowercase().contains(needle) || found(name)
+            })
             .collect();
         let status = |index: &usize| Status::of(&rows[*index]);
 
@@ -586,9 +629,9 @@ impl ToolsState {
                 items.push(ToolItem::Tool(index));
                 let name = &rows[index].name;
                 if let Some(tool) = tools.get(name)
-                    && self.is_open(&ToolItem::tool_key(name))
+                    && (self.is_open(&ToolItem::tool_key(name)) || found(name))
                 {
-                    items.extend(self.children(name, tool, files));
+                    items.extend(self.children(name, tool, files, needle));
                 }
             }
         }
@@ -807,6 +850,8 @@ pub struct DotSources<'a> {
     pub files: &'a BTreeMap<String, Vec<Entry>>,
     pub has_palettes: bool,
     pub vars: &'a [String],
+    /// Packages the tree lists under a tool, so not here as well.
+    pub under_tools: &'a BTreeSet<String>,
 }
 
 impl DotfilesState {
@@ -823,6 +868,7 @@ impl DotfilesState {
             files,
             has_palettes,
             vars,
+            under_tools,
         } = sources;
         let matches = |text: &str| text.to_lowercase().contains(needle);
         let path = |path: &std::path::Path| matches(&path.display().to_string());
@@ -851,7 +897,7 @@ impl DotfilesState {
         if current > 0 && needle.is_empty() {
             rows.push(DotRow::Current(current));
         }
-        for name in packages {
+        for name in packages.iter().filter(|name| !under_tools.contains(*name)) {
             let entries = files.get(name).map_or(&[][..], Vec::as_slice);
             let mut shown: Vec<usize> = (0..entries.len()).collect();
             let pinned = !needle.is_empty() && entries.iter().any(|entry| path(&entry.relative));
@@ -975,6 +1021,12 @@ impl ReposState {
 }
 
 // ----- helpers --------------------------------------------------------------
+
+/// Whether a filter (`needle`, lower case) matches a package file's path.
+fn in_path(entry: &Entry, needle: &str) -> bool {
+    let path = entry.relative.display().to_string();
+    path.to_lowercase().contains(needle)
+}
 
 /// What stands in for a secret variable's value anywhere it would be shown.
 pub const MASKED: &str = "********";
