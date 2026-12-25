@@ -73,6 +73,8 @@ pub enum PullMode {
 pub struct Settings {
     /// Default palette name (a file in `palettes/`).
     pub palette: Option<String>,
+    /// Default Nerd Font (a name from [`crate::fonts`]).
+    pub font: Option<String>,
     pub scope: Option<Scope>,
     pub build: Option<BuildMode>,
     /// Presets `dfutil init` selects when none are given.
@@ -191,6 +193,10 @@ pub struct ToolDef {
     /// Other files to link, as prefix-relative destination = path in the archive.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub links: BTreeMap<String, String>,
+    /// Set only on the built-in font tool: how the font files to keep start.
+    /// The install directory is linked as the font directory.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub font_files: Option<String>,
     /// Shell init generators: shell name = command whose stdout is the script.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub init: BTreeMap<String, String>,
@@ -340,6 +346,8 @@ pub struct HostConfig {
     pub build: Option<BuildMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub palette: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     /// Values for template variables, overriding repo defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
@@ -579,6 +587,18 @@ impl Workspace {
             }
         }
 
+        let font = host.font.as_deref().or(config.settings.font.as_deref());
+        if let Some(font) = font.and_then(crate::fonts::find) {
+            if config.tools.contains_key(crate::fonts::TOOL) {
+                bail!(
+                    "{}: tools.{}: this name is built in when `font` is set; rename the tool",
+                    tool_origins[crate::fonts::TOOL].display(),
+                    crate::fonts::TOOL
+                );
+            }
+            config.tools.insert(crate::fonts::TOOL.into(), font.tool());
+        }
+
         let workspace = Self {
             paths,
             platform,
@@ -624,6 +644,19 @@ impl Workspace {
             .palette
             .as_deref()
             .or(self.config.settings.palette.as_deref())
+    }
+
+    /// The `font` setting as written.
+    pub fn font_name(&self) -> Option<&str> {
+        self.host
+            .font
+            .as_deref()
+            .or(self.config.settings.font.as_deref())
+    }
+
+    /// The font this host uses.
+    pub fn font(&self) -> Option<&'static crate::fonts::Font> {
+        self.font_name().and_then(crate::fonts::find)
     }
 
     pub fn origin_of_tool(&self, name: &str) -> String {
@@ -756,7 +789,8 @@ impl Workspace {
             for tool in &preset.tools {
                 if !config.tools.contains_key(tool) {
                     problems.push(format!(
-                        "{origin}: presets.{name}.tools: unknown tool `{tool}`"
+                        "{origin}: presets.{name}.tools: unknown tool `{tool}`{}",
+                        unknown_tool_hint(tool)
                     ));
                 }
             }
@@ -791,7 +825,10 @@ impl Workspace {
         }
         for tool in self.host.tools.iter().chain(&self.host.exclude_tools) {
             if !config.tools.contains_key(tool) {
-                problems.push(format!("{host_file}: tools: unknown tool `{tool}`"));
+                problems.push(format!(
+                    "{host_file}: tools: unknown tool `{tool}`{}",
+                    unknown_tool_hint(tool)
+                ));
             }
         }
         for package in self.host.packages.iter().chain(&self.host.exclude_packages) {
@@ -818,7 +855,22 @@ impl Workspace {
             ));
         }
 
+        if let Some(font) = self.font_name()
+            && self.font().is_none()
+        {
+            problems.push(format!("font: {}", crate::fonts::unknown(font)));
+        }
+
         problems
+    }
+}
+
+/// The built-in font tool only exists once a font is set.
+fn unknown_tool_hint(name: &str) -> &'static str {
+    if name == crate::fonts::TOOL {
+        "; set `font` to define it"
+    } else {
+        ""
     }
 }
 
@@ -852,6 +904,9 @@ fn merge_overlay(
     let settings = overlay.settings;
     if settings.palette.is_some() {
         config.settings.palette = settings.palette;
+    }
+    if settings.font.is_some() {
+        config.settings.font = settings.font;
     }
     for shell in settings.shells {
         if !config.settings.shells.contains(&shell) {
@@ -1164,5 +1219,46 @@ tools = ["ccstatusline"]
         let before = tool.fingerprint();
         tool.bins.push("rga".into());
         assert_ne!(before, tool.fingerprint());
+    }
+
+    #[test]
+    fn a_font_defines_its_tool_and_the_host_choice_wins() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = "[settings]\nfont = \"Hack\"\n[presets.base]\ntools = [\"nerd-font\"]\n";
+        let workspace = workspace_with(home.path(), repo, HostConfig::default()).unwrap();
+        assert_eq!(workspace.font().unwrap().name, "Hack");
+        assert_eq!(
+            workspace.config.tools["nerd-font"].assets["any"],
+            "Hack.tar.xz"
+        );
+
+        let host = HostConfig {
+            font: Some("MesloLGS".into()),
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), repo, host).unwrap();
+        let tool = &workspace.config.tools["nerd-font"];
+        assert_eq!(tool.assets["any"], "Meslo.tar.xz");
+        assert_eq!(tool.font_files.as_deref(), Some("MesloLGSNerdFont"));
+    }
+
+    #[test]
+    fn font_mistakes_are_explained() {
+        let home = tempfile::tempdir().unwrap();
+        let problem = |repo: &str| {
+            workspace_with(home.path(), repo, HostConfig::default())
+                .unwrap_err()
+                .to_string()
+        };
+        let unknown = problem("[settings]\nfont = \"Meslo LG\"\n");
+        assert!(unknown.contains("similar: Meslo"), "{unknown}");
+        let unset = problem("[presets.base]\ntools = [\"nerd-font\"]\n");
+        assert!(unset.contains("set `font` to define it"), "{unset}");
+        let taken = problem(
+            "[settings]\nfont = \"Hack\"\n[tools.nerd-font]\nkind = \"script\"\ninstall = \"true\"\n",
+        );
+        assert!(taken.contains("built in"), "{taken}");
+        // Internal to the built-in tool, so a config can't set it.
+        assert!(problem("[tools.x]\nrepo = \"o/x\"\nfont_files = \"X\"\n").contains("parsing"));
     }
 }

@@ -401,7 +401,8 @@ pub fn find_checksum_source(release: &Release, asset_name: &str) -> Option<Check
             let lower = asset.name.to_lowercase();
             (lower.contains("checksums")
                 || lower.starts_with("sha256sums")
-                || lower.ends_with("sha256sums.txt"))
+                || lower.ends_with("sha256sums.txt")
+                || lower == "sha-256.txt")
                 && !lower.contains("sha512")
                 && !lower.ends_with(".sig")
                 && !lower.ends_with(".asc")
@@ -491,6 +492,11 @@ mod tests {
         assert!(matches!(
             find_checksum_source(&assets, "tool.tar.gz"),
             Some(ChecksumSource::List(asset)) if asset.name == "tool_1.0_checksums.txt"
+        ));
+        let assets = release(&["Hack.tar.xz", "SHA-256.txt"]);
+        assert!(matches!(
+            find_checksum_source(&assets, "Hack.tar.xz"),
+            Some(ChecksumSource::List(asset)) if asset.name == "SHA-256.txt"
         ));
         assert_eq!(
             find_checksum_source(&release(&["tool.tar.gz"]), "tool.tar.gz"),

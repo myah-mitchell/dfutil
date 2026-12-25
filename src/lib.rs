@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod config_edit;
 pub mod deploy;
+pub mod fonts;
 pub mod gitops;
 pub mod install;
 pub mod ops;

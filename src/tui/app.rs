@@ -9,6 +9,7 @@ use super::mouse::{Hit, HitMap};
 use super::state::*;
 use crate::config::{PresetDef, ToolDef, ToolKind, is_valid_name};
 use crate::deploy::{self, Change, Edited, Item};
+use crate::fonts::Font;
 use crate::gitops::SyncResult;
 use crate::ops::{self, ApplyReport, Session};
 use crate::plan::{Action, Plan, ToolRow};
@@ -71,6 +72,7 @@ pub enum Modal {
     },
     Confirm(Confirm),
     Form(Form),
+    Fonts(FontPicker),
 }
 
 #[derive(Clone, Debug)]
@@ -773,6 +775,34 @@ impl App {
                 self.modal = Some(Modal::Confirm(confirm));
                 Effect::None
             }
+            Modal::Fonts(mut picker) => {
+                let len = picker.fonts().len();
+                match key.code {
+                    KeyCode::Esc => return Effect::None,
+                    KeyCode::Enter => {
+                        if let Some(font) = picker.current() {
+                            if self.job.is_none() {
+                                return self.pick_font(font);
+                            }
+                            // Keep the picker so the choice isn't lost.
+                            self.refuse_if_busy();
+                        }
+                    }
+                    KeyCode::Down => picker.list.down(1, len),
+                    KeyCode::Up => picker.list.up(1),
+                    KeyCode::PageDown => picker.list.down(PAGE, len),
+                    KeyCode::PageUp => picker.list.up(PAGE),
+                    _ => {
+                        let before = picker.filter.text().to_string();
+                        picker.filter.handle(key);
+                        if picker.filter.text() != before {
+                            picker.list.home();
+                        }
+                    }
+                }
+                self.modal = Some(Modal::Fonts(picker));
+                Effect::None
+            }
             Modal::Form(mut form) => match form.handle_key(key) {
                 FormEvent::Pending => {
                     self.modal = Some(Modal::Form(form));
@@ -864,7 +894,8 @@ impl App {
             }
             Hit::Key(code) => return self.press(code),
             Hit::Palette => return self.cycle_palette(),
-            Hit::Detail | Hit::Backdrop | Hit::ModalBody | Hit::FormField(_) => {}
+            Hit::Detail | Hit::Backdrop | Hit::ModalBody | Hit::FormField(_) | Hit::FontItem(_) => {
+            }
         }
         Effect::None
     }
@@ -877,6 +908,15 @@ impl App {
                 // half-filled form.
                 if !matches!(self.modal, Some(Modal::Form(_))) {
                     self.modal = None;
+                }
+                Effect::None
+            }
+            Hit::FontItem(index) => {
+                if let Some(Modal::Fonts(picker)) = &mut self.modal {
+                    if picker.list.cursor == index {
+                        return self.press(KeyCode::Enter);
+                    }
+                    picker.list.cursor = index;
                 }
                 Effect::None
             }
@@ -916,6 +956,14 @@ impl App {
                     *scroll = (at < last).then_some(at);
                 }
                 Modal::Form(_) => {}
+                Modal::Fonts(picker) => {
+                    let len = picker.fonts().len();
+                    if direction > 0 {
+                        picker.list.down(WHEEL, len);
+                    } else {
+                        picker.list.up(WHEEL);
+                    }
+                }
             }
             return Effect::None;
         }
@@ -967,6 +1015,7 @@ impl App {
                 button("d", KeyCode::Char('d'), "deploy"),
                 button("c", KeyCode::Char('c'), "capture edits"),
                 button("p", KeyCode::Char('p'), "palette"),
+                button("f", KeyCode::Char('f'), "font"),
                 button("e", KeyCode::Char('e'), "edit variable"),
             ],
             Panel::Repos => vec![
@@ -1073,6 +1122,7 @@ impl App {
                     button("d", KeyCode::Char('d'), "Deploy"),
                 ],
                 Some(DotRow::Palette) => vec![primary("p", KeyCode::Char('p'), "Next palette")],
+                Some(DotRow::Font) => vec![primary("f", KeyCode::Char('f'), "Pick a font")],
                 Some(DotRow::Var(_)) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
                 Some(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
                 None => Vec::new(),
@@ -1669,6 +1719,7 @@ impl App {
             KeyCode::Enter => match current {
                 Some(DotRow::Edited(_)) => self.dotfiles_capture(),
                 Some(DotRow::Palette) => return self.cycle_palette(),
+                Some(DotRow::Font) => self.open_fonts(),
                 Some(DotRow::Var(name)) => self.open_edit_var(name),
                 _ => {}
             },
@@ -1679,6 +1730,7 @@ impl App {
             KeyCode::Char('d') => return self.start(JobRequest::Deploy),
             KeyCode::Char('c') => self.dotfiles_capture(),
             KeyCode::Char('p') => return self.cycle_palette(),
+            KeyCode::Char('f') => self.open_fonts(),
             KeyCode::Char('e') => match current {
                 Some(DotRow::Var(name)) => self.open_edit_var(name),
                 _ => match self.var_names().first().cloned() {
@@ -1711,6 +1763,15 @@ impl App {
             None => 0,
         };
         self.pick_palette(names[next].clone())
+    }
+
+    fn open_fonts(&mut self) {
+        let active = self.session.workspace.font();
+        self.modal = Some(Modal::Fonts(FontPicker::new(active)));
+    }
+
+    fn pick_font(&mut self, font: &Font) -> Effect {
+        self.start(JobRequest::SetFont(font.name.to_string()))
     }
 
     fn dotfiles_capture(&mut self) {

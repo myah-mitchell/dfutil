@@ -54,6 +54,7 @@ pub enum JobRequest {
     Deploy,
     Capture,
     SetPalette(String),
+    SetFont(String),
     Sync,
     Update,
 }
@@ -74,6 +75,7 @@ impl JobRequest {
             JobRequest::Deploy => "deploying dotfiles".into(),
             JobRequest::Capture => "capturing edits".into(),
             JobRequest::SetPalette(name) => format!("switching palette to {name}"),
+            JobRequest::SetFont(name) => format!("switching font to {name}"),
             JobRequest::Sync => "syncing repos".into(),
             JobRequest::Update => "updating (sync, then install changes)".into(),
         }
@@ -179,6 +181,7 @@ pub fn run(request: JobRequest, context: &JobContext, log: Log) -> Result<JobOut
         )),
         JobRequest::Capture => Ok(JobOutput::Captured(session.capture(true)?)),
         JobRequest::SetPalette(name) => Ok(JobOutput::Deployed(session.set_palette(&name)?)),
+        JobRequest::SetFont(name) => Ok(JobOutput::Report(session.set_font(&name, log)?)),
         JobRequest::Sync => Ok(JobOutput::Report(session.sync(log)?)),
         JobRequest::Update => Ok(JobOutput::Report(session.update(log)?)),
     }

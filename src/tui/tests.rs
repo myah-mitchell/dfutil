@@ -1280,6 +1280,53 @@ fn clicking_preset_chips_selects_and_toggles() {
 }
 
 #[test]
+fn the_font_picker_filters_and_picks() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_dot(DotRow::Font);
+    assert!(fixture.screen().contains("font  (none)"));
+    fixture.press(KeyCode::Enter);
+    fixture.type_text("caskaydia");
+    let screen = fixture.screen();
+    assert!(screen.contains("CaskaydiaCove Nerd Font"), "{screen}");
+    assert!(!screen.contains("Agave"), "{screen}");
+    fixture.press(KeyCode::Down);
+    match start_request(fixture.press(KeyCode::Enter)) {
+        JobRequest::SetFont(name) => assert_eq!(name, "CascadiaMono"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_font_picker_works_with_the_mouse_and_survives_no_match() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('3');
+    fixture.ch('f');
+    // The first click highlights, the second picks.
+    assert!(matches!(
+        fixture.click_text("AdwaitaMono Nerd Font"),
+        Effect::None
+    ));
+    match start_request(fixture.click_text("AdwaitaMono Nerd Font")) {
+        JobRequest::SetFont(name) => assert_eq!(name, "AdwaitaMono"),
+        other => panic!("{other:?}"),
+    }
+
+    let mut fixture = Fixture::new();
+    fixture.ch('3');
+    fixture.ch('f');
+    fixture.wheel_at("Agave", true);
+    fixture.type_text("zzzz");
+    assert!(fixture.screen().contains("No font matches."));
+    assert!(matches!(fixture.press(KeyCode::Enter), Effect::None));
+    draw(&fixture.app, 30, 8);
+    draw(&fixture.app, 1, 1);
+    fixture.press(KeyCode::Esc);
+    assert!(fixture.app.modal.is_none());
+}
+
+#[test]
 fn clicking_the_palette_switches_it() {
     let mut fixture = Fixture::new();
     fixture.settle();
