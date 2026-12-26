@@ -1,7 +1,7 @@
 //! Deploying dotfiles packages into `$HOME` as symlinks, one file at a time.
 //!
 //! Each selected package is a directory in a source repo whose layout mirrors
-//! `$HOME`. Secondary sources layer over the main repo: when two roots have
+//! `$HOME`, or the directory under it that the package's `target` names. Secondary sources layer over the main repo: when two roots have
 //! the same file in the same package, the later root wins. A `.tmpl` file is
 //! rendered into dfutil's rendered directory and the link points there.
 
@@ -83,6 +83,16 @@ pub fn collect(
             .filter(|root| root.present && root.path.join(package).is_dir())
             .collect();
         let ignore = linkignore(&roots, package)?;
+        // A package with a `target` deploys under that directory of `$HOME`.
+        let base = match workspace
+            .config
+            .packages
+            .get(package)
+            .and_then(|definition| definition.target.as_deref())
+        {
+            Some(target) => workspace.paths.home.join(target),
+            None => workspace.paths.home.clone(),
+        };
         for root in roots {
             let package_dir = root.path.join(package);
             for file in walk(&package_dir) {
@@ -98,7 +108,7 @@ pub fn collect(
                     Some(stripped) => (PathBuf::from(stripped), true),
                     None => (relative.clone(), false),
                 };
-                let target = workspace.paths.home.join(&relative);
+                let target = base.join(&relative);
                 entries.insert(
                     target.clone(),
                     Entry {
@@ -547,6 +557,55 @@ mod tests {
             std::fs::read_to_string(home.path().join(".netrc")).unwrap(),
             "password hunter22\n"
         );
+    }
+
+    #[test]
+    fn a_package_target_moves_its_files_under_that_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("dotfiles/zsh");
+        std::fs::create_dir_all(repo.join("skills/one")).unwrap();
+        std::fs::write(repo.join("settings.json"), "{}\n").unwrap();
+        std::fs::write(repo.join("skills/one/SKILL.md"), "skill\n").unwrap();
+        std::fs::write(repo.join("theme.tmpl"), "ed={{ editor }}\n").unwrap();
+        std::fs::write(repo.join("skip.md"), "no\n").unwrap();
+        std::fs::write(repo.join(".linkignore"), "skip.md\n").unwrap();
+        let config = SAMPLE.replace("zsh = {}", r#"zsh = { target = ".claude" }"#);
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &config, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        let mut state = DeployState::default();
+        deploy(&workspace, &selection, &mut state, &Options::default()).unwrap();
+
+        let home = home.path();
+        assert_eq!(
+            std::fs::read_link(home.join(".claude/skills/one/SKILL.md")).unwrap(),
+            repo.join("skills/one/SKILL.md")
+        );
+        assert!(home.join(".claude/settings.json").is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(home.join(".claude/theme")).unwrap(),
+            "ed=nvim\n"
+        );
+        assert!(
+            !home.join(".claude/skip.md").exists(),
+            ".linkignore globs stay relative to the package"
+        );
+        assert!(!home.join("settings.json").exists());
+    }
+
+    #[test]
+    fn a_package_target_must_stay_inside_home() {
+        let home = tempfile::tempdir().unwrap();
+        for target in ["/etc", "../up", "~/.claude", "a/../b", ""] {
+            let config = SAMPLE.replace("zsh = {}", &format!(r#"zsh = {{ target = "{target}" }}"#));
+            let error = workspace_with(home.path(), &config, HostConfig::default())
+                .err()
+                .unwrap_or_else(|| panic!("`{target}` was accepted"));
+            assert!(format!("{error:#}").contains("packages.zsh.target"));
+        }
     }
 
     #[test]

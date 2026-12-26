@@ -153,6 +153,10 @@ pub struct SourceDef {
 #[serde(deny_unknown_fields)]
 pub struct PackageDef {
     pub description: Option<String>,
+    /// Directory under `$HOME` the package's files deploy into, such as
+    /// `.claude`. Without one, the package mirrors `$HOME` itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "When::is_empty")]
     pub when: When,
 }
@@ -838,10 +842,17 @@ impl Workspace {
                 ));
             }
         }
-        for name in config.packages.keys() {
+        for (name, package) in &config.packages {
             if !is_valid_name(name) {
                 problems.push(format!(
                     "packages.{name}: names may only use letters, digits, `.`, `_`, and `-`"
+                ));
+            }
+            if let Some(target) = &package.target
+                && !is_valid_package_target(target)
+            {
+                problems.push(format!(
+                    "packages.{name}.target: `{target}` must be a path under $HOME, without a leading `/` or `~`, or a `..` part"
                 ));
             }
         }
@@ -937,6 +948,15 @@ pub fn is_valid_name(name: &str) -> bool {
         && name.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
         })
+}
+
+/// A package `target` is joined onto `$HOME`, so it has to stay inside it.
+fn is_valid_package_target(target: &str) -> bool {
+    use std::path::Component;
+    let mut parts = Path::new(target).components().peekable();
+    parts.peek().is_some()
+        && !target.starts_with('~')
+        && parts.all(|part| matches!(part, Component::Normal(_)))
 }
 
 fn is_valid_repo_slug(repo: &str) -> bool {

@@ -198,6 +198,16 @@ description = "Zellij config and layouts"
 when = { wsl = false }
 ```
 
+A package with a `target` deploys into that directory of `$HOME` instead, so its files don't need to sit under the same path in the repo. With this entry, `claude/settings.json` deploys to `~/.claude/settings.json`:
+
+```toml
+[packages.claude]
+description = "Claude Code settings and skills"
+target = ".claude"
+```
+
+The `target` is a path under `$HOME`, written without a leading `/` or `~` and with no `..` part. Globs in `.linkignore` stay relative to the package directory.
+
 Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
 ## Templates and variables
