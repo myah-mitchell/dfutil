@@ -1443,6 +1443,63 @@ token = { secret = true, description = "API token" }
     }
 
     #[test]
+    fn var_list_shows_each_variable_and_never_a_secret() {
+        let (home, host, config) = setup_with_vars();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                json!({ "name": "editor", "value": "hx", "secret": false, "description": null }),
+                json!({ "name": "git_email", "value": null, "secret": false, "description": "Commit email" }),
+                json!({ "name": "token", "value": "(secret)", "secret": true, "description": "API token" }),
+            ]
+        );
+        assert_eq!(
+            var_list_text(&rows),
+            format!(
+                "{:<24} hx\n{:<24} (not set)\n{:<24} (secret)\n",
+                "editor", "git_email", "token"
+            )
+        );
+        let listed = var_list_json(&session, &rows);
+        assert_eq!(listed["changed"], json!(false));
+        assert_eq!(listed["vars"], json!(rows));
+        assert_eq!(listed["problems"], json!([]));
+        assert!(!listed.to_string().contains("hunter2"));
+        assert_eq!(run_in(home.path(), &host, &["var", "list"]).unwrap(), 0);
+        assert_eq!(
+            run_in(home.path(), &host, &["--json", "var", "list"]).unwrap(),
+            0
+        );
+
+        // A default is listed until the host sets its own value, and a
+        // secret is hidden wherever its value comes from.
+        std::fs::write(
+            &config,
+            "[vars]\neditor = \"nvim\"\ntoken = { secret = true, value = \"fallback-token\" }\n",
+        )
+        .unwrap();
+        std::fs::write(&host, "repo = \"~/dotfiles\"\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert_eq!(rows[0]["value"], json!("nvim"));
+        assert_eq!(rows[1]["value"], json!("(secret)"));
+        assert!(!var_list_text(&rows).contains("fallback"));
+
+        // A config that is bad declares no variable: the list is empty, the
+        // problem is in the JSON, and the command fails.
+        std::fs::write(&config, "[vars\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert!(rows.is_empty() && var_list_text(&rows).is_empty());
+        let listed = var_list_json(&session, &rows);
+        assert_eq!(listed["problems"].as_array().map(Vec::len), Some(1));
+        assert_eq!(listed["problems"][0]["kind"], json!("bad"));
+        assert_eq!(run_in(home.path(), &host, &["var", "list"]).unwrap(), 2);
+    }
+
+    #[test]
     fn config_show_prints_no_value_that_may_be_a_secret() {
         let (home, host, config) = setup_with_vars();
         let shown = |session: &Session| {
