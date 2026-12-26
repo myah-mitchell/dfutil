@@ -78,7 +78,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | `var list`, `var set <name> <value>` | Template variables for this host |
 | `hook install` | Installs the pre-commit hook that blocks secret values |
 | `schedule enable [--frequency daily\|weekly]`, `disable`, `status` | Scheduled updates. `--interval` is an alias for `--frequency` |
-| `config validate`, `config show` | Lists the configuration's problems and notes, or prints this host's merged choices |
+| `config validate`, `config show` | Lists the configuration's problems and notes, or prints this host's choices and what they select, with secret variable values hidden |
 
 `apply`, `reinstall`, and `uninstall` ask for confirmation on a terminal and refuse without `--yes` when there's none.
 
@@ -268,7 +268,11 @@ dfutil opens even when a config file is wrong. While one is, the Settings tab ha
 
 After a change made outside dfutil, press `R` on any tab but Presets to read the config again. dfutil also reads it after each change it makes, and says so when a problem appears.
 
-A problem marked `✗` means the config is bad: dfutil lists no tools or dotfiles and applies nothing, though `s` still syncs and the options still change. A problem marked `↑` means a newer dfutil wrote the file: everything is listed, and `U` syncs and then updates dfutil alone. When both marks are listed, install the newer dfutil by hand. See [Config problems](docs/config.md#config-problems).
+A problem marked `✗` means the config is bad: dfutil lists no tools or dotfiles and applies nothing, though `s` still syncs and the options still change. A problem marked `↑` means a newer dfutil wrote the file: everything is listed. See [Config problems](docs/config.md#config-problems).
+
+With either mark listed, `U` syncs first. If the sync fixes the config, everything is updated as usual. If it doesn't, `U` updates dfutil alone, since a newer dfutil may load what this one can't. Then restart dfutil, so the updated one runs, and press `U` again.
+
+Install the newer dfutil by hand when `U` says it can't update it. [Config problems](docs/config.md#config-problems) lists what the update of dfutil alone needs.
 
 ## Use from ansible
 

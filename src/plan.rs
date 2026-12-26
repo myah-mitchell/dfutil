@@ -493,6 +493,51 @@ pub fn apply(
     state: ToolState,
     log: &(dyn Fn(String) + Sync),
 ) -> Result<(ToolState, Vec<Outcome>)> {
+    let shells = shells_for(workspace);
+    let (state, outcomes) = apply_rows(workspace, plan, remote, state, &shells, log)?;
+    let installed: BTreeSet<String> = state
+        .tools
+        .keys()
+        .filter(|name| workspace.config.tools.contains_key(*name))
+        .cloned()
+        .collect();
+    install::init::write_aggregates(&workspace.paths, &installed)?;
+    Ok((state, outcomes))
+}
+
+/// Carries out a plan made from the definition of the tool `name` alone,
+/// in a workspace that holds no other tool (see
+/// [`Workspace::for_own_update`]). Which shells the host uses is in the
+/// presets, and those weren't read, so the tool's init scripts are generated
+/// for every shell it has an init line for: a script nobody sources costs
+/// nothing, and one that is missing is never made up for while the recipe
+/// stays the same. The aggregate init files source every installed tool
+/// that has a script, since which of them the config still defines isn't
+/// known either.
+pub fn apply_alone(
+    workspace: &Workspace,
+    plan: &Plan,
+    remote: &Remote,
+    state: ToolState,
+    log: &(dyn Fn(String) + Sync),
+) -> Result<(ToolState, Vec<Outcome>)> {
+    let shells = install::init::SHELLS.map(str::to_string).into();
+    let (state, outcomes) = apply_rows(workspace, plan, remote, state, &shells, log)?;
+    let installed: BTreeSet<String> = state.tools.keys().cloned().collect();
+    install::init::write_aggregates(&workspace.paths, &installed)?;
+    Ok((state, outcomes))
+}
+
+/// The changes themselves, for [`apply`] and [`apply_alone`]. A tool's init
+/// scripts are generated for `shells`.
+fn apply_rows(
+    workspace: &Workspace,
+    plan: &Plan,
+    remote: &Remote,
+    state: ToolState,
+    shells: &BTreeSet<String>,
+    log: &(dyn Fn(String) + Sync),
+) -> Result<(ToolState, Vec<Outcome>)> {
     let paths = &workspace.paths;
     let state = Mutex::new(state);
     let outcomes = Mutex::new(Vec::new());
@@ -577,13 +622,7 @@ pub fn apply(
                         let finish = install::post_install(&context, &row.name, tool, resolved)
                             .and_then(|()| {
                                 install::init::remove(paths, &row.name);
-                                install::init::generate(
-                                    paths,
-                                    &row.name,
-                                    tool,
-                                    &shells_for(workspace),
-                                )
-                                .map(|_| ())
+                                install::init::generate(paths, &row.name, tool, shells).map(|_| ())
                             });
                         if let Err(error) = finish {
                             // An empty fingerprint reads as "recipe changed",
@@ -623,19 +662,6 @@ pub fn apply(
     let failed = failed.into_inner().unwrap();
     let mut outcomes = outcomes.into_inner().unwrap();
     run_post_apply(workspace, plan, &state, &failed, &context, &mut outcomes);
-
-    let installed: BTreeMap<String, &ToolDef> = state
-        .tools
-        .keys()
-        .filter_map(|name| {
-            workspace
-                .config
-                .tools
-                .get(name)
-                .map(|tool| (name.clone(), tool))
-        })
-        .collect();
-    install::init::write_aggregates(paths, &installed)?;
     outcomes.sort_by(|left, right| left.name.cmp(&right.name));
     Ok((state, outcomes))
 }

@@ -2248,12 +2248,12 @@ fn problem_detail(app: &App, index: usize, width: usize) -> Detail {
     let (pill, stops) = match problem.kind {
         ProblemKind::Bad => (
             "config not loaded",
-            "dfutil reads nothing from the config files until every problem is fixed, so there are no tools or dotfiles to list and nothing is applied. Sync still pulls the repos, and the options on this tab can still be changed.",
+            "dfutil reads nothing from the config files until every problem is fixed, so there are no tools or dotfiles to list and nothing is applied. Sync still pulls the repos, and the options on this tab can still be changed. U pulls them and then updates dfutil alone, since a newer dfutil may read what this one can't.",
         ),
-        // dfutil installs its own update from a config that loads.
+        // The update then reads dfutil's own tool definition and no more.
         ProblemKind::Newer if workspace.is_bad() => (
             "written by a newer dfutil",
-            "Nothing is applied until this dfutil is as new as the one that wrote the file. The config doesn't load in this dfutil, so it can't install its own update from it: update dfutil by hand.",
+            "Nothing is applied until this dfutil is as new as the one that wrote the file. The config doesn't load in this dfutil, so U syncs the repos and updates dfutil from its own tool definition alone. Where that can't be read, or dfutil isn't installed as a tool on this host, install the newer dfutil by hand.",
         ),
         ProblemKind::Newer => (
             "written by a newer dfutil",

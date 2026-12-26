@@ -675,6 +675,10 @@ pub struct Workspace {
     /// [`ProblemKind::Bad`], `config` holds only its `settings` and
     /// `palettes` is empty.
     pub problems: Vec<Problem>,
+    /// What a file that didn't load holds that couldn't be read key by key
+    /// either. dfutil's own update goes by those keys, so it isn't tried
+    /// while there is one.
+    pub gaps: Vec<String>,
 }
 
 /// What loading gathers besides the config itself.
@@ -684,6 +688,8 @@ struct Findings {
     problems: Vec<Problem>,
     /// Set when the main repo config can't say how its repo is pulled.
     pull_unknown: bool,
+    /// See [`Workspace::gaps`].
+    gaps: Vec<String>,
 }
 
 impl Findings {
@@ -756,21 +762,41 @@ impl Findings {
     }
 }
 
-/// The `[settings]` of a main repo config that is valid TOML but didn't
-/// load, when the mistake is somewhere else in the file.
-fn salvaged_settings(text: &str) -> Option<Settings> {
-    let table: toml::Table = text.parse().ok()?;
-    match table.get("settings") {
-        Some(settings) => settings.clone().try_into().ok(),
-        None => Some(Settings::default()),
-    }
+/// A config file that didn't load, read key by key: the mistake is often
+/// somewhere else in the file, and the repos can still be listed and pulled
+/// by what the rest of it says.
+struct Salvage<'a> {
+    file: &'a Path,
+    table: toml::Table,
+    gaps: &'a mut Vec<String>,
 }
 
-/// The `repo` of a `host.toml` that is valid TOML but didn't load, so the
-/// checkout it names can still be listed and pulled.
-fn salvaged_repo(text: &str) -> Option<String> {
-    let table: toml::Table = toml::from_str(text).ok()?;
-    table.get("repo")?.as_str().map(str::to_string)
+impl<'a> Salvage<'a> {
+    /// `text` is `None` for a file that couldn't be read at all.
+    fn of(file: &'a Path, text: Option<&str>, gaps: &'a mut Vec<String>) -> Self {
+        let table = text.and_then(|text| text.parse::<toml::Table>().ok());
+        match (text, &table) {
+            (None, _) => gaps.push(format!("{}: can't be read", file.display())),
+            (Some(_), None) => gaps.push(format!("{}: isn't valid TOML", file.display())),
+            (Some(_), Some(_)) => {}
+        }
+        Self {
+            file,
+            table: table.unwrap_or_default(),
+            gaps,
+        }
+    }
+
+    /// The value of `key`, or `None` when the file has none. One that is
+    /// there and can't be read is a gap, and counts as absent.
+    fn key<T: serde::de::DeserializeOwned>(&mut self, key: &str) -> Option<T> {
+        let read = self.table.get(key)?.clone().try_into().ok();
+        if read.is_none() {
+            let file = self.file.display();
+            self.gaps.push(format!("{file}: {key}: can't be read"));
+        }
+        read
+    }
 }
 
 impl Workspace {
@@ -798,8 +824,13 @@ impl Workspace {
             }
             Err(error) => {
                 findings.unread(host_path, Some(&text), error);
+                let mut salvage = Salvage::of(host_path, Some(&text), &mut findings.gaps);
                 HostConfig {
-                    repo: salvaged_repo(&text).unwrap_or_default(),
+                    repo: salvage.key("repo").unwrap_or_default(),
+                    exclude_tools: salvage.key("exclude_tools").unwrap_or_default(),
+                    scope: salvage.key("scope"),
+                    keep_versions: salvage.key("keep_versions"),
+                    sources: salvage.key("sources").unwrap_or_default(),
                     ..HostConfig::default()
                 }
             }
@@ -821,11 +852,17 @@ impl Workspace {
                 Err(error) => {
                     let text = std::fs::read_to_string(&main_file).ok();
                     findings.unread(&main_file, text.as_deref(), format!("{error:#}"));
-                    // Its options are still read when they alone are right.
-                    let settings = text.as_deref().and_then(salvaged_settings);
-                    findings.pull_unknown = settings.is_none();
+                    // Its options and its sources are still read when they
+                    // alone are right.
+                    let known = findings.gaps.len();
+                    let mut salvage = Salvage::of(&main_file, text.as_deref(), &mut findings.gaps);
+                    let settings = salvage.key("settings");
+                    let pull_unknown = salvage.gaps.len() > known;
+                    let sources = salvage.key("sources");
+                    findings.pull_unknown = pull_unknown;
                     RepoConfig {
                         settings: settings.unwrap_or_default(),
+                        sources: sources.unwrap_or_default(),
                         ..RepoConfig::default()
                     }
                 }
@@ -1012,6 +1049,7 @@ impl Workspace {
             preset_origins,
             notes,
             problems: Vec::new(),
+            gaps: std::mem::take(&mut findings.gaps),
         };
         // The checks below read a config that loaded whole; one that didn't
         // would only add problems that aren't there.
@@ -1091,6 +1129,81 @@ impl Workspace {
             Some(problem) => bail!("the config doesn't load: {}", problem.message),
             None => Ok(()),
         }
+    }
+
+    /// This workspace holding dfutil's own tool definition and nothing else
+    /// of the config, for the one update a config that doesn't load still
+    /// gets: a newer dfutil may read what this one can't. The definition is
+    /// read on its own from the config files, the last repo that has one
+    /// winning as it does in a config that loads, and it passes the checks
+    /// every tool definition passes, apart from the ones that need the rest
+    /// of the config: the tools it requires and the packages it names.
+    ///
+    /// Fails unless it is certain which definition that is and where it
+    /// installs: with a [gap](Workspace::gaps), with a source that isn't
+    /// cloned or a repo config that can't be read as TOML (either may hold
+    /// the definition that wins), and on a host that leaves dfutil out.
+    pub fn for_own_update(&self) -> Result<Workspace> {
+        if let Some(gap) = self.gaps.first() {
+            bail!("{gap}");
+        }
+        if self.host.exclude_tools.iter().any(|name| name == SELF_TOOL) {
+            bail!(
+                "{}: exclude_tools: leaves {SELF_TOOL} out on this host",
+                self.host_path.display()
+            );
+        }
+        let mut found = None;
+        for root in &self.roots {
+            // A main repo that isn't there defines nothing.
+            if !root.present && root.def.is_some() {
+                bail!(
+                    "source `{}` isn't cloned, and it may define tools.{SELF_TOOL}",
+                    root.name
+                );
+            }
+            let file = root.path.join(REPO_CONFIG_FILE);
+            if !file.exists() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                bail!("{}: can't be read", file.display());
+            };
+            let Ok(table) = text.parse::<toml::Table>() else {
+                bail!("{}: isn't valid TOML", file.display());
+            };
+            if let Some(definition) = table.get("tools").and_then(|tools| tools.get(SELF_TOOL)) {
+                found = Some((file, definition.clone()));
+            }
+        }
+        let Some((file, definition)) = found else {
+            bail!("no config file defines tools.{SELF_TOOL}");
+        };
+        let mut tool: ToolDef = definition.try_into().map_err(|error: toml::de::Error| {
+            let message = without_value(error.message());
+            anyhow!("{}: tools.{SELF_TOOL}: {message}", file.display())
+        })?;
+        tool.packages.clear();
+        if !tool.when.matches(&self.platform) {
+            bail!(
+                "{}: tools.{SELF_TOOL}: isn't for this platform",
+                file.display()
+            );
+        }
+        let mut alone = self.clone();
+        alone.tool_origins = BTreeMap::from([(SELF_TOOL.to_string(), file)]);
+        // The tools it requires stay in the definition, where they are part
+        // of the fingerprint the install is recorded with. They aren't
+        // checked or installed: no other tool is known here.
+        let checked = ToolDef {
+            requires: Vec::new(),
+            ..tool.clone()
+        };
+        if let Some(problem) = alone.tool_problems(SELF_TOOL, &checked).into_iter().next() {
+            bail!(problem);
+        }
+        alone.config.tools = BTreeMap::from([(SELF_TOOL.to_string(), tool)]);
+        Ok(alone)
     }
 
     /// The config file a validation message starts with, or the main repo's.
@@ -1216,6 +1329,110 @@ impl Workspace {
             .unwrap_or_else(|| REPO_CONFIG_FILE.to_string())
     }
 
+    /// What is wrong with one tool definition, one message per problem.
+    fn tool_problems(&self, name: &str, tool: &ToolDef) -> Vec<String> {
+        let mut problems = Vec::new();
+        let config = &self.config;
+        let origin = self.origin_of_tool(name);
+        if let Err(error) = tool.pin() {
+            problems.push(format!("{origin}: tools.{name}.pin: {error}"));
+        }
+        match tool.kind() {
+            None => problems.push(format!(
+                "{origin}: tools.{name}: set `kind`, or `repo` for a GitHub release tool"
+            )),
+            Some(ToolKind::Github) => {
+                if tool.repo.is_none() {
+                    problems.push(format!("{origin}: tools.{name}: github tools need `repo`"));
+                }
+                if tool.assets.is_empty() {
+                    problems.push(format!(
+                        "{origin}: tools.{name}: github tools need an `assets` table"
+                    ));
+                }
+            }
+            Some(ToolKind::Cargo) => {
+                if tool.crate_name.is_none() {
+                    problems.push(format!("{origin}: tools.{name}: cargo tools need `crate`"));
+                }
+            }
+            Some(ToolKind::Script) => {
+                if tool.install.is_none() {
+                    problems.push(format!(
+                        "{origin}: tools.{name}: script tools need `install`"
+                    ));
+                }
+            }
+            Some(ToolKind::Npm | ToolKind::Uv) => {}
+        }
+        if tool.versions == VersionSource::Tags
+            && (tool.repo.is_none() || tool.kind() != Some(ToolKind::Script))
+        {
+            problems.push(format!(
+                "{origin}: tools.{name}.versions: `tags` needs `kind = \"script\"` and a `repo`"
+            ));
+        }
+        if let Some(repo) = &tool.repo
+            && !is_valid_repo_slug(repo)
+        {
+            problems.push(format!(
+                "{origin}: tools.{name}.repo: `{repo}` isn't an owner/name slug"
+            ));
+        }
+        for required in &tool.requires {
+            if !config.tools.contains_key(required) {
+                problems.push(format!(
+                    "{origin}: tools.{name}.requires: unknown tool `{required}`"
+                ));
+            }
+        }
+        for package in &tool.packages {
+            if !config.packages.contains_key(package) {
+                problems.push(format!(
+                    "{origin}: tools.{name}.packages: unknown package `{package}`"
+                ));
+            }
+        }
+        for shell in tool.init.keys() {
+            if !crate::install::init::SHELLS.contains(&shell.as_str()) {
+                problems.push(format!(
+                    "{origin}: tools.{name}.init.{shell}: unknown shell (use zsh, bash, or nushell)"
+                ));
+            }
+        }
+        if !is_valid_name(name) {
+            problems.push(format!(
+                "{origin}: tools.{name}: names may only use letters, digits, `.`, `_`, and `-`"
+            ));
+        }
+        // Link names and paths come from a repo that may be shared; keep
+        // every link inside the prefix and every source inside the install.
+        for (link_name, path) in tool.bin_specs(name) {
+            if !is_valid_name(&link_name) {
+                problems.push(format!(
+                    "{origin}: tools.{name}.bins: `{link_name}` isn't a plain file name"
+                ));
+            }
+            if let Some(path) = path
+                && !is_contained_relative(&path)
+            {
+                problems.push(format!(
+                    "{origin}: tools.{name}.bins: `{path}` must be a relative path without `..`"
+                ));
+            }
+        }
+        for (destination, path) in &tool.links {
+            for (key, value) in [("destination", destination), ("path", path)] {
+                if !is_contained_relative(value) {
+                    problems.push(format!(
+                            "{origin}: tools.{name}.links: {key} `{value}` must be a relative path without `..`"
+                        ));
+                }
+            }
+        }
+        problems
+    }
+
     /// Checks references between presets, tools, packages, pins, palettes,
     /// and the host selection. Returns one message per problem.
     pub fn validate(&self) -> Vec<String> {
@@ -1224,101 +1441,7 @@ impl Workspace {
         let config = &self.config;
 
         for (name, tool) in &config.tools {
-            let origin = self.origin_of_tool(name);
-            if let Err(error) = tool.pin() {
-                problems.push(format!("{origin}: tools.{name}.pin: {error}"));
-            }
-            match tool.kind() {
-                None => problems.push(format!(
-                    "{origin}: tools.{name}: set `kind`, or `repo` for a GitHub release tool"
-                )),
-                Some(ToolKind::Github) => {
-                    if tool.repo.is_none() {
-                        problems.push(format!("{origin}: tools.{name}: github tools need `repo`"));
-                    }
-                    if tool.assets.is_empty() {
-                        problems.push(format!(
-                            "{origin}: tools.{name}: github tools need an `assets` table"
-                        ));
-                    }
-                }
-                Some(ToolKind::Cargo) => {
-                    if tool.crate_name.is_none() {
-                        problems.push(format!("{origin}: tools.{name}: cargo tools need `crate`"));
-                    }
-                }
-                Some(ToolKind::Script) => {
-                    if tool.install.is_none() {
-                        problems.push(format!(
-                            "{origin}: tools.{name}: script tools need `install`"
-                        ));
-                    }
-                }
-                Some(ToolKind::Npm | ToolKind::Uv) => {}
-            }
-            if tool.versions == VersionSource::Tags
-                && (tool.repo.is_none() || tool.kind() != Some(ToolKind::Script))
-            {
-                problems.push(format!(
-                    "{origin}: tools.{name}.versions: `tags` needs `kind = \"script\"` and a `repo`"
-                ));
-            }
-            if let Some(repo) = &tool.repo
-                && !is_valid_repo_slug(repo)
-            {
-                problems.push(format!(
-                    "{origin}: tools.{name}.repo: `{repo}` isn't an owner/name slug"
-                ));
-            }
-            for required in &tool.requires {
-                if !config.tools.contains_key(required) {
-                    problems.push(format!(
-                        "{origin}: tools.{name}.requires: unknown tool `{required}`"
-                    ));
-                }
-            }
-            for package in &tool.packages {
-                if !config.packages.contains_key(package) {
-                    problems.push(format!(
-                        "{origin}: tools.{name}.packages: unknown package `{package}`"
-                    ));
-                }
-            }
-            for shell in tool.init.keys() {
-                if !crate::install::init::SHELLS.contains(&shell.as_str()) {
-                    problems.push(format!("{origin}: tools.{name}.init.{shell}: unknown shell (use zsh, bash, or nushell)"));
-                }
-            }
-            if !is_valid_name(name) {
-                problems.push(format!(
-                    "{origin}: tools.{name}: names may only use letters, digits, `.`, `_`, and `-`"
-                ));
-            }
-            // Link names and paths come from a repo that may be shared; keep
-            // every link inside the prefix and every source inside the install.
-            for (link_name, path) in tool.bin_specs(name) {
-                if !is_valid_name(&link_name) {
-                    problems.push(format!(
-                        "{origin}: tools.{name}.bins: `{link_name}` isn't a plain file name"
-                    ));
-                }
-                if let Some(path) = path
-                    && !is_contained_relative(&path)
-                {
-                    problems.push(format!(
-                        "{origin}: tools.{name}.bins: `{path}` must be a relative path without `..`"
-                    ));
-                }
-            }
-            for (destination, path) in &tool.links {
-                for (key, value) in [("destination", destination), ("path", path)] {
-                    if !is_contained_relative(value) {
-                        problems.push(format!(
-                            "{origin}: tools.{name}.links: {key} `{value}` must be a relative path without `..`"
-                        ));
-                    }
-                }
-            }
+            problems.extend(self.tool_problems(name, tool));
         }
 
         for name in &config.settings.build_requires {
@@ -1830,6 +1953,51 @@ tools = ["ccstatusline"]
         let host_path = home.join("host.toml");
         std::fs::write(&host_path, format!("repo = \"{}\"\n{host}", repo.display())).unwrap();
         Workspace::load(&host_path, Some(home)).unwrap()
+    }
+
+    #[test]
+    fn a_file_that_doesnt_load_is_still_read_key_by_key() {
+        let home = tempfile::tempdir().unwrap();
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join(REPO_CONFIG_FILE), "").unwrap();
+        let source = format!(
+            "[sources.work]\nurl = \"https://example.com/work.git\"\npath = \"{}\"\n",
+            work.display()
+        );
+        // The mistake is a value somewhere else in each file.
+        let repo =
+            format!("[settings]\nscope = \"system\"\n{source}[tools.later]\nkind = \"brew\"\n");
+        let host = "keep_versions = 5\nexclude_tools = [\"hello\"]\nstart_tab = \"nowhere\"\n";
+        let workspace = loaded(home.path(), &repo, host);
+        assert!(workspace.is_bad());
+        assert_eq!(workspace.problems.len(), 2, "{:?}", workspace.problems);
+        assert_eq!(workspace.gaps, Vec::<String>::new());
+        assert_eq!(workspace.paths.scope, Scope::System);
+        assert_eq!(workspace.keep_versions(), 5);
+        assert_eq!(workspace.host.exclude_tools, ["hello"]);
+        let roots: Vec<&str> = workspace
+            .roots
+            .iter()
+            .map(|root| root.name.as_str())
+            .collect();
+        assert_eq!(roots, ["main", "work"]);
+
+        // A key that can't be read on its own is a gap, and so is a file
+        // that isn't TOML: the one update a bad config gets isn't tried.
+        let workspace = loaded(home.path(), &repo, "scope = \"everywhere\"\n");
+        assert_eq!(workspace.gaps.len(), 1, "{:?}", workspace.gaps);
+        assert!(workspace.gaps[0].ends_with("host.toml: scope: can't be read"));
+        assert!(workspace.for_own_update().is_err());
+        let workspace = loaded(home.path(), "[tools.later\n", "");
+        assert_eq!(workspace.gaps.len(), 1, "{:?}", workspace.gaps);
+        assert!(workspace.gaps[0].ends_with("dfutil.toml: isn't valid TOML"));
+        std::fs::remove_file(home.path().join("dotfiles").join(REPO_CONFIG_FILE)).unwrap();
+        let workspace = Workspace::load(&home.path().join("host.toml"), Some(home.path())).unwrap();
+        assert_eq!(workspace.gaps.len(), 1, "{:?}", workspace.gaps);
+        assert!(workspace.gaps[0].ends_with("dfutil.toml: can't be read"));
+        // A file that loads leaves none.
+        assert!(loaded(home.path(), "", "").gaps.is_empty());
     }
 
     fn messages(workspace: &Workspace) -> Vec<&str> {

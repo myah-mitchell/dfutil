@@ -5668,7 +5668,7 @@ fn a_config_that_breaks_while_the_ui_is_open_is_said_and_listed() {
 }
 
 #[test]
-fn a_newer_config_that_doesnt_load_says_to_update_by_hand() {
+fn a_newer_config_that_doesnt_load_offers_dfutils_own_update() {
     let config = format!("dfutil_version = \"999.0.0\"\n{REPO}\n[tools.later]\nkind = \"brew\"\n");
     let mut fixture = Fixture::new();
     let main = fixture.home.path().join("dotfiles/dfutil.toml");
@@ -5680,7 +5680,21 @@ fn a_newer_config_that_doesnt_load_says_to_update_by_hand() {
         Some(SettingsRow::Problem(0))
     );
     let screen = fixture.screen();
-    for text in ["written by a newer dfutil", "by hand"] {
+    for text in [
+        "written by a newer dfutil",
+        "from its own tool definition alone",
+        "by hand",
+    ] {
+        assert!(screen.contains(text), "no {text:?} in:\n{screen}");
+    }
+    // The update is offered, and says what it is held to.
+    fixture.ch('U');
+    let screen = fixture.screen();
+    for text in [
+        "Sync and update dfutil now?",
+        "If that fixes the config, everything",
+        "only dfutil is updated",
+    ] {
         assert!(screen.contains(text), "no {text:?} in:\n{screen}");
     }
 }
@@ -5744,4 +5758,21 @@ fn home_and_end_reach_the_ends_of_a_menu() {
     assert_eq!(cursor(&fixture), last);
     fixture.press(KeyCode::Home);
     assert_eq!(cursor(&fixture), 0);
+}
+
+#[test]
+fn a_problem_is_the_same_one_wherever_it_is_in_its_file() {
+    use super::app::without_place;
+    let moved = without_place("/home/a/line 5/dfutil.toml: line 12, column 3: unknown tool `foo1`");
+    assert_eq!(moved, "/home/a/line 5/dfutil.toml: unknown tool `foo1`");
+    assert_eq!(
+        moved,
+        without_place("/home/a/line 5/dfutil.toml: line 40, column 9: unknown tool `foo1`")
+    );
+    // A name that differs only in a digit is another problem.
+    assert_ne!(
+        moved,
+        without_place("/home/a/line 5/dfutil.toml: line 12, column 3: unknown tool `foo2`")
+    );
+    assert_eq!(without_place("no place here"), "no place here");
 }

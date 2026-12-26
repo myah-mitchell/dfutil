@@ -32,7 +32,7 @@ dfutil reads every file even when one of them is wrong, and reports what it find
 `dfutil.toml` and `host.toml` each carry a top-level `dfutil_version` key that names the dfutil release that last edited the file:
 
 ```toml
-dfutil_version = "0.0.6"
+dfutil_version = "0.1.0"
 ```
 
 dfutil writes the key whenever it creates or edits either file, and never lowers it. The rest of the file stays as it is, comments included. A file without the key loads as usual, so you never have to add it by hand. A value that isn't a version, such as `"latest"`, is a bad config.
@@ -47,7 +47,7 @@ dfutil starts whatever state the config files are in, with one exception: it sto
 | --- | --- | --- |
 | Note | A key or section dfutil doesn't know. A `[vars]` value in `host.toml` for a variable that no `dfutil.toml` declares | Listed and ignored. Nothing is blocked |
 | Newer file | A `dfutil_version` later than the dfutil running | Nothing is applied except dfutil's own update |
-| Bad config | A file that doesn't parse, a value of the wrong type, an empty `repo`, a preset naming a tool that doesn't exist, a bad pin | No tool, preset, package, or variable from any `dfutil.toml` is used, and nothing is applied |
+| Bad config | A file that doesn't parse, a value of the wrong type, an empty `repo`, a preset naming a tool that doesn't exist, a bad pin | No tool, preset, package, or variable from any `dfutil.toml` is used, and nothing is applied except dfutil's own update |
 
 Each message names the file that holds the mistake and the key. A parse error gives the line and column and never repeats the line's text or the value, since either may hold a secret.
 
@@ -55,9 +55,11 @@ A `[vars]` entry with a key dfutil doesn't know is treated as secret until the k
 
 A bad config is all or nothing: one wrong file means dfutil uses no repo's tools, presets, packages, or variables, so it never acts on half a config. `dfutil status` then lists no tools, and the terminal UI lists the problems first. See [Fix a config problem](../README.md#fix-a-config-problem).
 
-The `[settings]` of the files that did load still apply, so a sync pulls the way the repo asks. The main repo's `[settings]` also applies when the mistake is elsewhere in that file. When the file isn't valid TOML, or the mistake is in `[settings]` itself, a sync pulls with `--ff-only`.
+The `[settings]` of the files that did load still apply, so a sync pulls the way the repo asks. When the mistake is elsewhere in the main repo's file, its `[settings]` also applies and the sources it names are still pulled. When the file isn't valid TOML, or the mistake is in `[settings]` itself, a sync pulls with `--ff-only`.
 
-A file from a newer dfutil often uses a key or value this dfutil can't load, and the config is then bad as well as newer. dfutil installs its own update from the config, so it can't in that state: install the newer dfutil by hand.
+A file from a newer dfutil often uses a key or value this dfutil can't load, and the config is then bad as well as newer. On any bad config, `dfutil update` reads the `[tools.dfutil]` table on its own and installs dfutil's update from it. No other tool changes and no dotfile is deployed.
+
+Run `dfutil update` again once dfutil is updated: the newer dfutil may load what the older one can't. When there is no update to install, the config itself has to be fixed.
 
 Every command prints the problems on standard error before it runs. `dfutil config validate` and `dfutil status` print the notes as well. With `--json`, the commands that report on the config, install, or sync list the problems under `problems`. The two that print the notes list them under `notes`.
 
@@ -65,11 +67,20 @@ Every command prints the problems on standard error before it runs. `dfutil conf
 | --- | --- | --- |
 | `status`, `plan`, `config validate`, and the other commands that only read | Runs | Runs, then exits with status `2` |
 | `sync` | Pulls the repos, and deploys only when no problem remains | Pulls the repos, and deploys only when the pull fixed the config |
-| `update` | Pulls the repos, then installs dfutil's own update and nothing else | Pulls the repos, and applies only when the pull fixed the config |
+| `update` | Pulls the repos, then installs dfutil's own update and nothing else | Pulls the repos. Applies when the pull fixed the config, and otherwise installs dfutil's own update and nothing else |
 | `apply`, `install`, `reinstall`, `uninstall`, `rollback`, `deploy`, `capture`, `palette set`, `font set` | Refuses, except `apply --only dfutil` and `install dfutil` | Refuses |
 | The pre-commit hook | Checks the commit | Refuses the commit |
 
-dfutil's own update needs this host to select a tool named `dfutil`. Without one, `dfutil update` says so, and you install the newer dfutil by hand.
+dfutil's own update needs dfutil to be a tool on this host. Past a file from a newer dfutil, the host has to select a tool named `dfutil`. On a bad config, all of these have to hold:
+
+- The tool is installed already, and `exclude_tools` in `host.toml` doesn't list it.
+- Every source is cloned and every `dfutil.toml` is valid TOML. The last repo that has a `[tools.dfutil]` table supplies it, as in a config that loads.
+- That table passes the checks every tool definition passes, apart from the tools in its `requires`, which aren't installed.
+- The keys the update goes by can each be read on their own. In `host.toml` they say where the repo and the sources are, which scope to install into, and how many versions to keep. In the main `dfutil.toml` they are the options and the sources.
+
+The update installs dfutil the way it is installed, prebuilt or built from source. Its shell init scripts are generated for every shell its definition has an `init` line for.
+
+Otherwise `dfutil update` reports the problem and installs nothing. When a newer dfutil wrote the file, install that dfutil by hand.
 
 Commands that edit one config file, such as `dfutil var set` and the options on the terminal UI's Settings tab, keep working on a file that still parses. `dfutil tool add`, `dfutil preset create`, and `dfutil preset select` check names against the whole config, so they refuse while it is bad. An edit never creates a `dfutil.toml` that isn't there.
 
@@ -78,7 +89,7 @@ Commands that edit one config file, such as `dfutil var set` and the options on 
 `dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments, and so does the terminal UI.
 
 ```toml
-dfutil_version = "0.0.6"    # written by dfutil
+dfutil_version = "0.1.0"    # written by dfutil
 repo = "~/.dotfiles"
 presets = ["base", "claude"]
 tools = ["jq"]              # added on top of the presets
@@ -312,7 +323,7 @@ Capture writes to the template that renders to the edited copy. When that templa
 
 ### Secret variables
 
-A `secret = true` variable's value is never printed. `dfutil hook install` adds a pre-commit hook to every content repo that blocks a commit whose staged changes contain a secret value of four or more characters.
+A `secret = true` variable's value is never printed. `dfutil var list` and `dfutil config show` print `(secret)` in its place. `dfutil config show` also prints `(hidden)` for a `host.toml` value that no config declares, which is every value while the config is bad. `dfutil hook install` adds a pre-commit hook to every content repo that blocks a commit whose staged changes contain a secret value of four or more characters.
 
 ## Palettes
 

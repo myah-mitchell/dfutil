@@ -1265,7 +1265,8 @@ impl Output {
             for note in &report.notes {
                 println!("note: {note}");
             }
-            if !report.changed() && !report.failed() {
+            // A config that can't be applied is not up to date.
+            if !report.changed() && !report.failed() && report.problems.is_empty() {
                 println!("everything is up to date");
             }
         }

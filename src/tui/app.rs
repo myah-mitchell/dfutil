@@ -4177,8 +4177,7 @@ impl App {
         // A problem counts as new by what it says, not by where it is in
         // the list or on which line of its file.
         let said = |problem: &crate::config::Problem| {
-            let mut message = problem.message.clone();
-            message.retain(|character| !character.is_ascii_digit());
+            let message = without_place(&problem.message);
             (problem.kind, problem.file.clone(), message)
         };
         let known: Vec<_> = before.iter().map(said).collect();
@@ -4708,10 +4707,22 @@ impl App {
         if self.refuse_if_busy() {
             return;
         }
-        let mut lines = vec![
-            "Update syncs every repo (local changes are stashed and reapplied),".to_string(),
-            "redeploys dotfiles, then installs whatever tool changes that brought.".to_string(),
-        ];
+        // With a problem in the config, dfutil's own update is all it does,
+        // unless the sync brings the fix.
+        let alone = !self.session.workspace.problems.is_empty();
+        let mut lines = if alone {
+            vec![
+                "A config file has a problem, so update syncs every repo first (local".to_string(),
+                "changes are stashed and reapplied). If that fixes the config, everything"
+                    .to_string(),
+                "is updated as usual. If not, only dfutil is updated.".to_string(),
+            ]
+        } else {
+            vec![
+                "Update syncs every repo (local changes are stashed and reapplied),".to_string(),
+                "redeploys dotfiles, then installs whatever tool changes that brought.".to_string(),
+            ]
+        };
         if let Some((incoming, _)) = &self.repos.data {
             lines.push(String::new());
             for repo in incoming {
@@ -4723,7 +4734,11 @@ impl App {
             }
         }
         self.ask(Confirm {
-            title: "Update everything now?".into(),
+            title: if alone {
+                "Sync and update dfutil now?".into()
+            } else {
+                "Update everything now?".into()
+            },
             lines,
             scroll: 0,
             yes: false,
@@ -4862,4 +4877,26 @@ pub fn change_verb(change: deploy::Change) -> &'static str {
         Change::Skipped => "skipped",
         Change::Error => "error",
     }
+}
+
+/// A problem's message without its `line N, column N: `, which moves when a
+/// line is added above the mistake.
+pub(super) fn without_place(message: &str) -> String {
+    let digits = |text: &str| {
+        text.find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(text.len())
+    };
+    for (start, word) in message.match_indices("line ") {
+        let line = &message[start + word.len()..];
+        let Some(column) = line[digits(line)..].strip_prefix(", column ") else {
+            continue;
+        };
+        let Some(rest) = column[digits(column)..].strip_prefix(": ") else {
+            continue;
+        };
+        if digits(line) > 0 && digits(column) > 0 {
+            return format!("{}{rest}", &message[..start]);
+        }
+    }
+    message.to_string()
 }
