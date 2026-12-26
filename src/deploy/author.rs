@@ -46,10 +46,11 @@ pub fn create_package(
     Ok(directory)
 }
 
-/// Creates an empty file at `relative` inside a declared package, along with
-/// any missing parent directories. Returns the file's path.
+/// Creates an empty file in a declared package, along with any missing parent
+/// directories, where a deploy links it at `relative` under `$HOME`. Returns
+/// the file's path in the repo.
 pub fn create_file(workspace: &Workspace, package: &str, relative: &str) -> Result<PathBuf> {
-    declared_package(workspace, package)?;
+    let definition = declared_package(workspace, package)?;
     // Checked on the text, since `Path::components` hides inner `.` and empty
     // parts.
     if relative
@@ -58,10 +59,11 @@ pub fn create_file(workspace: &Workspace, package: &str, relative: &str) -> Resu
     {
         bail!("`{relative}` must be a relative file path without `.` or `..`");
     }
-    if relative == LINKIGNORE {
+    let inside = path_in_package(definition, package, Path::new(relative))?;
+    if inside == Path::new(LINKIGNORE) {
         bail!("`{LINKIGNORE}` lists what a package skips and is never deployed");
     }
-    let file = workspace.main_root().path.join(package).join(relative);
+    let file = workspace.main_root().path.join(package).join(inside);
     if std::fs::symlink_metadata(&file).is_ok() {
         bail!("{} already exists", file.display());
     }
@@ -70,9 +72,9 @@ pub fn create_file(workspace: &Workspace, package: &str, relative: &str) -> Resu
     Ok(file)
 }
 
-/// Moves an existing file from `$HOME` into a package, at the same path
-/// relative to the package as it had relative to `$HOME`, so a later deploy
-/// links it back. `path` is absolute. Returns where the file is in the repo.
+/// Moves an existing file from `$HOME` into a package, to the path in the
+/// package that a later deploy links back to where the file was. `path` is
+/// absolute. Returns where the file is in the repo.
 ///
 /// This neither edits `host.toml` nor deploys. The caller selects the package
 /// and runs a deploy, and if that deploy fails the file is still safe in the
@@ -146,12 +148,36 @@ pub fn adopt(workspace: &Workspace, path: &Path, package: &str) -> Result<PathBu
             root.display()
         );
     }
-    check_deployable(workspace, path, package, relative)?;
+    let inside = path_in_package(definition, package, relative)?;
+    check_deployable(workspace, path, package, inside)?;
 
-    let destination = workspace.main_root().path.join(package).join(relative);
+    let destination = workspace.main_root().path.join(package).join(inside);
     create_parent(&destination)?;
     move_file(path, &destination)?;
     Ok(destination)
+}
+
+/// Where a file deployed at `relative` under `$HOME` sits inside `package`:
+/// at the same path, or at what follows the package's `target` directory.
+/// Fails for a path the package's `target` doesn't hold.
+fn path_in_package<'a>(
+    definition: &PackageDef,
+    package: &str,
+    relative: &'a Path,
+) -> Result<&'a Path> {
+    let Some(target) = definition.target.as_deref() else {
+        return Ok(relative);
+    };
+    relative
+        .strip_prefix(target)
+        .ok()
+        .filter(|inside| !inside.as_os_str().is_empty())
+        .with_context(|| {
+            format!(
+                "packages.{package} deploys under ~/{target}, so it can't hold ~/{}",
+                relative.display()
+            )
+        })
 }
 
 fn declared_package<'a>(workspace: &'a Workspace, package: &str) -> Result<&'a PackageDef> {
@@ -461,6 +487,54 @@ mod tests {
             std::fs::metadata(&original).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn a_package_target_is_left_out_of_the_path_in_the_package() {
+        let home = tempfile::tempdir().unwrap();
+        write(&home.path().join("dotfiles/zsh/.linkignore"), "notes/*\n");
+        let config = SAMPLE.replace("zsh = {}", r#"zsh = { target = ".config/zsh" }"#);
+        let host = HostConfig {
+            packages: vec!["zsh".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &config, host).unwrap();
+        let package = home.path().join("dotfiles/zsh");
+
+        // A new file is named by where it deploys, and sits below the
+        // target in the package.
+        let file = create_file(&workspace, "zsh", ".config/zsh/env.zsh").unwrap();
+        assert_eq!(file, package.join("env.zsh"));
+
+        // So is an adopted one, and a deploy links it back.
+        let original = home.path().join(".config/zsh/conf.d/aliases.zsh");
+        write(&original, "alias l=ls\n");
+        let destination = adopt(&workspace, &original, "zsh").unwrap();
+        assert_eq!(destination, package.join("conf.d/aliases.zsh"));
+        let selection = Selection::compute(&workspace).unwrap();
+        let mut state = DeployState::default();
+        deploy(&workspace, &selection, &mut state, &Options::default()).unwrap();
+        assert_eq!(std::fs::read_link(&original).unwrap(), destination);
+
+        // The package can't hold a path outside its target, the target
+        // itself, or what its `.linkignore` skips below the target.
+        let outside = home.path().join(".zprofile");
+        write(&outside, "mine\n");
+        let skipped = home.path().join(".config/zsh/notes/todo");
+        write(&skipped, "mine\n");
+        let message = "packages.zsh deploys under ~/.config/zsh";
+        assert_refused(home.path(), message, || adopt(&workspace, &outside, "zsh"));
+        assert_refused(home.path(), "skips it", || {
+            adopt(&workspace, &skipped, "zsh")
+        });
+        for relative in [".zprofile", ".config/zsh", ".config/zshrc"] {
+            assert_refused(home.path(), message, || {
+                create_file(&workspace, "zsh", relative)
+            });
+        }
+        assert_refused(home.path(), "never deployed", || {
+            create_file(&workspace, "zsh", ".config/zsh/.linkignore")
+        });
     }
 
     /// Adopting `relative` under home, holding a file, into `package` fails.

@@ -193,7 +193,7 @@ The Dotfiles tab lists every package in `dfutil.toml` and whether this host depl
 | `n` | Creates an empty file in a package, at the path it should have under your home directory, and opens it in the editor |
 | `A` | Adopts a file: moves it from your home directory into a package, adds the package to this host if needed, and deploys so the original path becomes a link |
 
-Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. A config file on the Tools tab opens in the editor the same way.
+Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. A package with a `target` holds only files under that directory, so `n` and `A` refuse a path outside it. A config file on the Tools tab opens in the editor the same way.
 
 The `:` search runs the other three from any tab. Their forms offer every package, starting on the one the cursor is in or, on a tool's line, on the tool's first package. When the search runs one from the Tools tab, the tools tree opens to where the new package or file is listed.
 
