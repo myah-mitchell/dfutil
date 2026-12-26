@@ -333,6 +333,27 @@ pub fn deploy(
     Ok(items)
 }
 
+/// The templates that name the variable `name`, over every repo that is
+/// checked out, whether or not this host deploys them.
+pub fn templates_naming(workspace: &Workspace, name: &str) -> Vec<PathBuf> {
+    let mut templates = Vec::new();
+    for root in workspace.roots.iter().filter(|root| root.present) {
+        for file in walk(&root.path) {
+            let is_template = file.to_string_lossy().ends_with(TEMPLATE_SUFFIX);
+            if is_template
+                && std::fs::read_to_string(&file).is_ok_and(|text| {
+                    text.lines()
+                        .flat_map(template::line_vars)
+                        .any(|used| used == name)
+                })
+            {
+                templates.push(file);
+            }
+        }
+    }
+    templates
+}
+
 /// Whether the template `text` names a secret variable, so that what it
 /// renders to holds the secret's value.
 pub fn takes_a_secret(workspace: &Workspace, text: &str) -> bool {
