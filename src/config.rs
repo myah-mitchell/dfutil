@@ -26,9 +26,9 @@ pub enum BuildMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StartTab {
-    /// Every area as one tree, the default.
+    /// The tree of tools, the default.
     #[default]
-    Everything,
+    Tools,
     /// The list of what is waiting to be applied.
     Todo,
 }
@@ -368,7 +368,7 @@ pub struct HostConfig {
     pub palette: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
-    /// The tab the terminal UI opens on; Everything when unset.
+    /// The tab the terminal UI opens on; Tools when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_tab: Option<StartTab>,
     /// Values for template variables, overriding repo defaults.
@@ -1318,10 +1318,10 @@ tools = ["ccstatusline"]
             Some(StartTab::Todo)
         );
         assert_eq!(
-            host("start_tab = \"everything\"\n").unwrap().start_tab,
-            Some(StartTab::Everything)
+            host("start_tab = \"tools\"\n").unwrap().start_tab,
+            Some(StartTab::Tools)
         );
-        assert!(host("start_tab = \"tools\"\n").is_err());
+        assert!(host("start_tab = \"everything\"\n").is_err());
     }
 
     #[test]

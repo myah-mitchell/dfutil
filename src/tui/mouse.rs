@@ -2,7 +2,7 @@
 //! it draws in a [`HitMap`]; the app looks a click or wheel event up there
 //! and turns it into the same state change a key would make.
 
-use super::state::{Grouping, Panel, Tab};
+use super::state::{Grouping, Tab};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use std::cell::RefCell;
@@ -22,21 +22,18 @@ pub enum Hit {
     /// The tree pane around its lines: takes the arrow keys back from the
     /// detail pane, and the wheel moves the cursor.
     Tree,
-    /// An area's section line on the Everything tab: selects it, and opens
-    /// or closes the area.
-    Section(Panel),
     /// A line of the To do tab (row index): selects it.
     Todo(usize),
     /// The "open on this tab" box on the To do tab.
     StartTab,
-    /// A line of the tools list (item index): selects it, and opens or
-    /// closes a group header.
+    /// A line of the tools tree (item index): selects it, and opens or
+    /// closes a line that holds others, a tool's own aside.
     ToolItem(usize),
     /// The mark box at the start of a tool line (item index).
     ToolMark(usize),
     Grouping(Grouping),
     Filter,
-    /// The palette in the top bar: switches to the next one.
+    /// The palette in the tab row: switches to the next one.
     Palette,
     /// A line of the presets tree (item index): selects it.
     Preset(usize),
@@ -45,6 +42,8 @@ pub enum Hit {
     /// The arrow before a preset: opens or closes it.
     PresetOpen(usize),
     DotRow(usize),
+    /// A line of the Variables tab (row index): selects it.
+    VarRow(usize),
     RepoRow(usize),
     /// The detail pane: a click gives it the arrow keys, the wheel scrolls it.
     Detail,
@@ -111,11 +110,11 @@ mod tests {
     #[test]
     fn the_last_region_added_wins_where_regions_overlap() {
         let map = HitMap::default();
-        map.add(Rect::new(0, 0, 10, 10), Hit::Section(Panel::Tools));
+        map.add(Rect::new(0, 0, 10, 10), Hit::Tree);
         map.add(Rect::new(2, 2, 3, 1), Hit::ToolItem(4));
         map.add(Rect::new(0, 0, 0, 5), Hit::Detail);
         assert_eq!(map.at(3, 2), Some(Hit::ToolItem(4)));
-        assert_eq!(map.at(3, 3), Some(Hit::Section(Panel::Tools)));
+        assert_eq!(map.at(3, 3), Some(Hit::Tree));
         assert_eq!(map.at(20, 20), None);
         assert_eq!(map.rect_of(&Hit::Detail), None);
         map.clear();

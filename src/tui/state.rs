@@ -12,95 +12,86 @@ use crate::schedule;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The four areas the tree is made of. Each keeps its own list of lines and
-/// its own cursor; the detail pane describes the selection of the area the
-/// tree's cursor is in.
+/// The areas the tabs show, one each. An area keeps its own list of lines
+/// and its own cursor; the detail pane describes the line under the cursor
+/// of the area on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Tools,
     Presets,
     Dotfiles,
+    Variables,
     Repos,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 4] = [Panel::Tools, Panel::Presets, Panel::Dotfiles, Panel::Repos];
+    pub const ALL: [Panel; 5] = [
+        Panel::Tools,
+        Panel::Presets,
+        Panel::Dotfiles,
+        Panel::Variables,
+        Panel::Repos,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Panel::Tools => "Tools",
             Panel::Presets => "Presets",
             Panel::Dotfiles => "Dotfiles",
+            Panel::Variables => "Variables",
             Panel::Repos => "Repos",
         }
     }
-
-    pub fn index(self) -> usize {
-        Panel::ALL
-            .iter()
-            .position(|panel| *panel == self)
-            .expect("every panel is listed")
-    }
-
-    pub fn next(self) -> Panel {
-        Panel::ALL[(self.index() + 1) % Panel::ALL.len()]
-    }
-
-    pub fn prev(self) -> Panel {
-        Panel::ALL[(self.index() + Panel::ALL.len() - 1) % Panel::ALL.len()]
-    }
 }
 
-/// The tabs above the tree. To do is a list of its own, Everything shows
-/// every area as one tree, and each of the rest shows one area.
+/// The tabs above the tree. To do is a list of its own, and each of the
+/// rest shows one area as a tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Todo,
-    Everything,
     Tools,
     Presets,
     Dotfiles,
+    Variables,
     Repos,
 }
 
 impl Tab {
     pub const ALL: [Tab; 6] = [
         Tab::Todo,
-        Tab::Everything,
         Tab::Tools,
         Tab::Presets,
         Tab::Dotfiles,
+        Tab::Variables,
         Tab::Repos,
     ];
 
     pub fn title(self) -> &'static str {
-        match self {
-            Tab::Todo => "To do",
-            Tab::Everything => "Everything",
-            Tab::Tools => Panel::Tools.title(),
-            Tab::Presets => Panel::Presets.title(),
-            Tab::Dotfiles => Panel::Dotfiles.title(),
-            Tab::Repos => Panel::Repos.title(),
+        match self.panel() {
+            Some(panel) => panel.title(),
+            None => "To do",
         }
     }
 
-    /// The one area a tab shows, for the four area tabs.
+    /// The area a tab shows. The To do tab has none.
     pub fn panel(self) -> Option<Panel> {
         match self {
-            Tab::Todo | Tab::Everything => None,
+            Tab::Todo => None,
             Tab::Tools => Some(Panel::Tools),
             Tab::Presets => Some(Panel::Presets),
             Tab::Dotfiles => Some(Panel::Dotfiles),
+            Tab::Variables => Some(Panel::Variables),
             Tab::Repos => Some(Panel::Repos),
         }
     }
 
-    /// The tab that shows only `panel`.
+    /// The tab that shows `panel`.
     pub fn of(panel: Panel) -> Tab {
         match panel {
             Panel::Tools => Tab::Tools,
             Panel::Presets => Tab::Presets,
             Panel::Dotfiles => Tab::Dotfiles,
+            Panel::Variables => Tab::Variables,
             Panel::Repos => Tab::Repos,
         }
     }
@@ -119,14 +110,6 @@ impl Tab {
     pub fn prev(self) -> Tab {
         Tab::ALL[(self.index() + Tab::ALL.len() - 1) % Tab::ALL.len()]
     }
-}
-
-/// One line of the tree: an area's section line, which only the Everything
-/// tab has, or line `index` of an area's own list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Node {
-    Section(Panel),
-    Line(Panel, usize),
 }
 
 /// One line of the To do tab, with how many things it stands for.
@@ -196,8 +179,8 @@ impl Scroller {
         self.window_at(self.cursor, height, len)
     }
 
-    /// The same for a cursor kept elsewhere, as the tree's is: it follows
-    /// from the focused area and that area's cursor.
+    /// The same for a cursor kept elsewhere, as the tree's is: each area
+    /// has its own.
     pub fn window_at(&self, cursor: usize, height: usize, len: usize) -> std::ops::Range<usize> {
         let height = height.max(1);
         // An offset left by a longer list never hides lines that fit.
@@ -339,11 +322,34 @@ impl Grouping {
     }
 }
 
+/// What a group under a tool lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolPart {
+    /// The files of the dotfile packages the tool brings with it.
+    Files,
+    /// The binaries it links into the bin directory.
+    Binaries,
+    /// The tools it needs installed first.
+    Requires,
+}
+
+impl ToolPart {
+    pub fn label(self) -> &'static str {
+        match self {
+            ToolPart::Files => "Config files",
+            ToolPart::Binaries => "Binaries",
+            ToolPart::Requires => "Requires",
+        }
+    }
+}
+
 /// One line of the tools list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolItem {
     Header {
-        /// Grouping-qualified key, such as `status:current`, for open state.
+        /// Grouping-qualified key, such as `status:current`, for open
+        /// state. The group of packages no tool brings has
+        /// [`ToolItem::OTHER_DOTFILES`].
         key: String,
         label: String,
         count: usize,
@@ -354,9 +360,19 @@ pub enum ToolItem {
     },
     /// Index into the plan's rows.
     Tool(usize),
-    /// A dotfile package the tool brings with it, under an opened tool.
-    Package {
+    /// One kind of thing an opened tool has, heading its lines of that
+    /// kind.
+    Group {
         tool: String,
+        part: ToolPart,
+        count: usize,
+        open: bool,
+        /// Open because the filter matched files in it, so it can't be
+        /// closed while it does.
+        pinned: bool,
+    },
+    /// A dotfile package no tool brings with it, in the group of those.
+    Package {
         name: String,
         files: usize,
         open: bool,
@@ -364,34 +380,48 @@ pub enum ToolItem {
         /// closed while it does.
         pinned: bool,
     },
-    /// One file of an opened package (index into the package's files).
+    /// One file of a package (index into the package's files): under the
+    /// tool that brings the package, or under the package's own line when
+    /// no tool does.
     File {
-        tool: String,
+        tool: Option<String>,
         package: String,
         index: usize,
     },
     /// A binary the tool links into the bin directory.
     Binary { tool: String, name: String },
+    /// Another tool this one needs installed first.
+    Requires { tool: String, name: String },
 }
 
 impl ToolItem {
+    /// The open-state key of the group of packages no tool brings.
+    pub const OTHER_DOTFILES: &'static str = "dotfiles:other";
+
     /// How far the line is nested: groups at 0, tools at 1, and so on.
     pub fn depth(&self) -> usize {
         match self {
             ToolItem::Header { .. } => 0,
-            ToolItem::Tool(_) => 1,
-            ToolItem::Package { .. } | ToolItem::Binary { .. } => 2,
-            ToolItem::File { .. } => 3,
+            ToolItem::Tool(_) | ToolItem::Package { .. } => 1,
+            ToolItem::Group { .. } | ToolItem::File { tool: None, .. } => 2,
+            ToolItem::File { tool: Some(_), .. }
+            | ToolItem::Binary { .. }
+            | ToolItem::Requires { .. } => 3,
         }
     }
 
-    /// The key a tool's or a tool package's open state is stored under.
+    /// The keys open state is stored under: a tool's, a group's under a
+    /// tool, and a package's that no tool brings.
     pub fn tool_key(tool: &str) -> String {
         format!("tool:{tool}")
     }
 
-    pub fn package_key(tool: &str, package: &str) -> String {
-        format!("package:{tool}/{package}")
+    pub fn group_key(tool: &str, part: ToolPart) -> String {
+        format!("group:{tool}/{}", part.label())
+    }
+
+    pub fn package_key(package: &str) -> String {
+        format!("package:{package}")
     }
 }
 
@@ -400,8 +430,10 @@ impl ToolItem {
 pub enum ToolAnchor {
     Header(String),
     Tool(String),
-    /// A line under a tool, as `tool/package`, `tool/package/index`, or
-    /// `tool/bin:name`.
+    /// A line under a tool or in the group of packages no tool brings: a
+    /// group as `tool/label`, a file as `tool/package/index` (the tool
+    /// empty when there is none), a binary as `tool/bin:name`, a required
+    /// tool as `tool/requires:name`, and a package as `/package`.
     Child(String),
 }
 
@@ -442,9 +474,17 @@ impl ToolsState {
         self.rows().iter().find(|row| row.name == name)
     }
 
-    /// Whether a tool or a tool's package was opened by hand. Both start closed.
+    /// Whether a tool, or a package no tool brings, was opened by hand.
+    /// Both start closed.
     pub fn is_open(&self, key: &str) -> bool {
         self.open.get(key).copied().unwrap_or(false)
+    }
+
+    /// Whether a group under a tool is open. Groups start open, so opening
+    /// a tool shows everything it has.
+    fn group_open(&self, tool: &str, part: ToolPart) -> bool {
+        let key = ToolItem::group_key(tool, part);
+        self.open.get(&key).copied().unwrap_or(true)
     }
 
     /// Whether a filter (`needle`, lower case) matches something under the
@@ -460,9 +500,11 @@ impl ToolsState {
             })
     }
 
-    /// The lines under a tool: its packages, each followed by its files
-    /// when opened, then its binaries. Under a tool the filter holds open
-    /// for what it found, only the packages and files that match.
+    /// The lines under a tool: a group for its config files, one for its
+    /// binaries, and one for the tools it requires, each followed by its
+    /// lines when open. Under a tool the filter holds open for what it
+    /// found, the config files are only those that match, or whose package
+    /// does.
     fn children(
         &self,
         name: &str,
@@ -470,49 +512,135 @@ impl ToolsState {
         files: &BTreeMap<String, Vec<Entry>>,
         needle: &str,
     ) -> Vec<ToolItem> {
+        let found = Self::found_under(tool, files, needle);
         // Opened by hand, and not narrowed by a filter that passed over
         // the tool's own name.
-        let everything =
+        let by_hand =
             self.is_open(&ToolItem::tool_key(name)) && name.to_lowercase().contains(needle);
         let mut items = Vec::new();
-        for package in &tool.packages {
-            let entries = files.get(package).map_or(&[][..], Vec::as_slice);
-            let mut shown: Vec<usize> = (0..entries.len()).collect();
+        let mut group = |part: ToolPart, pinned: bool, count: usize, lines: Vec<ToolItem>| {
+            let open = pinned || self.group_open(name, part);
+            items.push(ToolItem::Group {
+                tool: name.to_string(),
+                part,
+                count,
+                open,
+                pinned,
+            });
+            if open {
+                items.extend(lines);
+            }
+        };
+        if !tool.packages.is_empty() {
+            let mut count = 0;
+            let mut lines = Vec::new();
+            for package in &tool.packages {
+                let entries = files.get(package).map_or(&[][..], Vec::as_slice);
+                count += entries.len();
+                let whole = !found || package.to_lowercase().contains(needle);
+                lines.extend(
+                    (0..entries.len())
+                        .filter(|index| whole || in_path(&entries[*index], needle))
+                        .map(|index| ToolItem::File {
+                            tool: Some(name.to_string()),
+                            package: package.clone(),
+                            index,
+                        }),
+                );
+            }
+            group(ToolPart::Files, found, count, lines);
+        }
+        if by_hand && !tool.bins.is_empty() {
+            let lines = tool.bins.iter().map(|binary| ToolItem::Binary {
+                tool: name.to_string(),
+                name: binary.split('=').next().unwrap_or(binary).to_string(),
+            });
+            group(ToolPart::Binaries, false, tool.bins.len(), lines.collect());
+        }
+        if by_hand && !tool.requires.is_empty() {
+            let lines = tool.requires.iter().map(|required| ToolItem::Requires {
+                tool: name.to_string(),
+                name: required.clone(),
+            });
+            let count = tool.requires.len();
+            group(ToolPart::Requires, false, count, lines.collect());
+        }
+        items
+    }
+
+    /// The packages no tool in `rows` brings with it, as the last group of
+    /// the tree, so every package has a line there: each followed by its
+    /// files when opened. With a `needle`, only the packages it matches by
+    /// name or by a file's path, one holding a matching file pinned open to
+    /// the files that match.
+    fn other_dotfiles(
+        &self,
+        needle: &str,
+        tools: &BTreeMap<String, ToolDef>,
+        files: &BTreeMap<String, Vec<Entry>>,
+        packages: &[String],
+    ) -> Vec<ToolItem> {
+        let under: BTreeSet<&String> = self
+            .rows()
+            .iter()
+            .filter_map(|row| tools.get(&row.name))
+            .flat_map(|tool| &tool.packages)
+            .collect();
+        let mut lines = Vec::new();
+        let mut count = 0;
+        for name in packages.iter().filter(|name| !under.contains(name)) {
+            let entries = files.get(name).map_or(&[][..], Vec::as_slice);
             let pinned = !needle.is_empty() && entries.iter().any(|entry| in_path(entry, needle));
-            if pinned {
-                shown.retain(|index| in_path(&entries[*index], needle));
-            } else if !everything && !package.to_lowercase().contains(needle) {
+            if !pinned && !name.to_lowercase().contains(needle) {
                 continue;
             }
-            let open = pinned || self.is_open(&ToolItem::package_key(name, package));
-            items.push(ToolItem::Package {
-                tool: name.to_string(),
-                name: package.clone(),
+            count += 1;
+            let open = pinned || self.is_open(&ToolItem::package_key(name));
+            lines.push(ToolItem::Package {
+                name: name.clone(),
                 files: entries.len(),
                 open,
                 pinned,
             });
             if open {
-                items.extend(shown.into_iter().map(|index| ToolItem::File {
-                    tool: name.to_string(),
-                    package: package.clone(),
-                    index,
-                }));
+                lines.extend(
+                    (0..entries.len())
+                        .filter(|index| !pinned || in_path(&entries[*index], needle))
+                        .map(|index| ToolItem::File {
+                            tool: None,
+                            package: name.clone(),
+                            index,
+                        }),
+                );
             }
         }
-        if everything {
-            items.extend(tool.bins.iter().map(|binary| ToolItem::Binary {
-                tool: name.to_string(),
-                name: binary.split('=').next().unwrap_or(binary).to_string(),
-            }));
+        if count == 0 {
+            return Vec::new();
+        }
+        let key = ToolItem::OTHER_DOTFILES.to_string();
+        let open = !needle.is_empty() || self.open.get(&key).copied().unwrap_or(true);
+        let mut items = vec![ToolItem::Header {
+            key,
+            label: "Other dotfiles".into(),
+            count,
+            attention: 0,
+            active: None,
+            open,
+        }];
+        if open {
+            items.extend(lines);
         }
         items
     }
 
     /// The grouped tree of the tools `needle` matches (lower case; empty
-    /// keeps all): by name, or by a package or file under them. `tools`
-    /// and `presets` are the config's, `active` the presets in effect on
-    /// this host (extends included), and `files` every package's files.
+    /// keeps all): by name, or by a package or file under them. The
+    /// packages no tool brings follow as a last group. `tools` and
+    /// `presets` are the config's, `active` the presets in effect on this
+    /// host (extends included), `files` every package's files, and
+    /// `packages` every declared package. Empty until a version lookup has
+    /// listed the tools, so no package moves from the last group to a tool
+    /// when it does.
     pub fn items(
         &self,
         needle: &str,
@@ -520,7 +648,11 @@ impl ToolsState {
         presets: &BTreeMap<String, PresetDef>,
         active: &BTreeSet<String>,
         files: &BTreeMap<String, Vec<Entry>>,
+        packages: &[String],
     ) -> Vec<ToolItem> {
+        if self.plan.is_none() {
+            return Vec::new();
+        }
         let rows = self.rows();
         let found = |name: &str| {
             tools
@@ -635,6 +767,7 @@ impl ToolsState {
                 }
             }
         }
+        items.extend(self.other_dotfiles(needle, tools, files, packages));
         items
     }
 
@@ -642,13 +775,22 @@ impl ToolsState {
         match item {
             ToolItem::Header { key, .. } => ToolAnchor::Header(key.clone()),
             ToolItem::Tool(index) => ToolAnchor::Tool(rows[*index].name.clone()),
-            ToolItem::Package { tool, name, .. } => ToolAnchor::Child(format!("{tool}/{name}")),
+            ToolItem::Group { tool, part, .. } => {
+                ToolAnchor::Child(format!("{tool}/{}", part.label()))
+            }
+            ToolItem::Package { name, .. } => ToolAnchor::Child(format!("/{name}")),
             ToolItem::File {
                 tool,
                 package,
                 index,
-            } => ToolAnchor::Child(format!("{tool}/{package}/{index}")),
+            } => {
+                let tool = tool.as_deref().unwrap_or_default();
+                ToolAnchor::Child(format!("{tool}/{package}/{index}"))
+            }
             ToolItem::Binary { tool, name } => ToolAnchor::Child(format!("{tool}/bin:{name}")),
+            ToolItem::Requires { tool, name } => {
+                ToolAnchor::Child(format!("{tool}/requires:{name}"))
+            }
         }
     }
 
@@ -806,7 +948,6 @@ pub enum DotRow {
     },
     Palette,
     Font,
-    Var(String),
 }
 
 impl DotRow {
@@ -849,14 +990,11 @@ pub struct DotSources<'a> {
     /// Each package's files.
     pub files: &'a BTreeMap<String, Vec<Entry>>,
     pub has_palettes: bool,
-    pub vars: &'a [String],
-    /// Packages the tree lists under a tool, so not here as well.
-    pub under_tools: &'a BTreeSet<String>,
 }
 
 impl DotfilesState {
     /// The area's lines: what the last preview found, then every declared
-    /// package, then the palette, font, and variables. With a `needle`
+    /// package, then the palette and font. With a `needle`
     /// (lower case), only the lines whose path or name contains it. A
     /// package holding a match is pinned open to the files that matched.
     /// Targets match by their path under the home directory, as drawn.
@@ -867,8 +1005,6 @@ impl DotfilesState {
             deployed,
             files,
             has_palettes,
-            vars,
-            under_tools,
         } = sources;
         let matches = |text: &str| text.to_lowercase().contains(needle);
         let path = |path: &std::path::Path| matches(&path.display().to_string());
@@ -897,7 +1033,7 @@ impl DotfilesState {
         if current > 0 && needle.is_empty() {
             rows.push(DotRow::Current(current));
         }
-        for name in packages.iter().filter(|name| !under_tools.contains(*name)) {
+        for name in packages {
             let entries = files.get(name).map_or(&[][..], Vec::as_slice);
             let mut shown: Vec<usize> = (0..entries.len()).collect();
             let pinned = !needle.is_empty() && entries.iter().any(|entry| path(&entry.relative));
@@ -927,12 +1063,6 @@ impl DotfilesState {
         if matches("font") {
             rows.push(DotRow::Font);
         }
-        rows.extend(
-            vars.iter()
-                .filter(|name| matches(name))
-                .cloned()
-                .map(DotRow::Var),
-        );
         rows
     }
 

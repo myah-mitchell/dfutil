@@ -7,7 +7,7 @@ use super::job::{self, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, Scroll};
 use super::preview::{self, Preview};
 use super::state::{
-    DotRow, Grouping, Node, Panel, PresetItem, RepoRow, Scroller, Tab, TodoRow, ToolItem,
+    DotRow, Grouping, Panel, PresetItem, RepoRow, Scroller, Tab, TodoRow, ToolItem, ToolPart,
     scroll_position, tree_guide,
 };
 use super::ui;
@@ -71,6 +71,12 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_config(REPO, &[])
+    }
+
+    /// A fixture whose repo holds `config` as its `dfutil.toml`, and
+    /// `files` (path in the repo, text) beside the usual ones.
+    fn with_config(config: &str, files: &[(&str, &str)]) -> Self {
         let home = tempfile::tempdir().unwrap();
         let repo = home.path().join("dotfiles");
         let write = |relative: &str, text: &str| {
@@ -78,7 +84,10 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        write("dfutil.toml", REPO);
+        write("dfutil.toml", config);
+        for (relative, text) in files {
+            write(relative, text);
+        }
         write("zsh/.zshrc", "plain\n");
         write(
             "zsh/.config/zsh/theme.zsh.tmpl",
@@ -216,12 +225,11 @@ impl Fixture {
         self.mouse(kind, column, row)
     }
 
-    /// Puts the tree's cursor in `panel`, on the line that area's own
-    /// cursor is on, opening its section of the Everything tab.
+    /// Shows `panel`'s tab, the cursor on the line that area's own cursor
+    /// is on.
     fn area(&mut self, panel: Panel) {
+        self.app.tab = Tab::of(panel);
         self.app.focus = panel;
-        self.app.at_section = false;
-        self.app.sections[panel.index()] = true;
     }
 
     /// Enter on a line that lists its actions, then Enter on the first.
@@ -290,6 +298,27 @@ impl Fixture {
                 ToolItem::Header { label, .. } => Some(label.clone()),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// Shows the Variables tab with the cursor on `name`.
+    fn select_var(&mut self, name: &str) {
+        self.area(Panel::Variables);
+        let index = self
+            .app
+            .var_rows()
+            .iter()
+            .position(|row| row == name)
+            .unwrap_or_else(|| panic!("no variable {name}"));
+        self.app.variables.cursor = index;
+    }
+
+    /// The lines under the tools of the tree: groups, files, and the rest.
+    fn lines_under_tools(&self) -> Vec<ToolItem> {
+        self.app
+            .tool_items()
+            .into_iter()
+            .filter(|item| item.depth() > 1)
             .collect()
     }
 
@@ -365,20 +394,14 @@ fn every_tab_renders_with_a_detail_pane() {
 
     let screen = fixture.screen();
     for text in [
-        " dfutil ",
-        "base",
         "palette mocha",
         "1 To do",
-        "2 Everything",
-        "3 Tools",
-        "4 Presets",
-        "5 Dotfiles",
+        "2 Tools",
+        "3 Presets",
+        "4 Dotfiles",
+        "5 Variables",
         "6 Repos",
-        "╭ Everything",
-        "▾ Tools",
-        "▸ Presets",
-        "▾ Dotfiles",
-        "▸ Repos",
+        "╭ Tools",
         "Needs attention",
         "Not selected",
         "? help",
@@ -391,15 +414,20 @@ fn every_tab_renders_with_a_detail_pane() {
     assert!(screen.contains("greet"), "category");
     assert!(screen.contains("Install on this host") || screen.contains("Install"));
 
-    fixture.ch('4');
+    fixture.ch('3');
     let screen = fixture.screen();
     assert!(screen.contains("the basics"), "{screen}");
 
-    fixture.ch('5');
+    fixture.ch('4');
     let screen = fixture.screen();
     assert!(screen.contains("~/.zshrc"), "{screen}");
     assert!(screen.contains("will link"));
     assert!(screen.contains("palette  mocha  of 2"), "{screen}");
+    assert!(!screen.contains("editor = nvim"), "{screen}");
+
+    fixture.ch('5');
+    let screen = fixture.screen();
+    assert!(screen.contains("╭ Variables 2 variable(s)"), "{screen}");
     assert!(screen.contains("editor = nvim"), "{screen}");
 
     fixture.ch('6');
@@ -430,7 +458,7 @@ fn small_terminals_do_not_panic() {
         }
     }
     assert!(buffer_text(&draw(&fixture.app, 20, 5)).contains("dfutil"));
-    fixture.ch('3');
+    fixture.ch('2');
     for modal in ['?', 'L'] {
         fixture.ch(modal);
         draw(&fixture.app, 30, 8);
@@ -449,15 +477,12 @@ fn narrow_terminals_put_the_detail_pane_under_the_tree() {
     fixture.select_tool("hello");
     let wide = buffer_text(&draw(&fixture.app, 120, 40));
     let narrow = buffer_text(&draw(&fixture.app, 80, 40));
-    let (_, tools_wide) = position_of(&wide, "▾ Tools");
+    let (_, tree_wide) = position_of(&wide, "╭ Tools");
     let (_, detail_wide) = position_of(&wide, "says hello");
-    let (_, repos_narrow) = position_of(&narrow, "▸ Repos");
+    let (_, tree_narrow) = position_of(&narrow, "Not selected");
     let (_, detail_narrow) = position_of(&narrow, "says hello");
-    assert!(
-        detail_wide.abs_diff(tools_wide) < 8,
-        "side by side:\n{wide}"
-    );
-    assert!(detail_narrow > repos_narrow, "stacked:\n{narrow}");
+    assert!(detail_wide.abs_diff(tree_wide) < 8, "side by side:\n{wide}");
+    assert!(detail_narrow > tree_narrow, "stacked:\n{narrow}");
 }
 
 #[test]
@@ -599,7 +624,7 @@ fn apply_asks_first_and_then_starts_the_confirmed_plan() {
 fn a_second_job_is_refused_while_one_runs() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     assert!(matches!(fixture.ch('d'), Effect::Start(JobRequest::Deploy)));
     assert!(fixture.app.job.is_some());
 
@@ -634,7 +659,7 @@ fn quitting_needs_two_presses_while_a_job_runs() {
 
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     start_request(fixture.ch('d'));
     assert!(matches!(fixture.ch('q'), Effect::None));
     assert!(fixture.status().contains("press q again"));
@@ -742,7 +767,7 @@ fn applying_installs_a_tool_and_refreshes_the_views() {
 fn a_failed_job_is_reported_and_unblocks_the_ui() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     start_request(fixture.ch('d'));
     fixture
         .app
@@ -802,7 +827,7 @@ fn tab_forward(fixture: &mut Fixture, count: usize) {
 }
 
 fn open_add_form(fixture: &mut Fixture) {
-    fixture.ch('3');
+    fixture.ch('2');
     fixture.ch('n');
     assert!(matches!(fixture.app.modal, Some(Modal::Form(_))));
 }
@@ -896,7 +921,7 @@ fn add_tool_form_writes_the_definition_with_a_category() {
 fn space_toggles_a_preset_on_this_host() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('4');
+    fixture.ch('3');
     assert_eq!(fixture.app.current_preset().as_deref(), Some("base"));
     fixture.ch(' ');
     assert!(fixture.app.session.workspace.host.presets.is_empty());
@@ -914,7 +939,7 @@ fn space_toggles_a_preset_on_this_host() {
 fn n_creates_a_preset_from_the_marked_tools() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('4');
+    fixture.ch('3');
     fixture.ch('n');
     assert!(fixture.app.modal.is_none(), "no marked tools yet");
     assert!(fixture.status().contains("mark tools"));
@@ -923,7 +948,7 @@ fn n_creates_a_preset_from_the_marked_tools() {
     fixture.ch(' ');
     fixture.select_tool("extra");
     fixture.ch(' ');
-    fixture.ch('4');
+    fixture.ch('3');
     fixture.ch('n');
     fixture.type_text("mine");
     fixture.press(KeyCode::Enter);
@@ -939,7 +964,7 @@ fn n_creates_a_preset_from_the_marked_tools() {
 fn p_and_the_palette_row_switch_to_the_next_palette() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     match start_request(fixture.ch('p')) {
         JobRequest::SetPalette(name) => assert_eq!(name, "latte"),
         other => panic!("{other:?}"),
@@ -960,8 +985,9 @@ fn p_and_the_palette_row_switch_to_the_next_palette() {
 fn secret_variables_stay_hidden_everywhere() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.select_dot(DotRow::Var("token".into()));
+    fixture.select_var("token");
     let screen = fixture.screen();
+    assert!(screen.contains("$token"), "{screen}");
     assert!(!screen.contains("s3cretvalue"), "{screen}");
 
     fixture.act();
@@ -986,7 +1012,12 @@ fn secret_variables_stay_hidden_everywhere() {
 fn editing_a_plain_variable_saves_it() {
     let mut fixture = Fixture::new();
     fixture.settle();
+    // The Dotfiles tab lists no variables, so e there edits none.
+    fixture.ch('4');
+    fixture.ch('e');
+    assert!(fixture.app.modal.is_none());
     fixture.ch('5');
+    assert_eq!(fixture.app.current_var().as_deref(), Some("editor"));
     fixture.ch('e');
     assert!(matches!(fixture.app.modal, Some(Modal::Form(_))));
     fixture.type_text("x");
@@ -999,7 +1030,7 @@ fn editing_a_plain_variable_saves_it() {
 fn deploying_and_capturing_walk_through_a_confirm_dialog() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('c');
     assert!(fixture.status().contains("no rendered files"));
 
@@ -1045,7 +1076,7 @@ fn deployed_files_fold_into_one_row() {
     fixture.settle();
     fixture.run(JobRequest::Deploy);
     fixture.refresh_dotfiles();
-    fixture.ch('5');
+    fixture.ch('4');
     let screen = fixture.screen();
     assert!(
         screen.contains("2 files deployed and current")
@@ -1184,9 +1215,9 @@ fn the_log_opens_on_the_newest_lines() {
 #[test]
 fn tab_keys_and_digits_show_a_tab() {
     let mut fixture = Fixture::new();
-    assert_eq!(fixture.app.tab, Tab::Everything);
-    fixture.press(KeyCode::Tab);
     assert_eq!(fixture.app.tab, Tab::Tools);
+    fixture.press(KeyCode::Tab);
+    assert_eq!(fixture.app.tab, Tab::Presets);
     fixture.press(KeyCode::BackTab);
     fixture.press(KeyCode::BackTab);
     assert_eq!(fixture.app.tab, Tab::Todo);
@@ -1240,23 +1271,22 @@ fn the_fixture_keeps_everything_under_its_temp_home() {
 fn clicking_a_tab_shows_it() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.click_text("5 Dotfiles");
+    fixture.click_text("4 Dotfiles");
     assert_eq!(fixture.app.tab, Tab::Dotfiles);
     assert_eq!(fixture.app.focus, Panel::Dotfiles);
     fixture.click_text("6 Repos");
     assert_eq!(fixture.app.tab, Tab::Repos);
-    // The presets in the top bar lead to their tab too.
-    fixture.click_text("presets base");
+    fixture.click_text("3 Presets");
     assert_eq!(fixture.app.tab, Tab::Presets);
-    fixture.click_hit(Hit::Tab(Tab::Everything));
-    assert_eq!(fixture.app.tab, Tab::Everything);
+    fixture.click_hit(Hit::Tab(Tab::Variables));
+    assert_eq!(fixture.app.tab, Tab::Variables);
+    assert_eq!(fixture.app.focus, Panel::Variables);
 }
 
 #[test]
 fn clicking_tool_lines_selects_marks_and_opens_groups() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.area(Panel::Dotfiles);
     fixture.click_text("Not selected");
     assert_eq!(fixture.app.focus, Panel::Tools);
     assert_eq!(fixture.tool_lines(), ["hello", "extra"]);
@@ -1331,7 +1361,7 @@ fn a_click_outside_a_dialog_closes_it() {
 fn clicking_preset_lines_selects_toggles_and_opens() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('4');
+    fixture.ch('3');
     // The name selects; the arrow and the box before it have their own clicks.
     fixture.click_text("more  1 tool(s)");
     assert_eq!(fixture.app.focus, Panel::Presets);
@@ -1374,7 +1404,7 @@ fn tree_guides_follow_depth_and_last_siblings() {
 }
 
 #[test]
-fn a_tool_opens_to_its_packages_files_and_binaries() {
+fn a_tool_opens_to_its_config_files_and_binaries() {
     let mut fixture = Fixture::new();
     fixture.settle();
     fixture.select_tool("hello");
@@ -1382,28 +1412,58 @@ fn a_tool_opens_to_its_packages_files_and_binaries() {
     assert!(fixture.screen().contains("hello ▸"));
     fixture.press(KeyCode::Right);
     let items = fixture.app.tool_items();
-    assert!(matches!(
-        &items[tool + 1],
-        ToolItem::Package { name, files: 2, open: false, .. } if name == "zsh"
-    ));
-    assert!(matches!(&items[tool + 2], ToolItem::Binary { name, .. } if name == "hello"));
+    // The groups start open, and no line names the package.
+    assert!(
+        matches!(
+            &items[tool + 1..tool + 6],
+            [
+                ToolItem::Group { part: ToolPart::Files, count: 2, open: true, .. },
+                ToolItem::File { tool: Some(owner), package, index: 0 },
+                ToolItem::File { index: 1, .. },
+                ToolItem::Group { part: ToolPart::Binaries, count: 1, open: true, .. },
+                ToolItem::Binary { name, .. },
+            ] if owner == "hello" && package == "zsh" && name == "hello"
+        ),
+        "{items:?}"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item, ToolItem::Package { .. } | ToolItem::Requires { .. }))
+    );
     let screen = fixture.screen();
     assert!(screen.contains("hello ▾"), "{screen}");
-    assert!(screen.contains("├─ ▸ zsh  package, 2 file(s)"), "{screen}");
-    assert!(screen.contains("└─ hello  binary"), "{screen}");
-
-    // Enter opens the package to its files; the template is marked.
-    fixture.press(KeyCode::Down);
-    fixture.press(KeyCode::Enter);
-    let screen = fixture.screen();
+    assert!(screen.contains("├─ ▾ Config files 2"), "{screen}");
+    // A file is named by where it goes; the template is marked.
     assert!(
-        screen.contains("│  ├─ .config/zsh/theme.zsh  template"),
+        screen.contains("│  ├─ ~/.config/zsh/theme.zsh  template"),
         "{screen}"
     );
-    assert!(screen.contains("│  └─ .zshrc"), "{screen}");
-    assert_eq!(fixture.app.tool_items().len(), items.len() + 2);
+    assert!(screen.contains("│  └─ ~/.zshrc"), "{screen}");
+    assert!(screen.contains("└─ ▾ Binaries 1"), "{screen}");
+    assert!(!screen.contains("zsh  package"), "{screen}");
 
-    // Left walks back up: file to package, close it, package to tool, close it.
+    // A group closes and stays as it was left while the tool is closed.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Group {
+            part: ToolPart::Files,
+            open: false,
+            ..
+        })
+    ));
+    assert_eq!(fixture.app.tool_items().len(), items.len() - 2);
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.tools.list.cursor, tool);
+    fixture.press(KeyCode::Left);
+    fixture.press(KeyCode::Right);
+    assert_eq!(fixture.app.tool_items().len(), items.len() - 2);
+
+    // Left walks back up: file to group, close it, group to tool, close it.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Right);
     fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
@@ -1412,17 +1472,17 @@ fn a_tool_opens_to_its_packages_files_and_binaries() {
     fixture.press(KeyCode::Left);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { open: true, .. })
+        Some(ToolItem::Group { open: true, .. })
     ));
     fixture.press(KeyCode::Left);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { open: false, .. })
+        Some(ToolItem::Group { open: false, .. })
     ));
     fixture.press(KeyCode::Left);
     assert_eq!(fixture.app.tools.list.cursor, tool);
     fixture.press(KeyCode::Left);
-    assert_eq!(fixture.app.tool_items().len(), items.len() - 2);
+    assert_eq!(fixture.app.tool_items().len(), items.len() - 5);
 
     // A tool with nothing under it is a leaf.
     fixture.select_tool("extra");
@@ -1442,7 +1502,7 @@ fn lines_under_a_tool_act_on_the_tool_and_are_never_marked() {
     fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { .. })
+        Some(ToolItem::Group { .. })
     ));
     assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
     assert_eq!(fixture.app.tool_targets(), ["hello"]);
@@ -1474,8 +1534,10 @@ fn the_cursor_stays_on_its_line_when_the_trees_are_read_again() {
     fixture.settle();
     fixture.select_tool("hello");
     fixture.press(KeyCode::Right);
-    fixture.press(KeyCode::Down);
-    fixture.press(KeyCode::Down);
+    // Past the files and their group, onto the binary.
+    for _ in 0..5 {
+        fixture.press(KeyCode::Down);
+    }
     let binary = fixture.app.current_item();
     assert!(matches!(binary, Some(ToolItem::Binary { .. })));
     // Closing the group above moves every line up by one group's worth.
@@ -1498,7 +1560,7 @@ fn the_cursor_stays_on_its_line_when_the_trees_are_read_again() {
 fn a_preset_opens_to_what_it_holds() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('4');
+    fixture.ch('3');
     fixture.press(KeyCode::Right);
     let kinds: Vec<String> = fixture
         .app
@@ -1562,7 +1624,7 @@ fn the_font_picker_filters_and_picks() {
 fn the_font_picker_works_with_the_mouse_and_survives_no_match() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('f');
     // The first click highlights, the second picks.
     assert!(matches!(
@@ -1575,7 +1637,7 @@ fn the_font_picker_works_with_the_mouse_and_survives_no_match() {
     }
 
     let mut fixture = Fixture::new();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('f');
     fixture.wheel_at("Agave", true);
     fixture.type_text("zzzz");
@@ -1609,7 +1671,7 @@ fn clicking_the_job_strip_opens_the_log() {
 fn the_wheel_moves_the_list_under_the_pointer_and_scrolls_the_detail() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     // Wheel over the same list cell both times: the detail pane changes with
     // the selection and could show the same text.
     let (column, row) = position_of(&fixture.screen(), "~/.zshrc");
@@ -1662,14 +1724,9 @@ fn clicking_form_fields_focuses_and_toggles() {
 }
 
 impl Fixture {
-    /// Focuses the Dotfiles area with the cursor on the line with this key.
-    /// A line the Everything tab doesn't list there, a package it shows
-    /// under a tool, is selected on the Dotfiles tab.
+    /// Shows the Dotfiles tab with the cursor on the line with this key.
     fn select_dot_key(&mut self, key: &str) {
         self.area(Panel::Dotfiles);
-        if !self.app.dot_rows().iter().any(|row| row.key() == key) {
-            self.app.tab = Tab::Dotfiles;
-        }
         let index = self
             .app
             .dot_rows()
@@ -1743,15 +1800,22 @@ fn a_package_file_opens_in_the_editor() {
         }
     }
 
-    // A file under a tool in the Tools tree opens the same way. The
-    // Everything tab lists the package there, and the cursor follows it.
-    fixture.ch('2');
-    assert_eq!(fixture.app.focus, Panel::Tools);
+    // A file under a tool in the tools tree opens the same way.
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::File { .. })
+        Some(ToolItem::File { index: 1, .. })
     ));
-    assert!(matches!(fixture.act(), Effect::Edit(_)));
+    for effect in [fixture.ch('e'), fixture.act()] {
+        match effect {
+            Effect::Edit(path) => assert_eq!(path, source),
+            other => panic!("expected the editor to open, got {other:?}"),
+        }
+    }
 
     // Coming back from the editor reads the dotfiles again.
     fixture.app.after_edit(&source, Ok(()));
@@ -1767,7 +1831,7 @@ fn a_package_file_opens_in_the_editor() {
 fn a_new_package_is_declared_created_and_deployed_here() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('P');
     fixture.type_text("git");
     fixture.press(KeyCode::Tab);
@@ -1852,7 +1916,7 @@ fn adopting_a_file_moves_it_into_the_package_and_links_it_back() {
 fn adopting_into_an_unselected_package_selects_it_on_this_host() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('P');
     fixture.type_text("git");
     // Leave "deploy here" off.
@@ -1877,49 +1941,44 @@ fn adopting_into_an_unselected_package_selects_it_on_this_host() {
 }
 
 #[test]
-fn one_cursor_walks_every_area_of_the_everything_tab() {
+fn the_cursor_stays_inside_its_tab() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    assert_eq!(fixture.app.tab, Tab::Everything);
-    // Tools and Dotfiles start open, Presets and Repos closed.
-    assert_eq!(fixture.app.sections, [true, false, true, false]);
-    let nodes = fixture.app.nodes();
-    assert_eq!(nodes[0], Node::Section(Panel::Tools));
-    assert_eq!(nodes.last(), Some(&Node::Section(Panel::Repos)));
-    assert!(nodes.contains(&Node::Line(Panel::Dotfiles, 0)));
-    assert!(!nodes.contains(&Node::Line(Panel::Presets, 0)));
-
-    assert_eq!(fixture.app.tree_cursor(&nodes), 0);
-    fixture.press(KeyCode::Up);
-    assert_eq!(fixture.app.tree_cursor(&nodes), 0, "nothing is above Tools");
-
-    // Down goes line by line through every area, section lines included.
-    let mut seen = vec![nodes[fixture.app.tree_cursor(&nodes)]];
-    for _ in 1..nodes.len() {
-        fixture.press(KeyCode::Down);
-        seen.push(nodes[fixture.app.tree_cursor(&nodes)]);
-    }
-    assert_eq!(seen, nodes);
-    fixture.press(KeyCode::Down);
-    assert_eq!(
-        fixture.app.tree_cursor(&nodes),
-        nodes.len() - 1,
-        "nothing is below Repos"
-    );
-    assert!(fixture.app.at_section);
-    assert_eq!(fixture.app.focus, Panel::Repos);
+    assert_eq!(fixture.app.tab, Tab::Tools);
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    let len = fixture.app.tool_items().len();
+    let cursor = |fixture: &Fixture| fixture.app.tools.list.cursor;
 
     fixture.press(KeyCode::Home);
-    assert_eq!(fixture.app.tree_cursor(&nodes), 0);
+    fixture.press(KeyCode::Up);
+    assert_eq!(cursor(&fixture), 0, "nothing is above the first line");
+    // Down goes line by line to the last one and stops there.
+    for line in 1..len {
+        fixture.press(KeyCode::Down);
+        assert_eq!(cursor(&fixture), line);
+    }
+    fixture.press(KeyCode::Down);
+    assert_eq!(cursor(&fixture), len - 1, "nothing is below the last line");
+    assert_eq!(fixture.app.tab, Tab::Tools);
+
+    fixture.press(KeyCode::Home);
+    assert_eq!(cursor(&fixture), 0);
     fixture.press(KeyCode::End);
-    assert_eq!(fixture.app.tree_cursor(&nodes), nodes.len() - 1);
+    assert_eq!(cursor(&fixture), len - 1);
 
     // The wheel moves the same cursor, a line at a time.
-    fixture.wheel_at("▸ Repos", false);
-    assert_eq!(fixture.app.tree_cursor(&nodes), nodes.len() - 2);
-    fixture.wheel_at("▸ Repos", true);
-    fixture.wheel_at("▸ Repos", true);
-    assert_eq!(fixture.app.tree_cursor(&nodes), nodes.len() - 1);
+    fixture.wheel_at("Needs attention", false);
+    assert_eq!(cursor(&fixture), len - 2);
+    fixture.wheel_at("Needs attention", true);
+    fixture.wheel_at("Needs attention", true);
+    assert_eq!(cursor(&fixture), len - 1);
+
+    // Left on a top-level line has nowhere to go.
+    fixture.select_dot(DotRow::Palette);
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
+    assert_eq!(fixture.app.current_dot(), Some(DotRow::Palette));
 }
 
 #[test]
@@ -1964,7 +2023,7 @@ fn right_opens_a_line_then_moves_to_the_detail_pane() {
     assert!(!fixture.app.detail_focus);
     fixture.click_hit(Hit::Detail);
     assert!(fixture.app.detail_focus);
-    fixture.click_text("5 Dotfiles");
+    fixture.click_text("4 Dotfiles");
     assert!(!fixture.app.detail_focus);
 }
 
@@ -1997,7 +2056,7 @@ fn arrows_scroll_a_focused_detail_pane() {
 fn arrows_move_between_form_fields_and_change_a_choice() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.ch('P');
     fixture.type_text("git");
     fixture.press(KeyCode::Enter);
@@ -2046,7 +2105,7 @@ fn enter_in_a_confirm_dialog_presses_the_highlighted_button() {
 fn a_double_click_on_a_line_is_enter() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     fixture.click_text("▸ zsh");
     assert!(matches!(
         fixture.app.current_dot(),
@@ -2116,7 +2175,7 @@ fn a_scrollbar_click_or_drag_moves_what_it_scrolls() {
 fn the_line_under_the_pointer_is_marked() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
+    fixture.ch('4');
     let (column, row) = position_of(&fixture.screen(), "▸ zsh");
     fixture.mouse(MouseEventKind::Moved, column + 2, row);
     assert!(matches!(fixture.app.hovered(), Some(Hit::DotRow(_))));
@@ -2172,18 +2231,18 @@ fn the_tab_bar_counts_what_is_waiting() {
     let mut fixture = Fixture::new();
     fixture.settle();
     assert_eq!(fixture.app.tab_count(Tab::Todo), 2, "two kinds of work");
-    assert_eq!(fixture.app.tab_count(Tab::Everything), 0);
     assert_eq!(fixture.app.tab_count(Tab::Tools), 1);
     assert_eq!(fixture.app.tab_count(Tab::Presets), 0);
     assert_eq!(fixture.app.tab_count(Tab::Dotfiles), 2);
+    assert_eq!(fixture.app.tab_count(Tab::Variables), 0);
     assert_eq!(fixture.app.tab_count(Tab::Repos), 0);
     let screen = fixture.screen();
     for text in [
         " 1 To do 2 ",
-        " 2 Everything ",
-        " 3 Tools 1 ",
-        " 4 Presets ",
-        " 5 Dotfiles 2 ",
+        " 2 Tools 1 ",
+        " 3 Presets ",
+        " 4 Dotfiles 2 ",
+        " 5 Variables ",
         " 6 Repos ",
     ] {
         assert!(screen.contains(text), "{text:?} missing:\n{screen}");
@@ -2192,103 +2251,88 @@ fn the_tab_bar_counts_what_is_waiting() {
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
     assert!(fixture.screen().contains(" 6 Repos 1 "));
 
+    // The tabs are the screen's first line. What room they leave holds
+    // the palette switch and the help key, and nothing lists the presets.
+    let screen = fixture.screen();
+    let first = screen.lines().next().unwrap();
+    assert!(first.starts_with(" dfutil   1 To do "), "{screen}");
+    assert!(first.ends_with("palette mocha ▾  ? help "), "{screen}");
+    // Only the selected tab has a bar behind it, not the program's name.
+    fixture.ch('1');
+    let buffer = draw(&fixture.app, 120, 20);
+    let (name, _) = position_of(&screen, "dfutil");
+    let (tab, _) = position_of(&screen, "To do");
+    assert_eq!(buffer[(name, 0)].bg, Color::Reset);
+    assert_ne!(buffer[(tab, 0)].bg, Color::Reset);
+    fixture.ch('2');
+    assert!(!screen.contains("presets base"), "{screen}");
+    assert!(screen.lines().nth(1).unwrap().starts_with('╭'), "{screen}");
+    // The tabs come first: the palette goes, then the help key.
+    let snug = buffer_text(&draw(&fixture.app, 90, 20));
+    let first = snug.lines().next().unwrap();
+    assert!(first.starts_with(" dfutil ") && first.contains(" 6 Repos 1 "));
+    assert!(
+        !first.contains("palette") && !first.contains("help"),
+        "{snug}"
+    );
+    // The digits go before the program's name does.
+    let tight = buffer_text(&draw(&fixture.app, 80, 20));
+    let first = tight.lines().next().unwrap();
+    assert!(first.starts_with(" dfutil   To do 3   Tools 1 "), "{tight}");
+    assert!(first.contains(" Repos 1 ") && !first.contains("help"));
+
     // A terminal too narrow for the digits still shows every tab, and a
     // narrower one closes the gaps between them.
     let narrow = buffer_text(&draw(&fixture.app, 70, 20));
-    assert!(narrow.contains(" To do 3   Everything ") && narrow.contains(" Repos 1 "));
+    assert!(narrow.contains(" To do 3   Tools 1 ") && narrow.contains(" Repos 1 "));
     assert!(!narrow.contains("1 To do"), "{narrow}");
+    assert!(!narrow.contains("dfutil"), "the name goes next:\n{narrow}");
     let narrower = buffer_text(&draw(&fixture.app, 60, 20));
     assert!(
-        narrower.contains(" To do 3  Everything ") && narrower.contains(" Repos 1 "),
+        narrower.contains(" To do 3  Tools 1 ") && narrower.contains(" Repos 1 "),
         "{narrower}"
     );
 }
 
 #[test]
-fn an_area_tab_shows_that_area_alone_and_keeps_the_cursor() {
+fn each_tab_shows_one_area_and_keeps_its_own_cursor() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.select_dot(DotRow::Palette);
-    let on_palette = |app: &App| app.current_dot() == Some(DotRow::Palette);
+    assert_eq!(fixture.app.tab, Tab::Tools);
+    fixture.select_tool("hello");
+    let screen = fixture.screen();
+    assert!(screen.contains("╭ Tools"), "{screen}");
+    assert!(screen.contains("Needs attention"), "{screen}");
+    assert!(!screen.contains("palette  mocha  of 2"), "{screen}");
+    assert!(!screen.contains("editor = nvim"), "{screen}");
 
-    // The Dotfiles tab lists more lines than the section does: the
-    // packages a tool brings along. The cursor stays on its line.
-    fixture.ch('5');
-    assert!(on_palette(&fixture.app));
-    let nodes = fixture.app.nodes();
-    assert!(!nodes.is_empty());
-    assert!(
-        nodes
-            .iter()
-            .all(|node| matches!(node, Node::Line(Panel::Dotfiles, _)))
-    );
+    fixture.select_dot(DotRow::Palette);
     let screen = fixture.screen();
     assert!(screen.contains("╭ Dotfiles 2 to deploy"), "{screen}");
-    assert!(!screen.contains("▾ Dotfiles"), "no section line:\n{screen}");
     assert!(!screen.contains("Needs attention"), "{screen}");
 
-    fixture.ch('2');
-    assert!(on_palette(&fixture.app) && !fixture.app.at_section);
-    assert_eq!(fixture.app.focus, Panel::Dotfiles);
-
-    // An area that was closed on Everything opens around the line its own
-    // tab left the cursor on.
-    assert!(!fixture.app.section_open(Panel::Presets));
-    fixture.ch('4');
+    fixture.ch('3');
+    assert_eq!(fixture.app.focus, Panel::Presets);
     fixture.press(KeyCode::Down);
-    fixture.ch('2');
-    assert!(fixture.app.section_open(Panel::Presets));
-    assert_eq!(fixture.app.focus, Panel::Presets);
-    assert!(!fixture.app.at_section);
     assert_eq!(fixture.app.current_preset().as_deref(), Some("more"));
-}
-
-#[test]
-fn left_and_right_open_close_and_climb_the_tree() {
-    let mut fixture = Fixture::new();
-    fixture.settle();
-    fixture.press(KeyCode::End);
-    assert_eq!(fixture.app.focus, Panel::Repos);
-    assert!(fixture.app.at_section && !fixture.app.section_open(Panel::Repos));
-
-    // Right opens a section, and with nothing left to open moves to the
-    // detail pane. Left comes back, then closes.
-    fixture.press(KeyCode::Right);
-    assert!(fixture.app.section_open(Panel::Repos) && !fixture.app.detail_focus);
-    fixture.press(KeyCode::Right);
-    assert!(fixture.app.detail_focus);
-    fixture.press(KeyCode::Left);
-    assert!(!fixture.app.detail_focus && fixture.app.section_open(Panel::Repos));
-    fixture.press(KeyCode::Left);
-    assert!(!fixture.app.section_open(Panel::Repos));
-
-    // Enter and a click open and close a section too.
-    fixture.press(KeyCode::Enter);
-    assert!(fixture.app.section_open(Panel::Repos) && fixture.app.modal.is_none());
-    fixture.click_text("▾ Repos");
-    assert!(!fixture.app.section_open(Panel::Repos));
-    fixture.click_text("▸ Presets");
-    assert!(fixture.app.section_open(Panel::Presets));
-    assert_eq!(fixture.app.focus, Panel::Presets);
-
-    // Left on a top-level line goes up to its section line.
-    fixture.select_dot(DotRow::Palette);
-    fixture.press(KeyCode::Left);
-    assert!(fixture.app.at_section);
-    assert_eq!(fixture.app.focus, Panel::Dotfiles);
-    fixture.press(KeyCode::Left);
-    assert!(!fixture.app.section_open(Panel::Dotfiles));
-
-    // An area's own tab has no section line to go up to.
     fixture.ch('5');
-    fixture.select_dot(DotRow::Palette);
-    fixture.press(KeyCode::Left);
-    assert!(!fixture.app.at_section);
+    fixture.press(KeyCode::Down);
+    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
+
+    // Each tab is as it was left, whatever the others were moved to.
+    fixture.ch('2');
+    assert_eq!(fixture.app.focus, Panel::Tools);
+    assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
+    fixture.ch('4');
     assert_eq!(fixture.app.current_dot(), Some(DotRow::Palette));
+    fixture.ch('3');
+    assert_eq!(fixture.app.current_preset().as_deref(), Some("more"));
+    fixture.ch('5');
+    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
 }
 
 #[test]
-fn the_filter_narrows_every_area_at_once() {
+fn the_filter_narrows_every_tab_at_once() {
     let mut fixture = Fixture::new();
     fixture.settle();
     fixture.ch('/');
@@ -2299,23 +2343,23 @@ fn the_filter_narrows_every_area_at_once() {
     assert!(!fixture.app.filtering);
 
     // No tool is named zsh, but one brings the package along: it is
-    // listed, held open to the package and the files that match. The
-    // preset holding the package is opened to the match as well.
+    // listed, held open to the files of the package. The preset holding
+    // the package is opened to the match as well.
     assert_eq!(fixture.tool_lines(), ["hello"]);
-    let under: Vec<ToolItem> = fixture
-        .app
-        .tool_items()
-        .into_iter()
-        .filter(|item| item.depth() > 1)
-        .collect();
+    let under = fixture.lines_under_tools();
     assert!(
         matches!(
             under.as_slice(),
             [
-                ToolItem::Package { name, open: true, pinned: true, .. },
+                ToolItem::Group {
+                    part: ToolPart::Files,
+                    open: true,
+                    pinned: true,
+                    ..
+                },
                 ToolItem::File { index: 0, .. },
                 ToolItem::File { index: 1, .. },
-            ] if name == "zsh"
+            ]
         ),
         "{under:?}"
     );
@@ -2326,27 +2370,28 @@ fn the_filter_narrows_every_area_at_once() {
         .map(PresetItem::key)
         .collect();
     assert_eq!(presets, ["base", "base/package/zsh"]);
-    // The package is under its tool, so the Dotfiles section doesn't
-    // list it again.
     let dots: Vec<String> = fixture.app.dot_rows().iter().map(DotRow::key).collect();
-    assert!(!dots.contains(&"package:zsh".to_string()), "{dots:?}");
-    assert!(!dots.iter().any(|key| key.contains("editor")), "{dots:?}");
+    assert!(dots.contains(&"package:zsh".to_string()), "{dots:?}");
+    assert!(fixture.app.var_rows().is_empty());
     assert!(fixture.app.repo_rows().is_empty());
-    // Closed sections open while a filter is on, and the cursor is on the
-    // first match.
-    assert!(fixture.app.section_open(Panel::Presets));
-    assert_eq!(fixture.app.focus, Panel::Tools);
-    assert!(!fixture.app.at_section);
+    // The cursor is on the first match.
+    assert_eq!(fixture.app.tab, Tab::Tools);
     assert_eq!(
         fixture.app.current_tool().map(|row| row.name.as_str()),
         Some("hello")
     );
     let screen = fixture.screen();
     assert!(screen.contains("/ZSH"), "{screen}");
-    assert!(screen.contains("└─ zsh  package"), "{screen}");
+    assert!(screen.contains("└─ ▾ Config files 2"), "{screen}");
 
-    // The filter follows to an area's own tab, which says so when
-    // nothing there matches.
+    // The filter follows to every tab, which says so when nothing there
+    // matches.
+    fixture.ch('5');
+    assert!(
+        fixture
+            .screen()
+            .contains("No variable matches the filter. Esc clears it.")
+    );
     fixture.ch('6');
     assert!(
         fixture
@@ -2358,12 +2403,11 @@ fn the_filter_narrows_every_area_at_once() {
     assert_eq!(fixture.tool_lines(), ["hello"]);
 
     // A variable is found by name, a repo line by its own.
-    fixture.ch('2');
+    fixture.ch('5');
     fixture.ch('/');
     fixture.type_text("editor");
-    let dots: Vec<String> = fixture.app.dot_rows().iter().map(DotRow::key).collect();
-    assert_eq!(dots.len(), 1, "{dots:?}");
-    assert!(matches!(fixture.app.current_dot(), Some(DotRow::Var(name)) if name == "editor"));
+    assert_eq!(fixture.app.var_rows(), ["editor"]);
+    assert_eq!(fixture.app.current_var().as_deref(), Some("editor"));
     fixture.press(KeyCode::Esc);
     assert!(!fixture.app.filtering && fixture.app.filter.is_empty());
     fixture.ch('/');
@@ -2445,6 +2489,16 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
     fixture.press(KeyCode::Down);
     assert!(fixture.screen().contains("abc1234 fix the thing"));
     assert!(matches!(fixture.ch('s'), Effect::Start(JobRequest::Sync)));
+    fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
+
+    // The tab has nothing to filter, so / filters the tools.
+    fixture.ch('/');
+    assert_eq!(fixture.app.tab, Tab::Tools);
+    fixture.ch('h');
+    fixture.ch('e');
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.app.filter.text(), "he");
+    assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
 }
 
 #[test]
@@ -2472,12 +2526,12 @@ fn o_and_the_check_box_choose_the_tab_dfutil_opens_on() {
 
     fixture.click_hit(Hit::StartTab);
     assert!(!fixture.app.starts_on_todo());
-    assert!(fixture.status().contains("Everything tab"));
+    assert!(fixture.status().contains("Tools tab"));
     let text = fixture.host_text();
     assert!(!text.contains("start_tab"), "{text}");
     assert!(text.contains("# keep this comment"), "{text}");
     let session = Session::load(&host, Some(fixture.home.path()), true).unwrap();
-    assert_eq!(App::new(session).tab, Tab::Everything);
+    assert_eq!(App::new(session).tab, Tab::Tools);
 
     // The key belongs to the To do tab alone.
     fixture.ch('2');
@@ -2494,7 +2548,10 @@ fn enter_lists_a_lines_actions_and_never_starts_a_job() {
     assert!(fixture.app.job.is_none());
     let labels = fixture.menu_labels();
     assert_eq!(labels[0], "Deploy");
-    assert_eq!(labels.last().unwrap(), "Show in the Dotfiles tab");
+    assert!(
+        labels.iter().all(|label| !label.contains("tab")),
+        "{labels:?}"
+    );
     let screen = fixture.screen();
     assert!(screen.contains("enter runs, esc closes"), "{screen}");
 
@@ -2514,23 +2571,10 @@ fn enter_lists_a_lines_actions_and_never_starts_a_job() {
     assert!(matches!(fixture.ch('d'), Effect::Start(JobRequest::Deploy)));
     assert!(fixture.app.modal.is_none());
 
-    // The last line of a menu on Everything shows the area's own tab.
     let mut fixture = Fixture::new();
     fixture.settle();
     fixture.select_tool("extra");
     fixture.press(KeyCode::Enter);
-    fixture.press(KeyCode::PageDown);
-    fixture.press(KeyCode::Enter);
-    assert_eq!(fixture.app.tab, Tab::Tools);
-    assert_eq!(fixture.app.current_tool().unwrap().name, "extra");
-    // On that tab the menu has no such line.
-    fixture.press(KeyCode::Enter);
-    assert!(
-        fixture
-            .menu_labels()
-            .iter()
-            .all(|label| !label.contains("tab"))
-    );
     // A click on a menu line runs it.
     fixture.click_text("Install on this host");
     match confirm_request(&fixture.app) {
@@ -2543,6 +2587,7 @@ fn enter_lists_a_lines_actions_and_never_starts_a_job() {
 fn a_right_click_lists_the_actions_of_the_line_under_it() {
     let mut fixture = Fixture::new();
     fixture.settle();
+    fixture.ch('4');
     let (column, row) = position_of(&fixture.screen(), "palette  mocha");
     fixture.mouse(MouseEventKind::Down(MouseButton::Right), column, row);
     assert_eq!(fixture.app.current_dot(), Some(DotRow::Palette));
@@ -2558,7 +2603,7 @@ fn a_right_click_lists_the_actions_of_the_line_under_it() {
     assert!(fixture.app.modal.is_none());
 
     // A line that Enter would open or close still gets its menu.
-    fixture.ch('5');
+    fixture.ch('4');
     let (column, row) = position_of(&fixture.screen(), "▸ zsh");
     fixture.mouse(MouseEventKind::Down(MouseButton::Right), column + 2, row);
     assert_eq!(fixture.menu_labels()[0], "Open");
@@ -2632,13 +2677,15 @@ fn the_action_search_finds_and_runs_any_action() {
 }
 
 #[test]
-fn a_section_line_takes_only_its_areas_general_keys() {
+fn a_group_line_takes_only_the_general_keys_of_its_tab() {
     let mut fixture = Fixture::new();
     fixture.settle();
     fixture.select_tool("hello");
     fixture.press(KeyCode::Home);
-    assert!(fixture.app.at_section);
-    assert_eq!(fixture.app.focus, Panel::Tools);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Header { open: true, .. })
+    ));
 
     // Keys meant for a tool don't reach the tool the cursor was last on.
     for key in ['u', 'r', 'x', 'b', 'e'] {
@@ -2647,10 +2694,16 @@ fn a_section_line_takes_only_its_areas_general_keys() {
     }
     fixture.ch(' ');
     assert!(fixture.app.tools.marked.is_empty());
-    assert!(!fixture.app.section_open(Panel::Tools), "space closes it");
+    assert!(
+        matches!(
+            fixture.app.current_item(),
+            Some(ToolItem::Header { open: false, .. })
+        ),
+        "space closes it"
+    );
     fixture.ch(' ');
 
-    // The area's general keys still work there.
+    // The tab's general keys still work there.
     fixture.ch('g');
     assert_eq!(fixture.app.tools.grouping, Grouping::Preset);
     fixture.ch('n');
@@ -2680,9 +2733,11 @@ fn the_tree_scrollbar_moves_the_cursor() {
         "no scrollbar when every line fits"
     );
 
-    // A short terminal doesn't fit the tree.
+    // A short terminal doesn't fit the tree of an opened tool.
     let short = 14;
-    let nodes = fixture.app.nodes();
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    let len = fixture.app.tool_items().len();
     let mouse = |fixture: &mut Fixture, kind: MouseEventKind, column: u16, row: u16| {
         draw(&fixture.app, WIDTH, short);
         fixture.app.handle_mouse(MouseEvent {
@@ -2705,15 +2760,15 @@ fn the_tree_scrollbar_moves_the_cursor() {
         track.x,
         bottom,
     );
-    assert_eq!(fixture.app.tree_cursor(&nodes), nodes.len() - 1);
-    assert!(buffer_text(&draw(&fixture.app, WIDTH, short)).contains("▸ Repos"));
+    assert_eq!(fixture.app.tools.list.cursor, len - 1);
+    assert!(buffer_text(&draw(&fixture.app, WIDTH, short)).contains("Not selected"));
     mouse(
         &mut fixture,
         MouseEventKind::Drag(MouseButton::Left),
         track.x + 9,
         track.y,
     );
-    assert_eq!(fixture.app.tree_cursor(&nodes), 0);
+    assert_eq!(fixture.app.tools.list.cursor, 0);
     mouse(
         &mut fixture,
         MouseEventKind::Up(MouseButton::Left),
@@ -2726,7 +2781,7 @@ fn the_tree_scrollbar_moves_the_cursor() {
         track.x,
         bottom,
     );
-    assert_eq!(fixture.app.tree_cursor(&nodes), 0, "the drag ended");
+    assert_eq!(fixture.app.tools.list.cursor, 0, "the drag ended");
 }
 
 #[test]
@@ -2760,7 +2815,6 @@ fn arrow_buttons_work_while_the_detail_pane_has_the_keys() {
 fn a_filter_pins_open_what_holds_a_match_and_changes_nothing_under_it() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    assert!(!fixture.app.sections[Panel::Presets.index()]);
     fixture.ch('/');
     fixture.type_text("extra");
     fixture.press(KeyCode::Enter);
@@ -2771,29 +2825,24 @@ fn a_filter_pins_open_what_holds_a_match_and_changes_nothing_under_it() {
         "{items:?}"
     );
     assert_eq!(items.len(), 2, "{items:?}");
-    fixture.app.focus = Panel::Presets;
-    fixture.app.at_section = false;
+    fixture.area(Panel::Presets);
     fixture.app.presets.list.cursor = 0;
     assert!(!fixture.screen().contains("Close"));
-    // Left has nothing to close, so it climbs to the section line.
     fixture.press(KeyCode::Left);
-    assert!(fixture.app.at_section);
     assert!(fixture.app.presets.open.is_empty());
-    // A section stays open under a filter, whatever is pressed on it.
-    fixture.press(KeyCode::Left);
-    fixture.ch(' ');
-    fixture.click_hit(Hit::Section(Panel::Presets));
-    assert!(fixture.app.section_open(Panel::Presets));
-    assert!(!fixture.screen().contains("Close"));
+    assert_eq!(fixture.app.preset_items().len(), 2);
+    // Clearing the filter leaves the line under the cursor as it was shown.
     fixture.press(KeyCode::Esc);
-    assert!(!fixture.app.sections[Panel::Presets.index()]);
+    assert!(fixture.app.presets.open.contains("more"));
+    fixture.press(KeyCode::Left);
+    assert!(fixture.app.presets.open.is_empty());
 
     // A preset found by its own name opens and closes as usual.
     fixture.ch('/');
     fixture.type_text("more");
     fixture.press(KeyCode::Enter);
     assert_eq!(fixture.app.preset_items().len(), 1);
-    assert_eq!(fixture.app.focus, Panel::Presets);
+    assert_eq!(fixture.app.tab, Tab::Presets);
     fixture.press(KeyCode::Right);
     assert_eq!(fixture.app.preset_items().len(), 3);
     fixture.press(KeyCode::Left);
@@ -2838,9 +2887,7 @@ fn clearing_the_filter_keeps_the_cursor_on_the_line_it_found() {
         .tool_items()
         .iter()
         .position(|item| matches!(item, ToolItem::File { .. }))
-        .expect("the filter opens the tool and its package to the file");
-    fixture.app.focus = Panel::Tools;
-    fixture.app.at_section = false;
+        .expect("the filter opens the tool and its files to the match");
     fixture.app.tools.list.cursor = file;
     assert!(!fixture.app.tools.is_open(&ToolItem::tool_key("hello")));
     fixture.press(KeyCode::Esc);
@@ -2850,14 +2897,9 @@ fn clearing_the_filter_keeps_the_cursor_on_the_line_it_found() {
         Some(ToolItem::File { package, index: 1, .. }) if package == "zsh"
     ));
 
-    // The same in the Dotfiles area, on its own tab. The cursor followed
-    // the file there, which opened its package: close it again.
-    fixture.ch('5');
-    assert!(matches!(
-        fixture.app.current_dot(),
-        Some(DotRow::File { package, index: 1 }) if package == "zsh"
-    ));
-    fixture.app.dotfiles.open.clear();
+    // The same on the Dotfiles tab, where the package is closed.
+    fixture.ch('4');
+    assert!(fixture.app.dotfiles.open.is_empty());
     fixture.ch('/');
     fixture.type_text("zshrc");
     fixture.press(KeyCode::Enter);
@@ -2873,15 +2915,13 @@ fn clearing_the_filter_keeps_the_cursor_on_the_line_it_found() {
     assert!(
         matches!(fixture.app.current_dot(), Some(DotRow::File { package, .. }) if package == "zsh")
     );
-    fixture.ch('2');
 
-    // A line in a closed section, here the last of the repos.
-    assert!(!fixture.app.sections[Panel::Repos.index()]);
+    // A line found while typing, here the last of the repos.
+    fixture.ch('6');
     fixture.ch('/');
     fixture.type_text("sched");
     fixture.press(KeyCode::Esc);
-    assert_eq!(fixture.app.focus, Panel::Repos);
-    assert!(!fixture.app.at_section);
+    assert_eq!(fixture.app.tab, Tab::Repos);
     let rows = fixture.app.repo_rows();
     assert!(rows.len() > 1);
     assert_eq!(rows[fixture.app.repos.list.cursor], RepoRow::Schedule);
@@ -2974,19 +3014,28 @@ fn a_file_line_splits_the_detail_pane_for_a_preview() {
     );
     assert!(screen.contains("2 plain line"), "{screen}");
 
-    // A file under a tool gets the same preview. The Everything tab
-    // lists the package there, and the cursor follows the file.
-    fixture.ch('2');
-    assert_eq!(fixture.app.focus, Panel::Tools);
+    // A file under a tool gets the same detail and preview.
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::File { .. })
+        Some(ToolItem::File { index: 0, .. })
     ));
     let screen = fixture.screen();
+    assert!(screen.contains("╭ ~/.config/zsh/theme.zsh"), "{screen}");
+    assert!(screen.contains("e Edit"), "{screen}");
     assert!(screen.contains("Preview"), "{screen}");
     assert!(screen.contains("1 export EDITOR={{ editor }}"), "{screen}");
 
-    // Nothing else is previewed: not a tool, a section line, or the To do tab.
+    // v flips a template there as it does on the Dotfiles tab.
+    fixture.ch('v');
+    assert!(fixture.screen().contains("1 export EDITOR=nvim"));
+    fixture.ch('v');
+    assert!(fixture.screen().contains("1 export EDITOR={{ editor }}"));
+
+    // Nothing else is previewed: not a tool, a group line, or the To do tab.
     fixture.select_tool("hello");
     assert!(!fixture.screen().contains("Preview"));
     fixture.select_package_file(1);
@@ -3279,141 +3328,130 @@ fn dot_keys(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn everything_lists_a_package_under_its_tool_and_not_in_dotfiles() {
+fn a_package_no_tool_names_is_listed_under_other_dotfiles() {
+    let other = "Other dotfiles".to_string();
     let mut fixture = Fixture::new();
-    // Until a version lookup lists the tools, no tool line holds the
-    // package, so the Dotfiles section still does.
+    // Until a version lookup lists the tools, the tree holds nothing.
     assert!(fixture.app.tools.plan.is_none());
-    assert!(dot_keys(&fixture.app).contains(&"package:zsh".to_string()));
-
+    assert!(fixture.app.tool_items().is_empty());
     fixture.settle();
-    let dots = dot_keys(&fixture.app);
-    assert!(!dots.contains(&"package:zsh".to_string()), "{dots:?}");
-    // The rest of the section is as it was.
+    // Every package here is named by a tool, so the group is absent.
+    assert!(!fixture.header_labels().contains(&other));
+    // The Dotfiles tab lists every package, with the rest of its lines.
+    fixture.ch('4');
+    assert!(dot_keys(&fixture.app).contains(&"package:zsh".to_string()));
     let rows = fixture.app.dot_rows();
     assert!(rows.contains(&DotRow::Palette) && rows.contains(&DotRow::Font));
-    assert!(rows.contains(&DotRow::Var("editor".into())));
     assert!(rows.iter().any(|row| matches!(row, DotRow::Change(_))));
 
-    // The package is a line of the tool that brings it along.
-    fixture.select_tool("hello");
-    fixture.press(KeyCode::Right);
-    assert!(fixture.app.tool_items().iter().any(|item| matches!(
-        item,
-        ToolItem::Package { tool, name, .. } if tool == "hello" && name == "zsh"
-    )));
-    fixture.area(Panel::Dotfiles);
-    let screen = fixture.screen();
-    assert_eq!(screen.matches("zsh  package").count(), 1, "{screen}");
-
-    // The Dotfiles tab lists every package.
-    fixture.ch('5');
-    assert!(dot_keys(&fixture.app).contains(&"package:zsh".to_string()));
-
-    // A package no tool brings along keeps its line in the section.
+    // A package made there, with a file in it, is no tool's.
+    fixture.app.editor = Some("true".into());
     fixture.ch('P');
     fixture.type_text("git");
     fixture.press(KeyCode::Enter);
     assert!(fixture.app.modal.is_none(), "{:?}", fixture.app.modal);
-    fixture.ch('2');
-    let dots = dot_keys(&fixture.app);
-    assert!(dots.contains(&"package:git".to_string()), "{dots:?}");
-    assert!(!dots.contains(&"package:zsh".to_string()), "{dots:?}");
-    assert_eq!(fixture.app.focus, Panel::Dotfiles);
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
     assert!(matches!(
         fixture.app.current_dot(),
         Some(DotRow::Package { name, .. }) if name == "git"
     ));
+    fixture.ch('n');
+    fixture.press(KeyCode::Tab);
+    fixture.type_text(".gitconfig");
+    assert!(matches!(fixture.press(KeyCode::Enter), Effect::Edit(_)));
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
+
+    // The tools tree ends with the group, whatever the tools are grouped by.
+    fixture.ch('2');
+    for _ in Grouping::ALL {
+        assert_eq!(fixture.header_labels().last(), Some(&other));
+        fixture.ch('g');
+    }
+    let items = fixture.app.tool_items();
+    let header = items.len() - 2;
+    assert!(
+        matches!(
+            &items[header..],
+            [
+                ToolItem::Header { count: 1, open: true, .. },
+                ToolItem::Package { name, files: 1, open: false, .. },
+            ] if name == "git"
+        ),
+        "{items:?}"
+    );
+    let screen = fixture.screen();
+    assert!(screen.contains("▾ Other dotfiles 1"), "{screen}");
+    assert!(screen.contains("└─ ▸ git  1 file(s)"), "{screen}");
+
+    // The package opens to its file, which is edited from there.
+    fixture.app.tools.list.cursor = header + 1;
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::File { tool: None, package, index: 0 }) if package == "git"
+    ));
+    assert!(fixture.app.current_tool().is_none());
+    let screen = fixture.screen();
+    assert!(screen.contains("└─ .gitconfig"), "{screen}");
+    assert!(screen.contains("╭ ~/.gitconfig"), "{screen}");
+    // The hint bar offers the line's own key and none of a tool's.
+    assert!(
+        screen.contains("enter actions  e edit  g group"),
+        "{screen}"
+    );
+    assert!(matches!(fixture.ch('e'), Effect::Edit(_)));
+    // No tool key reaches a tool from a line of the group.
+    assert!(fixture.app.tool_targets().is_empty());
+    fixture.ch(' ');
+    assert!(fixture.app.tools.marked.is_empty());
+
+    // The filter finds the package by a file's path or by its own name,
+    // and holds it open to the match.
+    for needle in ["gitconf", "git"] {
+        fixture.ch('/');
+        fixture.type_text(needle);
+        fixture.press(KeyCode::Enter);
+        let items = fixture.app.tool_items();
+        assert!(
+            matches!(
+                items.as_slice(),
+                [
+                    ToolItem::Header { .. },
+                    ToolItem::Package { name, open: true, pinned: true, .. },
+                    ToolItem::File { tool: None, index: 0, .. },
+                ] if name == "git"
+            ),
+            "{needle}: {items:?}"
+        );
+        fixture.press(KeyCode::Esc);
+    }
 }
 
 #[test]
-fn the_cursor_follows_a_package_to_its_tool() {
-    let on_package = |app: &App| {
-        app.focus == Panel::Tools
-            && !app.at_section
+fn a_form_shows_what_it_made_on_the_tab_it_was_opened_from() {
+    let on_files = |app: &App| {
+        app.tab == Tab::Tools
             && matches!(
                 app.current_item(),
-                Some(ToolItem::Package { tool, name, open: true, .. })
-                    if tool == "hello" && name == "zsh"
+                Some(ToolItem::Group { tool, part: ToolPart::Files, open: true, .. })
+                    if tool == "hello"
             )
     };
 
-    // From the Dotfiles tab, where the package has its own line.
+    // The file forms, found by search from a file under a tool, offer
+    // that file's package first.
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('5');
-    fixture.select_dot_key("package:zsh");
-    fixture.ch('2');
-    assert!(on_package(&fixture.app));
-    assert!(fixture.app.section_open(Panel::Tools));
-    // And back to its own line, whatever the Dotfiles cursor was left on.
-    fixture.app.dotfiles.list.cursor = 0;
-    fixture.ch('5');
-    assert_eq!(fixture.app.focus, Panel::Dotfiles);
-    assert!(matches!(
-        fixture.app.current_dot(),
-        Some(DotRow::Package { name, .. }) if name == "zsh"
-    ));
-    // A file makes the same round trip.
-    fixture.select_package_file(1);
-    fixture.ch('2');
+    fixture.app.editor = Some("true".into());
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::File { package, index: 1, .. }) if package == "zsh"
+        Some(ToolItem::File { .. })
     ));
-    fixture.app.dotfiles.list.cursor = 0;
-    fixture.ch('5');
-    assert!(matches!(
-        fixture.app.current_dot(),
-        Some(DotRow::File { package, index: 1 }) if package == "zsh"
-    ));
-    // A tool's own line has no line there, so the cursor stays put.
-    fixture.ch('2');
-    fixture.select_tool("extra");
-    let before = fixture.app.current_dot();
-    fixture.ch('5');
-    assert_eq!(fixture.app.current_dot(), before);
-    fixture.select_dot_key("package:zsh");
-    fixture.ch('2');
-    assert!(on_package(&fixture.app));
-
-    // Into a group that was closed.
-    fixture
-        .app
-        .tools
-        .open
-        .insert("status:attention".into(), false);
-    fixture.ch('5');
-    fixture.select_dot_key("package:zsh");
-    fixture.ch('2');
-    assert!(on_package(&fixture.app));
-
-    // A file made in the package from the Everything tab.
-    fixture.app.editor = Some("true".into());
-    fixture.select_dot(DotRow::Palette);
-    fixture.ch('n');
-    fixture.press(KeyCode::Tab);
-    fixture.type_text(".config/zsh/aliases.zsh");
-    assert!(matches!(fixture.press(KeyCode::Enter), Effect::Edit(_)));
-    assert_eq!(fixture.app.tab, Tab::Everything);
-    assert!(on_package(&fixture.app));
-    let screen = fixture.screen();
-    assert!(screen.contains(".config/zsh/aliases.zsh"), "{screen}");
-
-    // The file forms, found by search from the package's line under the
-    // tool, offer that package first, not the Dotfiles cursor's.
-    fixture.ch('5');
-    fixture.ch('P');
-    fixture.type_text("git");
-    fixture.press(KeyCode::Enter);
-    fixture.ch('2');
-    assert!(matches!(
-        fixture.app.current_dot(),
-        Some(DotRow::Package { name, .. }) if name == "git"
-    ));
-    fixture.select_tool("hello");
-    fixture.press(KeyCode::Down);
-    assert!(on_package(&fixture.app));
     for (action, field) in [("dotfiles: new file", 0), ("dotfiles: adopt", 1)] {
         fixture.ch(':');
         fixture.type_text(action);
@@ -3425,23 +3463,68 @@ fn the_cursor_follows_a_package_to_its_tool() {
         fixture.press(KeyCode::Esc);
     }
 
-    // A version lookup that lists the tool while the cursor is on the
-    // package's line in the Dotfiles section.
-    let mut fixture = Fixture::new();
-    fixture.select_dot_key("package:zsh");
-    assert_eq!(fixture.app.tab, Tab::Everything);
-    fixture.settle();
-    assert!(on_package(&fixture.app));
+    // A file made from the Tools tab is shown under its tool, the tool
+    // and its files opened even when both were closed.
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Left);
+    fixture.press(KeyCode::Left);
+    fixture.press(KeyCode::Left);
+    fixture.ch(':');
+    fixture.type_text("dotfiles: new file");
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Tab);
+    fixture.type_text(".config/zsh/aliases.zsh");
+    assert!(matches!(fixture.press(KeyCode::Enter), Effect::Edit(_)));
+    assert!(on_files(&fixture.app));
+    let screen = fixture.screen();
+    assert!(screen.contains("~/.config/zsh/aliases.zsh"), "{screen}");
+    assert!(screen.contains("▾ Config files 3"), "{screen}");
 
-    // The cursor of an area the tree's cursor isn't in stays on its line,
-    // though the package's line above it goes.
-    let mut fixture = Fixture::new();
-    fixture.run(JobRequest::LoadDotfiles);
-    fixture.select_dot(DotRow::Font);
-    fixture.area(Panel::Presets);
-    fixture.settle();
-    assert_eq!(fixture.app.focus, Panel::Presets);
-    assert_eq!(fixture.app.current_dot(), Some(DotRow::Font));
+    // One made from the Dotfiles tab is shown there.
+    fixture.select_dot_key("package:zsh");
+    fixture.ch('n');
+    fixture.press(KeyCode::Tab);
+    fixture.type_text(".zprofile");
+    assert!(matches!(fixture.press(KeyCode::Enter), Effect::Edit(_)));
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
+    assert!(matches!(
+        fixture.app.current_dot(),
+        Some(DotRow::Package { name, open: true, .. }) if name == "zsh"
+    ));
+    assert!(fixture.screen().contains(".zprofile"));
+    // The Tools tab is as it was left.
+    fixture.ch('2');
+    assert!(on_files(&fixture.app));
+
+    // A package made from the Tools tab is shown among the other dotfiles.
+    fixture.ch(':');
+    fixture.type_text("dotfiles: new package");
+    fixture.press(KeyCode::Enter);
+    fixture.type_text("git");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none(), "{:?}", fixture.app.modal);
+    assert_eq!(fixture.app.tab, Tab::Tools);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Package { name, .. }) if name == "git"
+    ));
+
+    // From a line of a tool that is no file, the forms offer the tool's
+    // package: not the first one declared, and not the one the Dotfiles
+    // tab's cursor is on.
+    fixture.select_tool("hello");
+    for action in ["dotfiles: new file", "dotfiles: adopt"] {
+        fixture.ch(':');
+        fixture.type_text(action);
+        fixture.press(KeyCode::Enter);
+        let field = usize::from(action.ends_with("adopt"));
+        match &fixture.app.modal {
+            Some(Modal::Form(form)) => assert_eq!(form.value(field), "zsh", "{action}"),
+            other => panic!("{action} opens a form, not {other:?}"),
+        }
+        fixture.press(KeyCode::Esc);
+    }
 }
 
 #[test]
@@ -3453,19 +3536,19 @@ fn a_filter_finds_a_file_under_its_tool() {
     fixture.press(KeyCode::Enter);
     // The tool is listed for the file, held open to it alone: not the
     // package's other file, and not the tool's binary.
-    let under: Vec<ToolItem> = fixture
-        .app
-        .tool_items()
-        .into_iter()
-        .filter(|item| item.depth() > 1)
-        .collect();
+    let under = fixture.lines_under_tools();
     assert!(
         matches!(
             under.as_slice(),
             [
-                ToolItem::Package { name, open: true, pinned: true, .. },
+                ToolItem::Group {
+                    part: ToolPart::Files,
+                    open: true,
+                    pinned: true,
+                    ..
+                },
                 ToolItem::File { index: 1, .. },
-            ] if name == "zsh"
+            ]
         ),
         "{under:?}"
     );
@@ -3478,28 +3561,20 @@ fn a_filter_finds_a_file_under_its_tool() {
     fixture.press(KeyCode::Left);
     fixture.press(KeyCode::Down);
     fixture.press(KeyCode::Left);
-    assert_eq!(
-        fixture
-            .app
-            .tool_items()
-            .iter()
-            .filter(|item| item.depth() > 1)
-            .count(),
-        2
-    );
+    assert_eq!(fixture.lines_under_tools().len(), 2);
     let open = &fixture.app.tools.open;
     assert!(!open.contains_key(&ToolItem::tool_key("hello")), "{open:?}");
     assert!(
-        !open.contains_key(&ToolItem::package_key("hello", "zsh")),
+        !open.contains_key(&ToolItem::group_key("hello", ToolPart::Files)),
         "{open:?}"
     );
 
-    // Nor does Enter or its menu offer to: the cursor stays on the package.
+    // Nor does Enter or its menu offer to: the cursor stays on the group.
     fixture.select_tool("hello");
     fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { pinned: true, .. })
+        Some(ToolItem::Group { pinned: true, .. })
     ));
     fixture.press(KeyCode::Enter);
     let labels = fixture.menu_labels();
@@ -3510,12 +3585,8 @@ fn a_filter_finds_a_file_under_its_tool() {
     fixture.press(KeyCode::Esc);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { pinned: true, .. })
+        Some(ToolItem::Group { pinned: true, .. })
     ));
-
-    // The same on the Tools tab.
-    fixture.ch('3');
-    assert_eq!(fixture.tool_lines(), ["hello"]);
 
     // A filter that names the tool leaves it closed, as it was.
     fixture.select_tool("hello");
@@ -3524,13 +3595,115 @@ fn a_filter_finds_a_file_under_its_tool() {
     fixture.type_text("hell");
     fixture.press(KeyCode::Enter);
     assert_eq!(fixture.tool_lines(), ["hello"]);
+    assert!(fixture.lines_under_tools().is_empty());
+}
+
+#[test]
+fn a_required_tool_is_listed_and_leads_to_its_line() {
+    // `hello` brings two packages, and `extra` requires `hello`.
+    let config = REPO
+        .replace("zsh = {}", "zsh = {}\ngit = {}")
+        .replace("packages = [\"zsh\"]", "packages = [\"zsh\", \"git\"]")
+        .replace("[tools.extra]", "[tools.extra]\nrequires = [\"hello\"]");
+    let mut fixture = Fixture::with_config(&config, &[("git/.gitconfig", "[user]\n")]);
+    fixture.settle();
+
+    // A tool that brings several packages says which each file is from.
+    fixture.select_tool("hello");
+    fixture.press(KeyCode::Right);
+    let screen = fixture.screen();
+    assert!(screen.contains("▾ Config files 3"), "{screen}");
+    assert!(screen.contains("~/.zshrc  zsh"), "{screen}");
     assert!(
-        fixture
-            .app
-            .tool_items()
-            .iter()
-            .all(|item| item.depth() <= 1)
+        screen.contains("~/.config/zsh/theme.zsh  zsh  template"),
+        "{screen}"
     );
+    assert!(screen.contains("~/.gitconfig  git"), "{screen}");
+    assert!(!screen.contains("Other dotfiles"), "{screen}");
+    fixture.press(KeyCode::Left);
+
+    // `extra` opens to the tool it requires, with that tool's status.
+    fixture.select_tool("extra");
+    fixture.press(KeyCode::Right);
+    let under = fixture.lines_under_tools();
+    assert!(
+        matches!(
+            under.as_slice(),
+            [
+                ToolItem::Group { part: ToolPart::Requires, count: 1, open: true, .. },
+                ToolItem::Requires { tool, name },
+            ] if tool == "extra" && name == "hello"
+        ),
+        "{under:?}"
+    );
+    let screen = fixture.screen();
+    assert!(screen.contains("└─ ▾ Requires 1"), "{screen}");
+    assert!(screen.contains("└─ + hello"), "{screen}");
+
+    // The line describes the tool it is under, and is never marked.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Requires { .. })
+    ));
+    assert_eq!(fixture.app.current_tool().unwrap().name, "extra");
+    let screen = fixture.screen();
+    assert!(screen.contains("╭ extra"), "{screen}");
+    assert!(screen.contains("→ Go to hello"), "{screen}");
+    assert!(screen.contains("→ go to tool  u update"), "{screen}");
+    let requires = fixture.app.tools.list.cursor;
+
+    // Right, Enter, and a double click each go to the required tool's
+    // line, opening the group that holds it.
+    let on_hello = |app: &App| {
+        matches!(app.current_item(), Some(ToolItem::Tool(_)))
+            && app.current_tool().unwrap().name == "hello"
+            && !app.detail_focus
+            && app.modal.is_none()
+    };
+    fixture.press(KeyCode::Right);
+    assert!(on_hello(&fixture.app));
+    fixture.app.tools.list.cursor = requires;
+    fixture.press(KeyCode::Enter);
+    assert!(on_hello(&fixture.app));
+    fixture.app.tools.list.cursor = requires;
+    let (column, row) = position_of(&fixture.screen(), "└─ + hello");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 4, row);
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 4, row);
+    assert!(on_hello(&fixture.app));
+
+    fixture
+        .app
+        .tools
+        .open
+        .insert("status:attention".into(), false);
+    assert!(!fixture.tool_lines().contains(&"hello".to_string()));
+    let requires = fixture
+        .app
+        .tool_items()
+        .iter()
+        .position(|item| matches!(item, ToolItem::Requires { .. }))
+        .unwrap();
+    fixture.app.tools.list.cursor = requires;
+    fixture.press(KeyCode::Right);
+    assert!(on_hello(&fixture.app));
+
+    // A filter that hides the required tool is dropped to show it.
+    fixture.ch('/');
+    fixture.type_text("extra");
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.tool_lines(), ["extra"]);
+    let requires = fixture
+        .app
+        .tool_items()
+        .iter()
+        .position(|item| matches!(item, ToolItem::Requires { .. }))
+        .expect("the tool is still open");
+    fixture.app.tools.list.cursor = requires;
+    fixture.press(KeyCode::Right);
+    assert!(fixture.app.filter.is_empty());
+    assert!(on_hello(&fixture.app));
 }
 
 // ----- release notes ----------------------------------------------------------
@@ -3647,7 +3820,7 @@ fn a_tool_with_an_update_waiting_shows_its_release_notes() {
     fixture.press(KeyCode::Down);
     assert!(matches!(
         fixture.app.current_item(),
-        Some(ToolItem::Package { .. })
+        Some(ToolItem::Group { .. })
     ));
     assert!(!fixture.screen().contains("Release notes"));
     fixture.area(Panel::Presets);

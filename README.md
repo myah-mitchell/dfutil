@@ -84,27 +84,42 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 
 ## Terminal UI
 
-`dfutil` with no arguments opens the terminal UI. A row of tabs runs under the top bar. The left side holds a tree of the lines the selected tab shows, and a detail pane beside it describes the line under the cursor, with buttons for the actions that apply to it. In a terminal narrower than 90 columns, the detail pane moves under the tree. A job strip above the hint bar shows the running action or the last result, and actions run one at a time.
+`dfutil` with no arguments opens the terminal UI. The top line holds the program's name and a row of tabs, with the active palette and the help key at its right end when there is room. The left side holds a tree of the lines the selected tab shows, and a detail pane beside it describes the line under the cursor, with buttons for the actions that apply to it. In a terminal narrower than 90 columns, the detail pane moves under the tree. A job strip above the hint bar shows the running action or the last result, and actions run one at a time.
 
 | Tab | Shows |
 | --- | --- |
 | To do | What is waiting on this host: tool changes to apply, dotfiles to deploy, files edited in place, and commits the repos haven't pulled |
-| Everything | Tools, Presets, Dotfiles, and Repos as one tree, each area under its own section line |
-| Tools, Presets, Dotfiles, Repos | That area alone |
+| Tools | Every tool, with its config files, its linked binaries, and the tools it requires |
+| Presets | Each preset and what it holds |
+| Dotfiles | Every dotfile package and its files, the changes a deploy would make, the palette, and the font |
+| Variables | The template variables, each with its value on this host |
+| Repos | The content repos, the update schedule, and this host's config |
 
-The UI opens on the Everything tab, with the Tools and Dotfiles sections open. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. The cursor stays on its line when you move between Everything and an area's own tab, and follows a package to wherever the tab you move to lists it.
+The UI opens on the Tools tab. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. Each tab keeps its own cursor, so a tab is as you left it when you come back to it.
 
-Each area is a tree. `Right` opens a line, and `Left` closes it or moves to its parent.
+The lines of a tab form a tree. `Right` opens a line, and `Left` closes it or moves to its parent.
 
-| Area | A line opens to |
+| Tab | A line opens to |
 | --- | --- |
-| Tools | A group's tools, then each tool's dotfile packages, their files, and the tool's linked binaries |
+| Tools | A group's tools, then what each tool holds |
 | Presets | What the preset extends, its tools, and its packages |
 | Dotfiles | Each package's files |
 
-Tools are grouped by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open. A tool lists the packages named in its `packages` key (see the [configuration reference](docs/config.md#tools)).
+### Browse the tools
 
-On the Everything tab, a package that a tool names is listed under that tool only. The Dotfiles section there holds the packages no tool names, along with the pending changes, the palette, the font, and the variables. The Dotfiles tab lists every package.
+Tools are grouped by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open.
+
+A tool opens to as many as three groups. A group with nothing to list is left out.
+
+| Group | Lists |
+| --- | --- |
+| *Config files* | The files of every package named in the tool's `packages` key, each at the path it has under your home directory |
+| *Binaries* | The binaries the tool links |
+| *Requires* | The tools named in the tool's `requires` key, each with its status |
+
+When a tool names more than one package, each file line says which package the file is from. `Enter` or `Right` on a line under *Requires* moves the cursor to that tool. The [configuration reference](docs/config.md#tools) describes both keys.
+
+The tree ends with an *Other dotfiles* group, which holds every package that no tool names. Each package there opens to its files.
 
 ### Act on a line
 
@@ -112,11 +127,11 @@ On the Everything tab, a package that a tool names is listed under that tool onl
 
 Press `:` to search every action by name, whatever the cursor is on. Type to narrow the list, then press `Enter` to run the first match.
 
-Press `/` to filter the tree by name. The filter covers every area: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. A tool is found by the names of its packages and the paths of their files as well as by its own name. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
+Press `/` to filter the tree by name. The filter covers every tab: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. A tool is found by the names of its packages and the paths of their files as well as by its own name. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
 
 ### Preview a file
 
-With the cursor on a package file, in the Dotfiles area or under a tool, the detail pane gives its lower part to a preview of the file: its text with line numbers, highlighted by syntax in your terminal's own colors. Whatever scrolls the detail pane scrolls the preview. When the detail has more lines than its part of the pane, scrolling goes through the rest of the detail first.
+With the cursor on a package file, on the Dotfiles tab or the Tools tab, the detail pane gives its lower part to a preview of the file: its text with line numbers, highlighted by syntax in your terminal's own colors. Whatever scrolls the detail pane scrolls the preview. When the detail has more lines than its part of the pane, scrolling goes through the rest of the detail first.
 
 A template shows its source. Press `v`, or click **Show rendered**, to see the file it renders to on this host, and press it again to go back. Secret variables show as `********` in the rendered file.
 
@@ -132,13 +147,13 @@ A detail pane shorter than 16 rows shows the detail alone.
 
 ### See what is waiting
 
-The To do tab has one line for each kind of work that is waiting, and says so when there is none. `Right` shows the highlighted line in its own tab, with the cursor on the first thing waiting. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
+The To do tab has one line for each kind of work that is waiting, and says so when there is none. `Right` goes to the tab that lists what the highlighted line counts, with the cursor on the first thing waiting. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
 
 To open dfutil on the To do tab from then on, press `o` there or click **Open on this tab**. That sets `start_tab` in `host.toml`, and the same key or click removes it again. See the [configuration reference](docs/config.md#hosttoml).
 
 ### Keys and mouse
 
-Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette in the top bar to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, a file's preview, or an update's release notes, and both scrollbars take a click or a drag. Press `?` for the full key list.
+Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette at the end of the tab row to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, a file's preview, or an update's release notes, and both scrollbars take a click or a drag. Press `?` for the full key list.
 
 `Right` on a line with nothing to open moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the tree. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
 
@@ -155,18 +170,21 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
 | `Space`, `m`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, changes the grouping |
 | `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back |
+| `e` | Tools, on a config file | Opens the file's source in the editor |
+| `Enter`, `Right` | Tools, on a required tool | Moves the cursor to that tool |
 | `n` | Tools | Adds a tool to `dfutil.toml` |
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
 | `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
-| `e`, `n`, `A`, `P` | Dotfiles | Edits a file or a variable, creates a file, adopts a file, creates a package |
+| `e`, `n`, `A`, `P` | Dotfiles | Edits a file, creates a file, adopts a file, creates a package |
+| `e` | Variables | Sets the variable's value on this host |
 | `s`, `R` | Repos | Syncs, checks again |
-| `Right`, `o` | To do | Shows the line in its own tab, chooses whether dfutil opens on To do |
+| `Right`, `o` | To do | Goes to the tab that lists the line's work, chooses whether dfutil opens on To do |
 
-On a section line of the Everything tab, only that area's general keys act (deploy or new tool, say), so a key meant for one line never lands on a line you can't see. `Esc` clears the filter, then the marks, then quits.
+On a group's line in the tools tree, only the keys that need no tool act (new tool or change the grouping, say), so a key meant for a tool never lands on one the cursor isn't on. `Esc` clears the filter, then the marks, then quits.
 
 ### Add and edit dotfiles
 
-The Dotfiles tab lists every package in `dfutil.toml` and whether this host deploys it. The keys below act in the Dotfiles area of either tab. Everything they create goes in the main content repo, uncommitted, for you to review and push.
+The Dotfiles tab lists every package in `dfutil.toml` and whether this host deploys it. The keys below act on that tab. Everything they create goes in the main content repo, uncommitted, for you to review and push.
 
 | Key | Does |
 | --- | --- |
@@ -175,10 +193,18 @@ The Dotfiles tab lists every package in `dfutil.toml` and whether this host depl
 | `n` | Creates an empty file in a package, at the path it should have under your home directory, and opens it in the editor |
 | `A` | Adopts a file: moves it from your home directory into a package, adds the package to this host if needed, and deploys so the original path becomes a link |
 
-Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. Files under a tool in the Tools area open in the editor the same way. The forms for `n` and `A` offer every package, including the ones listed under a tool.
+Adopting refuses anything but a regular file under your home directory, a file already in a content repo, and a path the package already provides. A config file on the Tools tab opens in the editor the same way.
+
+The `:` search runs the other three from any tab. Their forms offer every package, starting on the one the cursor is in or, on a tool's line, on the tool's first package. When the search runs one from the Tools tab, the tools tree opens to where the new package or file is listed.
 
 > [!WARNING]
 > An adopted file is committed and pushed with the rest of the repo. Don't adopt files that hold keys, tokens, or passwords.
+
+### Set a template variable
+
+The Variables tab lists every variable declared under `[vars]`, with its value on this host and where the value comes from: this host's `host.toml`, or the default in `dfutil.toml`. A secret variable's value shows as `********`.
+
+Press `e` to set the value for this host. It is stored in `host.toml`, and a deploy renders the templates with it.
 
 ## Use from ansible
 

@@ -167,15 +167,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
         );
         return;
     }
-    let [top, tabs, body, strip, hints] = Layout::vertical([
-        Constraint::Length(1),
+    let [tabs, body, strip, hints] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(4),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .areas(area);
-    draw_top(frame, top, app);
     draw_tabs(frame, tabs, app);
     let [left, detail] = if body.width >= SIDE_BY_SIDE {
         let left = (body.width * 42 / 100)
@@ -264,69 +262,6 @@ impl<'a> Row<'a> {
     }
 }
 
-fn draw_top(frame: &mut Frame, area: Rect, app: &App) {
-    let workspace = &app.session.workspace;
-    let mut row = Row::new(app, area);
-    row.push(vec![pill("dfutil", ACCENT), Span::raw(" ")], None);
-    let presets = &workspace.host.presets;
-    row.push(
-        vec![
-            Span::styled(" presets ", dim()),
-            Span::raw(if presets.is_empty() {
-                "none".to_string()
-            } else {
-                clean(&presets.join(" "))
-            }),
-            Span::raw("  "),
-        ],
-        Some(Hit::Tab(Tab::Presets)),
-    );
-    if let Some(palette) = workspace.palette_name() {
-        row.push(
-            vec![
-                Span::styled("palette ", dim()),
-                Span::styled(clean(palette), fg(ACCENT)),
-                Span::styled(" ▾", dim()),
-                Span::raw("  "),
-            ],
-            Some(Hit::Palette),
-        );
-    }
-    let platform = &workspace.platform;
-    row.push(
-        vec![
-            Span::styled(
-                format!(
-                    "{} {}{}",
-                    platform.os,
-                    platform.arch,
-                    if platform.wsl { " (WSL)" } else { "" }
-                ),
-                dim(),
-            ),
-            Span::raw("  "),
-        ],
-        None,
-    );
-    let schedule = match &app.repos.schedule {
-        Some(status) if status.installed => format!(
-            "auto-update {}",
-            clean(status.schedule.as_deref().unwrap_or("on"))
-        ),
-        Some(_) => "auto-update off".to_string(),
-        None => String::new(),
-    };
-    if !schedule.is_empty() {
-        let hit = Some(Hit::Tab(Tab::Repos));
-        row.push(vec![Span::styled(schedule, dim()), Span::raw("  ")], hit);
-    }
-    row.push_right(
-        vec![Span::styled("?", accent()), Span::styled(" help ", dim())],
-        Some(Hit::Key(KeyCode::Char('?'))),
-    );
-    row.render(frame);
-}
-
 // ----- tabs -----------------------------------------------------------------
 
 fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
@@ -361,9 +296,19 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
             .map(|tab| width_of(&label(tab, digits)) + gap)
             .sum()
     };
-    let digits = width(true, 1) <= area.width;
+    // The program's name leads the row, in the accent color with no bar
+    // behind it: the bar marks the selected tab alone. In a narrow terminal
+    // the tabs give up their digits to keep it, and it goes before the gaps
+    // close.
+    let name = vec![Span::styled(" dfutil ", accent()), Span::raw(" ")];
+    let named = width(false, 1) + width_of(&name) <= area.width;
+    let taken = if named { width_of(&name) } else { 0 };
+    let digits = width(true, 1) + taken <= area.width;
     let gap = digits || width(false, 1) <= area.width;
     let mut row = Row::new(app, area);
+    if named {
+        row.push(name, None);
+    }
     for tab in Tab::ALL {
         if !row.push(label(tab, digits), Some(Hit::Tab(tab))) {
             break;
@@ -372,6 +317,24 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
             row.push(vec![Span::raw(" ")], None);
         }
     }
+
+    // What room the tabs leave goes to the palette switch and the help key,
+    // flush right. The palette goes first when both don't fit.
+    let help = vec![Span::styled("?", accent()), Span::styled(" help ", dim())];
+    let palette = app.session.workspace.palette_name().map(|name| {
+        vec![
+            Span::styled("palette ", dim()),
+            Span::styled(clean(name), fg(ACCENT)),
+            Span::styled(" ▾  ", dim()),
+        ]
+    });
+    if let Some(palette) = palette
+        && let Some(gap) = row.room().checked_sub(width_of(&palette) + width_of(&help))
+    {
+        row.push(vec![Span::raw(" ".repeat(gap as usize))], None);
+        row.push(palette, Some(Hit::Palette));
+    }
+    row.push_right(help, Some(Hit::Key(KeyCode::Char('?'))));
     row.render(frame);
 }
 
@@ -448,8 +411,7 @@ fn track_of(list: Rect) -> Rect {
     Rect::new(list.right(), list.y, 1, list.height)
 }
 
-/// What an area holds, in a few words: the counts that head its section
-/// line on the Everything tab, and its own tab's frame.
+/// What an area holds, in a few words, for the frame of its tab.
 fn area_summary(app: &App, panel: Panel) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     match panel {
@@ -500,6 +462,23 @@ fn area_summary(app: &App, panel: Panel) -> Vec<Span<'static>> {
                 }
             }
         },
+        Panel::Variables => {
+            let workspace = &app.session.workspace;
+            let vars = &workspace.config.vars;
+            spans.push(Span::styled(format!("{} variable(s)", vars.len()), dim()));
+            let unset = vars
+                .iter()
+                .filter(|(name, definition)| {
+                    !workspace.host.vars.contains_key(*name) && definition.default_value().is_none()
+                })
+                .count();
+            if unset > 0 {
+                spans.push(Span::styled(
+                    format!("  {unset} need a value"),
+                    fg(Color::Yellow),
+                ));
+            }
+        }
         Panel::Repos => match &app.repos.data {
             None => spans.push(Span::styled("checking...", dim())),
             Some(_) => {
@@ -513,11 +492,11 @@ fn area_summary(app: &App, panel: Panel) -> Vec<Span<'static>> {
     spans
 }
 
-/// The row above the tree: how the tools are grouped, on the tabs that
-/// show them, and the filter.
+/// The row above the tree: how the tools are grouped, on their tab, and
+/// the filter.
 fn draw_tree_bar(frame: &mut Frame, area: Rect, app: &App) {
     let mut row = Row::new(app, area);
-    if matches!(app.tab, Tab::Everything | Tab::Tools) {
+    if app.tab == Tab::Tools {
         row.push(vec![Span::styled("group ", dim())], None);
         for grouping in Grouping::ALL {
             let style = if grouping == app.tools.grouping {
@@ -551,7 +530,7 @@ fn draw_tree_bar(frame: &mut Frame, area: Rect, app: &App) {
     row.render(frame);
 }
 
-/// What an area's own tab says in place of a tree with no lines.
+/// What a tab says in place of a tree with no lines.
 fn empty_message(app: &App, panel: Panel) -> Line<'static> {
     if panel == Panel::Tools && app.tools.plan.is_none() {
         return match &app.tools.error {
@@ -564,11 +543,13 @@ fn empty_message(app: &App, panel: Panel) -> Line<'static> {
     }
     let text = match (panel, app.filter.is_empty()) {
         (Panel::Tools, true) => "This config defines no tools. Press n to add one.",
-        (Panel::Tools, false) => "No tool matches the filter. Esc clears it.",
+        (Panel::Tools, false) => "No tool or dotfile matches the filter. Esc clears it.",
         (Panel::Presets, true) => "This config defines no presets.",
         (Panel::Presets, false) => "No preset matches the filter. Esc clears it.",
         (Panel::Dotfiles, true) => "Nothing to show.",
         (Panel::Dotfiles, false) => "No dotfile matches the filter. Esc clears it.",
+        (Panel::Variables, true) => "This config declares no template variables.",
+        (Panel::Variables, false) => "No variable matches the filter. Esc clears it.",
         (Panel::Repos, _) => "No repo matches the filter. Esc clears it.",
     };
     Line::styled(text, dim())
@@ -582,6 +563,7 @@ struct Lists {
     preset_depths: Vec<usize>,
     dots: Vec<DotRow>,
     dot_depths: Vec<usize>,
+    vars: Vec<String>,
     repos: Vec<RepoRow>,
     active: BTreeSet<String>,
 }
@@ -598,6 +580,7 @@ impl Lists {
             tools,
             presets,
             dots,
+            vars: app.var_rows(),
             repos: app.repo_rows(),
             active: app.active_presets(),
         }
@@ -605,11 +588,11 @@ impl Lists {
 }
 
 fn draw_tree(frame: &mut Frame, area: Rect, app: &App) {
-    let extra = match app.tab.panel() {
-        Some(panel) => area_summary(app, panel),
-        None => Vec::new(),
+    // The To do tab draws its own list.
+    let Some(panel) = app.tab.panel() else {
+        return;
     };
-    let block = pane_block(app, app.tab.title(), extra);
+    let block = pane_block(app, app.tab.title(), area_summary(app, panel));
     let inner = block.inner(area);
     app.hits.add(area, Hit::Tree);
     frame.render_widget(block, area);
@@ -621,62 +604,42 @@ fn draw_tree(frame: &mut Frame, area: Rect, app: &App) {
     if list.height == 0 {
         return;
     }
-    let nodes = app.nodes();
-    if let (true, Some(panel)) = (nodes.is_empty(), app.tab.panel()) {
+    let len = app.panel_len(panel);
+    if len == 0 {
         let text = empty_message(app, panel);
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), list);
         return;
     }
     let lists = Lists::new(app);
-    let cursor = app.tree_cursor(&nodes);
-    let range = app
-        .tree
-        .window_at(cursor, list.height as usize, nodes.len());
+    let cursor = app.panel_cursor(panel).min(len - 1);
+    let range = app.tree.window_at(cursor, list.height as usize, len);
     let mut lines = Vec::new();
     for (line, index) in range.enumerate() {
         let row = Rect::new(list.x, list.y + line as u16, list.width, 1);
-        let out = node_line(app, &lists, nodes[index], row);
+        let out = tree_line(app, &lists, panel, index, row);
         lines.push(list_line(app, out, row, index == cursor, !app.detail_focus));
     }
     frame.render_widget(Paragraph::new(lines), list);
-    draw_scrollbar(
-        frame,
-        app,
-        track_of(list),
-        Scroll::Tree,
-        nodes.len(),
-        cursor,
-    );
+    draw_scrollbar(frame, app, track_of(list), Scroll::Tree, len, cursor);
 }
 
-/// One line of the tree, drawn on `row`, with the clicks it takes. An
-/// area's lines sit one level in under its section line.
-fn node_line(app: &App, lists: &Lists, node: Node, row: Rect) -> Line<'static> {
-    let (panel, index) = match node {
-        Node::Section(panel) => {
-            app.hits.add(row, Hit::Section(panel));
-            return section_line(app, panel, row.width);
-        }
-        Node::Line(panel, index) => (panel, index),
-    };
-    let indent = if app.tab == Tab::Everything { 2 } else { 0 };
-    let inner = Rect::new(row.x + indent, row.y, row.width.saturating_sub(indent), 1);
-    let mut line = match panel {
+/// Line `index` of an area's tree, drawn on `row`, with the clicks it
+/// takes.
+fn tree_line(app: &App, lists: &Lists, panel: Panel, index: usize, row: Rect) -> Line<'static> {
+    match panel {
         Panel::Tools => {
             app.hits.add(row, Hit::ToolItem(index));
-            tool_tree_line(app, lists, index, inner)
+            tool_tree_line(app, lists, index, row)
         }
         Panel::Presets => {
             app.hits.add(row, Hit::Preset(index));
             let item = &lists.presets[index];
             // The arrow and the box of a preset take their own clicks.
-            if matches!(item, PresetItem::Preset { .. }) && inner.width >= 5 {
+            if matches!(item, PresetItem::Preset { .. }) && row.width >= 5 {
                 app.hits
-                    .add(Rect::new(inner.x, row.y, 2, 1), Hit::PresetOpen(index));
-                app.hits.add(
-                    Rect::new(inner.x + 2, row.y, 3, 1),
-                    Hit::PresetToggle(index),
-                );
+                    .add(Rect::new(row.x, row.y, 2, 1), Hit::PresetOpen(index));
+                app.hits
+                    .add(Rect::new(row.x + 2, row.y, 3, 1), Hit::PresetToggle(index));
             }
             let guide = tree_guide(&lists.preset_depths, index);
             preset_line(app, item, guide, &lists.active)
@@ -684,33 +647,17 @@ fn node_line(app: &App, lists: &Lists, node: Node, row: Rect) -> Line<'static> {
         Panel::Dotfiles => {
             app.hits.add(row, Hit::DotRow(index));
             let guide = tree_guide(&lists.dot_depths, index);
-            dot_line(app, &lists.dots[index], &guide, inner.width as usize)
+            dot_line(app, &lists.dots[index], &guide, row.width as usize)
+        }
+        Panel::Variables => {
+            app.hits.add(row, Hit::VarRow(index));
+            var_line(app, &lists.vars[index], row.width as usize)
         }
         Panel::Repos => {
             app.hits.add(row, Hit::RepoRow(index));
             repo_line(app, &lists.repos[index])
         }
-    };
-    line.spans.insert(0, Span::raw(" ".repeat(indent as usize)));
-    line
-}
-
-/// An area's line on the Everything tab: its name, with its summary at the
-/// right edge.
-fn section_line(app: &App, panel: Panel, width: u16) -> Line<'static> {
-    let open = app.section_open(panel);
-    let mut spans = vec![
-        Span::styled(if open { "▾ " } else { "▸ " }, fg(ACCENT)),
-        Span::styled(panel.title(), bold()),
-    ];
-    let summary = area_summary(app, panel);
-    // Keep a column free at the right for the scrollbar's neighbor.
-    let used = width_of(&spans) + width_of(&summary) + 1;
-    if !summary.is_empty() && used + 2 <= width {
-        spans.push(Span::raw(" ".repeat((width - used) as usize)));
-        spans.extend(summary);
     }
-    Line::from(spans)
 }
 
 /// A line of the tools tree, drawn on `row`.
@@ -753,24 +700,68 @@ fn tool_tree_line(app: &App, lists: &Lists, index: usize, row: Rect) -> Line<'st
                 .add(Rect::new(mark, row.y, 3, 1), Hit::ToolMark(index));
             tool_line(tool, state.marked.contains(&tool.name), open, &guide, width)
         }
+        ToolItem::Group {
+            part, count, open, ..
+        } => Line::from(vec![
+            Span::styled(guide, dim()),
+            Span::styled(if *open { "▾ " } else { "▸ " }, fg(ACCENT)),
+            Span::raw(part.label()),
+            Span::styled(format!(" {count}"), dim()),
+        ]),
         ToolItem::Package {
             name, files, open, ..
         } => Line::from(vec![
             Span::styled(guide, dim()),
             Span::styled(if *open { "▾ " } else { "▸ " }, fg(ACCENT)),
             Span::raw(clean(name)),
-            Span::styled(format!("  package, {files} file(s)"), dim()),
+            Span::styled(format!("  {files} file(s)"), dim()),
         ]),
         ToolItem::File {
+            tool: None,
             package,
             index: file,
-            ..
         } => file_line(&app.package_files[package][*file], &guide, width),
-        ToolItem::Binary { name, .. } => Line::from(vec![
-            Span::styled(guide, dim()),
-            Span::raw(clean(name)),
-            Span::styled("  binary", dim()),
-        ]),
+        // No package line sits over a tool's files, so each is named by
+        // where it goes, and by its package when the tool brings several.
+        ToolItem::File {
+            tool: Some(tool),
+            package,
+            index: file,
+        } => {
+            let workspace = &app.session.workspace;
+            let entry = &app.package_files[package][*file];
+            let several = workspace
+                .config
+                .tools
+                .get(tool)
+                .is_some_and(|tool| tool.packages.len() > 1);
+            let mut note = String::new();
+            if several {
+                note.push_str(&format!("  {}", clean(package)));
+            }
+            if entry.template {
+                note.push_str("  template");
+            }
+            let path = tilde(&workspace.paths.home, &entry.target);
+            path_line(&path, &note, &guide, width)
+        }
+        ToolItem::Binary { name, .. } => {
+            Line::from(vec![Span::styled(guide, dim()), Span::raw(clean(name))])
+        }
+        ToolItem::Requires { name, .. } => {
+            let (glyph, style) = match state.row(name) {
+                Some(row) => {
+                    let status = Status::of(row);
+                    (status.glyph(), status_style(status))
+                }
+                None => ("?", dim()),
+            };
+            Line::from(vec![
+                Span::styled(guide, dim()),
+                Span::styled(glyph, style),
+                Span::raw(format!(" {}", clean(name))),
+            ])
+        }
     }
 }
 
@@ -863,11 +854,16 @@ fn version_text(row: &ToolRow, status: Status) -> String {
 /// note when it is a template.
 fn file_line(entry: &Entry, guide: &str, width: usize) -> Line<'static> {
     let note = if entry.template { "  template" } else { "" };
-    let room = width.saturating_sub(guide.chars().count() + note.len());
+    path_line(&entry.relative.display().to_string(), note, guide, width)
+}
+
+/// A line that names a file by `path`, with a dim `note` after it.
+fn path_line(path: &str, note: &str, guide: &str, width: usize) -> Line<'static> {
+    let room = width.saturating_sub(guide.chars().count() + note.chars().count());
     Line::from(vec![
         Span::styled(guide.to_string(), dim()),
-        Span::raw(fit(&clean(&entry.relative.display().to_string()), room)),
-        Span::styled(note, dim()),
+        Span::raw(fit(&clean(path), room)),
+        Span::styled(note.to_string(), dim()),
     ])
 }
 
@@ -1067,24 +1063,29 @@ fn dot_line(app: &App, row: &DotRow, guide: &str, width: usize) -> Line<'static>
                 fg(ACCENT),
             ),
         ]),
-        DotRow::Var(name) => {
-            let definition = &workspace.config.vars[name];
-            let (value, source) = var_display(definition, workspace.host.vars.get(name));
-            Line::from(vec![
-                Span::styled("$ ", dim()),
-                Span::raw(format!("{name} = ")),
-                Span::raw(fit(&value, width.saturating_sub(name.len() + 20))),
-                Span::styled(
-                    format!("  {source}"),
-                    if source == "needs a value" {
-                        fg(Color::Yellow)
-                    } else {
-                        dim()
-                    },
-                ),
-            ])
-        }
     }
+}
+
+/// A template variable's line: its name, its value (a secret's stays
+/// hidden), and where the value comes from.
+fn var_line(app: &App, name: &str, width: usize) -> Line<'static> {
+    let workspace = &app.session.workspace;
+    let definition = &workspace.config.vars[name];
+    let (value, source) = var_display(definition, workspace.host.vars.get(name));
+    let name = clean(name);
+    Line::from(vec![
+        Span::styled("$ ", dim()),
+        Span::raw(format!("{name} = ")),
+        Span::raw(fit(&value, width.saturating_sub(name.chars().count() + 20))),
+        Span::styled(
+            format!("  {source}"),
+            if source == "needs a value" {
+                fg(Color::Yellow)
+            } else {
+                dim()
+            },
+        ),
+    ])
 }
 
 /// Draws a list's rows with its cursor, registering a hit per row.
@@ -1263,13 +1264,12 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let width = area.width.saturating_sub(4) as usize;
     let detail = if app.tab == Tab::Todo {
         todo_detail(app, width)
-    } else if app.at_section {
-        section_detail(app, app.focus, width)
     } else {
         match app.focus {
             Panel::Tools => tools_detail(app, width),
             Panel::Presets => preset_detail(app, width),
             Panel::Dotfiles => dotfiles_detail(app, width),
+            Panel::Variables => variables_detail(app, width),
             Panel::Repos => repos_detail(app, width),
         }
     };
@@ -1492,7 +1492,7 @@ fn button_spans(button: &Button) -> Vec<Span<'static>> {
     };
     vec![
         Span::styled(format!(" {} ", button.keys), key_style),
-        Span::styled(format!("{} ", button.label), style),
+        Span::styled(format!("{} ", clean(&button.label)), style),
     ]
 }
 
@@ -1580,39 +1580,6 @@ fn todo_detail(app: &App, width: usize) -> Detail {
     }
 }
 
-/// What an area is, for its section line on the Everything tab.
-fn section_detail(app: &App, panel: Panel, width: usize) -> Detail {
-    let mut detail = Detail::new(panel.title());
-    let about = match panel {
-        Panel::Tools => {
-            "Every tool this config defines, with what installing or updating it would do on this host."
-        }
-        Panel::Presets => {
-            "Named sets of tools and packages. A preset that is on brings what it holds to this host."
-        }
-        Panel::Dotfiles => {
-            "The packages of files deployed into your home directory, and the palette, font, and variables they are rendered with. A package that a tool brings along is listed under that tool."
-        }
-        Panel::Repos => "The repos this host reads its config from, and the update schedule.",
-    };
-    detail.prose(about, width, Style::default());
-    detail.blank();
-    let summary = area_summary(app, panel);
-    if !summary.is_empty() {
-        detail.lines.push(Line::from(summary));
-        detail.blank();
-    }
-    detail.prose(
-        &format!(
-            "Enter or a click opens and closes this section. The {} tab shows it alone.",
-            panel.title()
-        ),
-        width,
-        dim(),
-    );
-    detail
-}
-
 fn tools_detail(app: &App, width: usize) -> Detail {
     let state = &app.tools;
     if state.plan.is_none() {
@@ -1638,6 +1605,7 @@ fn tools_detail(app: &App, width: usize) -> Detail {
             detail
         }
         Some(ToolItem::Header {
+            key,
             label,
             count,
             attention,
@@ -1650,23 +1618,43 @@ fn tools_detail(app: &App, width: usize) -> Detail {
                 Some(false) => detail = detail.pill("off here", Color::Gray),
                 None => {}
             }
-            detail.field("Tools", count.to_string(), width, Style::default());
+            let holds = if key == ToolItem::OTHER_DOTFILES {
+                "Packages"
+            } else {
+                "Tools"
+            };
+            detail.field(holds, count.to_string(), width, Style::default());
             if attention > 0 {
                 detail.field("To apply", attention.to_string(), width, fg(Color::Yellow));
             }
             detail.blank();
             let items = app.tool_items();
             let start = (app.tools.list.cursor + 1).min(items.len());
-            let members: Vec<usize> = items[start..]
-                .iter()
-                .take_while(|item| item.depth() > 0)
+            let under = || items[start..].iter().take_while(|item| item.depth() > 0);
+            let members: Vec<usize> = under()
                 .filter_map(|item| match item {
                     ToolItem::Tool(index) => Some(*index),
                     _ => None,
                 })
                 .collect();
-            if members.is_empty() {
+            if key == ToolItem::OTHER_DOTFILES {
+                detail.prose(
+                    "The packages of files that no tool brings with it. The Dotfiles tab lists every package, and adds files to one.",
+                    width,
+                    dim(),
+                );
+                detail.blank();
+            }
+            if under().next().is_none() {
                 detail.prose("Enter or a click opens the group.", width, dim());
+            }
+            for item in under() {
+                if let ToolItem::Package { name, files, .. } = item {
+                    detail.lines.push(Line::from(vec![
+                        Span::raw(format!("{:<20} ", fit(&clean(name), 20))),
+                        Span::styled(format!("{files} file(s)"), dim()),
+                    ]));
+                }
             }
             for index in members {
                 let row = &state.rows()[index];
@@ -1679,7 +1667,17 @@ fn tools_detail(app: &App, width: usize) -> Detail {
             }
             detail
         }
-        // A line under a tool describes its tool.
+        Some(ToolItem::Package { name, .. }) => package_detail(
+            app,
+            &name,
+            "Each file is linked into your home directory at the same path it has in the package. The Dotfiles tab adds files to it.",
+            width,
+        ),
+        Some(ToolItem::File { package, index, .. }) => match app.package_file(&package, index) {
+            Some(entry) => file_detail(app, entry, width),
+            None => Detail::new("Tools"),
+        },
+        // Any other line under a tool describes its tool.
         Some(_) => match app.current_tool() {
             Some(row) => tool_detail(app, row, width),
             None => Detail::new("Tools"),
@@ -1863,15 +1861,60 @@ fn file_detail(app: &App, entry: &Entry, width: usize) -> Detail {
         Style::default(),
     );
     detail.blank();
+    // Only the Dotfiles tab has a key for a deploy.
+    let deploy = if app.focus == Panel::Dotfiles {
+        "a deploy (d)"
+    } else {
+        "a deploy, from the Dotfiles tab,"
+    };
+    let edit = format!(
+        "e or Enter opens the source in your editor. The link in your home directory points at it, so a saved edit is live at once; a template needs {deploy} to render again."
+    );
     detail.prose(
         if app.editor.is_some() {
-            "e or Enter opens the source in your editor. The link in your home directory points at it, so a saved edit is live at once; a template needs a deploy (d) to render again."
+            &edit
         } else {
             "Set $VISUAL or $EDITOR to open the source from here."
         },
         width,
         dim(),
     );
+    detail
+}
+
+/// A package of dotfiles: whether this host deploys it, the tools that
+/// bring it, `about` its files, and the files.
+fn package_detail(app: &App, name: &str, about: &str, width: usize) -> Detail {
+    let workspace = &app.session.workspace;
+    let mut detail = Detail::new(format!("Package {name}"));
+    detail = if app.session.selection.packages.contains(name) {
+        detail.pill("deployed here", Color::Green)
+    } else {
+        detail.pill("not deployed here", Color::Yellow)
+    };
+    let definition = &workspace.config.packages[name];
+    if let Some(description) = &definition.description {
+        detail.prose(description, width, Style::default());
+        detail.blank();
+    }
+    let tools: Vec<&str> = workspace
+        .config
+        .tools
+        .iter()
+        .filter(|(_, tool)| tool.packages.iter().any(|package| package == name))
+        .map(|(tool, _)| tool.as_str())
+        .collect();
+    if !tools.is_empty() {
+        detail.field("Tools", tools.join(", "), width, Style::default());
+    }
+    detail.prose(about, width, dim());
+    detail.blank();
+    for entry in app.package_files.get(name).into_iter().flatten() {
+        detail.lines.push(Line::raw(fit(
+            &clean(&entry.relative.display().to_string()),
+            width,
+        )));
+    }
     detail
 }
 
@@ -1883,42 +1926,12 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
         return Detail::new("Dotfiles");
     };
     match row {
-        DotRow::Package { name, deployed, .. } => {
-            let mut detail = Detail::new(format!("Package {name}"));
-            detail = if deployed {
-                detail.pill("deployed here", Color::Green)
-            } else {
-                detail.pill("not deployed here", Color::Yellow)
-            };
-            let definition = &workspace.config.packages[&name];
-            if let Some(description) = &definition.description {
-                detail.prose(description, width, Style::default());
-                detail.blank();
-            }
-            let tools: Vec<&str> = workspace
-                .config
-                .tools
-                .iter()
-                .filter(|(_, tool)| tool.packages.contains(&name))
-                .map(|(tool, _)| tool.as_str())
-                .collect();
-            if !tools.is_empty() {
-                detail.field("Tools", tools.join(", "), width, Style::default());
-            }
-            detail.prose(
-                "Each file is linked into your home directory at the same path it has in the package. n creates a file here, A moves one in from your home directory.",
-                width,
-                dim(),
-            );
-            detail.blank();
-            for entry in app.package_files.get(&name).into_iter().flatten() {
-                detail.lines.push(Line::raw(fit(
-                    &clean(&entry.relative.display().to_string()),
-                    width,
-                )));
-            }
-            detail
-        }
+        DotRow::Package { name, .. } => package_detail(
+            app,
+            &name,
+            "Each file is linked into your home directory at the same path it has in the package. n creates a file here, A moves one in from your home directory.",
+            width,
+        ),
         DotRow::File { package, index } => match app.package_file(&package, index) {
             Some(entry) => file_detail(app, entry, width),
             None => Detail::new("Dotfiles"),
@@ -1999,7 +2012,7 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
                 detail = detail.pill(active.to_string(), ACCENT);
             }
             detail.prose(
-                "One setting recolors every themed dotfile. p, or a click on the palette in the top bar, switches to the next one and redeploys.",
+                "One setting recolors every themed dotfile. p, or a click on the palette in the tab row, switches to the next one and redeploys.",
                 width,
                 dim(),
             );
@@ -2038,39 +2051,52 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
             }
             detail
         }
-        DotRow::Var(name) => {
-            let definition = &workspace.config.vars[&name];
-            let (value, source) = var_display(definition, workspace.host.vars.get(&name));
-            let mut detail = Detail::new(format!("${name}"));
-            detail = if source == "needs a value" {
-                detail.pill("needs a value", Color::Yellow)
-            } else {
-                detail.pill(format!("from {source}"), Color::Gray)
-            };
-            if let Some(description) = definition.description() {
-                detail.prose(description, width, Style::default());
-                detail.blank();
-            }
-            detail.field("Value", value, width, Style::default());
-            if definition.is_secret() {
-                detail.field(
-                    "Secret",
-                    "yes, kept out of the repos",
-                    width,
-                    Style::default(),
-                );
-            } else if let Some(default) = definition.default_value() {
-                detail.field("Default", default.to_string(), width, dim());
-            }
-            detail.blank();
-            detail.prose(
-                "The value is stored in this host's host.toml. e or Enter edits it; deploy afterwards to re-render.",
-                width,
-                dim(),
-            );
-            detail
-        }
     }
+}
+
+/// A template variable: what it is for, its value (a secret's stays
+/// hidden), and where the value comes from.
+fn variables_detail(app: &App, width: usize) -> Detail {
+    let workspace = &app.session.workspace;
+    let Some(name) = app.current_var() else {
+        let mut detail = Detail::new("Variables");
+        detail.prose(
+            "The values the dotfile templates are rendered with. A config declares them under [vars].",
+            width,
+            dim(),
+        );
+        return detail;
+    };
+    let definition = &workspace.config.vars[&name];
+    let (value, source) = var_display(definition, workspace.host.vars.get(&name));
+    let mut detail = Detail::new(format!("${name}"));
+    detail = if source == "needs a value" {
+        detail.pill("needs a value", Color::Yellow)
+    } else {
+        detail.pill(format!("from {source}"), Color::Gray)
+    };
+    if let Some(description) = definition.description() {
+        detail.prose(description, width, Style::default());
+        detail.blank();
+    }
+    detail.field("Value", value, width, Style::default());
+    if definition.is_secret() {
+        detail.field(
+            "Secret",
+            "yes, kept out of the repos",
+            width,
+            Style::default(),
+        );
+    } else if let Some(default) = definition.default_value() {
+        detail.field("Default", default.to_string(), width, dim());
+    }
+    detail.blank();
+    detail.prose(
+        "The value is stored in this host's host.toml. e or Enter edits it; deploy afterwards to re-render.",
+        width,
+        dim(),
+    );
+    detail
 }
 
 fn repos_detail(app: &App, width: usize) -> Detail {
@@ -2476,8 +2502,9 @@ const HELP: &[(&str, &str)] = &[
     ("Tabs", ""),
     ("1-6, Tab, Shift-Tab", "show a tab (or click it)"),
     ("To do", "what is waiting: changes, deploys, edits, commits"),
-    ("Everything", "every area as one tree"),
-    ("the other four", "one area alone"),
+    ("Tools", "each tool with its config files and binaries"),
+    ("Presets, Dotfiles", "sets of tools; every package of files"),
+    ("Variables, Repos", "template values; the config's repos"),
     ("The tree", ""),
     ("j/k, arrows, wheel", "move the cursor"),
     ("PgUp, PgDn, Home, End", "move a page, or to an end"),
@@ -2505,11 +2532,12 @@ const HELP: &[(&str, &str)] = &[
     ("q, Esc", "quit; twice while a job runs"),
     ("Tools", ""),
     ("space", "mark a tool, or open and close a group"),
+    ("right, Enter", "on a required tool, go to its line"),
     ("m", "mark or clear every shown tool"),
     ("g", "group by status, preset, or category"),
     ("u", "install or update the marked or highlighted tools"),
     ("r, b, x", "reinstall, roll back, uninstall"),
-    ("e", "edit a file under a tool"),
+    ("e", "edit a config file"),
     ("n, R", "add a tool, look versions up again"),
     ("Presets", ""),
     ("space", "turn the preset on or off for this host"),
@@ -2518,8 +2546,10 @@ const HELP: &[(&str, &str)] = &[
     ("d, c", "deploy, capture in-place edits"),
     ("p", "switch to the next palette"),
     ("f", "pick a Nerd Font, install it, and redeploy"),
-    ("e", "edit a file in $VISUAL or $EDITOR, or a variable"),
+    ("e", "edit a file in $VISUAL or $EDITOR"),
     ("n, A, P", "new file, adopt a file from home, new package"),
+    ("Variables", ""),
+    ("e", "set the variable's value on this host"),
     ("Repos", ""),
     ("s, R", "sync now, check again"),
     ("To do", ""),
@@ -2550,6 +2580,9 @@ const HELP: &[(&str, &str)] = &[
     ),
     ("a line's own key", "runs it from its menu"),
 ];
+
+/// The keys of a menu, shown in its bottom border.
+const MENU_HINT: &str = " enter runs, esc closes ";
 
 fn draw_help(frame: &mut Frame, area: Rect, app: &App, scroll: usize) {
     let lines: Vec<Line<'static>> = HELP
@@ -2699,8 +2732,10 @@ fn draw_menu(frame: &mut Frame, area: Rect, app: &App, menu: &Menu) {
     } else {
         shown.len()
     };
+    // Wide enough for the hint in the bottom border, corners included.
     let width = (keys + labels + 6)
         .max(clean(&menu.title).chars().count() + 6)
+        .max(MENU_HINT.chars().count() + 2)
         .max(if searching { 44 } else { 0 })
         .min(area.width as usize) as u16;
     // The search leaves some of the screen behind it in view.
@@ -2734,7 +2769,7 @@ fn draw_menu(frame: &mut Frame, area: Rect, app: &App, menu: &Menu) {
             Span::styled(clean(&menu.title), bold()),
             Span::raw(" "),
         ]))
-        .title_bottom(Line::styled(" enter runs, esc closes ", dim()));
+        .title_bottom(Line::styled(MENU_HINT, dim()));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     app.hits.add(rect, Hit::ModalBody);

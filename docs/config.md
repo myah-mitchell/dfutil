@@ -41,7 +41,7 @@ scope = "user"              # or "system"
 build = "prebuilt"          # or "source"
 palette = "latte"
 font = "FiraCode"
-start_tab = "todo"          # or "everything"
+start_tab = "todo"          # or "tools"
 
 [vars]
 git_email = "you@example.com"
@@ -60,7 +60,7 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 | `build` | `source` builds tools that have a `crate` with `cargo install`; `prebuilt` downloads release assets |
 | `palette` | Active palette name |
 | `font` | [Nerd Font](#nerd-fonts) this host uses |
-| `start_tab` | Tab the terminal UI opens on: `everything` (the default) or `todo`. Pressing `o` on the To do tab sets or removes it |
+| `start_tab` | Tab the terminal UI opens on: `tools` (the default) or `todo`. Pressing `o` on the To do tab sets or removes it |
 | `vars` | Template variable values for this host |
 | `sources` | Secondary sources for this host only, in the same form as the repo's `[sources]` |
 

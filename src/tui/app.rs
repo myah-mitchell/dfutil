@@ -203,7 +203,6 @@ fn open_button(open: bool, what: &str) -> Button {
 }
 
 /// The actions of an area that don't depend on the line the cursor is on.
-/// They are the only keys its section line takes.
 pub fn area_commands(panel: Panel) -> Vec<Button> {
     match panel {
         Panel::Tools => vec![
@@ -227,6 +226,7 @@ pub fn area_commands(panel: Panel) -> Vec<Button> {
             button("f", KeyCode::Char('f'), "Pick a font"),
             button("R", KeyCode::Char('R'), "Check again"),
         ],
+        Panel::Variables => Vec::new(),
         Panel::Repos => vec![
             button("s", KeyCode::Char('s'), "Sync now"),
             button("R", KeyCode::Char('R'), "Check again"),
@@ -264,14 +264,10 @@ pub enum Lower<'a> {
 pub struct App {
     pub session: Session,
     pub tab: Tab,
-    /// The area the tree's cursor is in. Its line there is that area's own
-    /// cursor, unless `at_section` is set.
+    /// The area the tab shows as a tree, whose cursor the tree's is. On
+    /// the To do tab, the area of the tab shown before it.
     pub focus: Panel,
-    /// Set while the cursor is on the focused area's section line.
-    pub at_section: bool,
-    /// Which sections of the Everything tab are open, in area order.
-    pub sections: [bool; 4],
-    /// The tree's scroll offset. Its cursor follows from `focus`.
+    /// The tree's scroll offset. Its cursor is the cursor of `focus`.
     pub tree: Scroller,
     /// The To do tab's cursor.
     pub todo: Scroller,
@@ -281,6 +277,8 @@ pub struct App {
     pub tools: ToolsState,
     pub presets: PresetsState,
     pub dotfiles: DotfilesState,
+    /// The Variables tab's cursor.
+    pub variables: Scroller,
     pub repos: ReposState,
     pub modal: Option<Modal>,
     pub log: VecDeque<LogLine>,
@@ -332,16 +330,12 @@ impl App {
     pub fn new(session: Session) -> Self {
         let tab = match session.workspace.host.start_tab {
             Some(StartTab::Todo) => Tab::Todo,
-            Some(StartTab::Everything) | None => Tab::Everything,
+            Some(StartTab::Tools) | None => Tab::Tools,
         };
         let mut app = Self {
             session,
             tab,
             focus: Panel::Tools,
-            at_section: true,
-            // Tools and Dotfiles are where the work is; the other two are
-            // a line each until opened.
-            sections: [true, false, true, false],
             tree: Scroller::default(),
             todo: Scroller::default(),
             filter: Input::default(),
@@ -349,6 +343,7 @@ impl App {
             tools: ToolsState::default(),
             presets: PresetsState::default(),
             dotfiles: DotfilesState::default(),
+            variables: Scroller::default(),
             repos: ReposState::default(),
             modal: None,
             log: VecDeque::new(),
@@ -551,6 +546,7 @@ impl App {
         let tool = self.tool_anchor();
         let preset = self.current_preset_item();
         let dot = self.current_dot();
+        let variable = self.current_var();
         let repo = self.repo_rows().get(self.repos.list.cursor).cloned();
         change(self);
         self.restore_tool_anchor(tool);
@@ -569,6 +565,11 @@ impl App {
             if let Some(index) = same.or(parent) {
                 self.presets.list.cursor = index;
             }
+        }
+        if let Some(name) = variable
+            && let Some(index) = self.var_rows().iter().position(|other| *other == name)
+        {
+            self.variables.cursor = index;
         }
         if let Some(row) = repo
             && let Some(index) = self.repo_rows().iter().position(|other| *other == row)
@@ -598,16 +599,10 @@ impl App {
     }
 
     fn clamp_lists(&mut self) {
-        let lens = (
-            self.tool_items().len(),
-            self.preset_items().len(),
-            self.dot_rows().len(),
-            self.repo_rows().len(),
-        );
-        self.tools.list.clamp(lens.0);
-        self.presets.list.clamp(lens.1);
-        self.dotfiles.list.clamp(lens.2);
-        self.repos.list.clamp(lens.3);
+        for panel in Panel::ALL {
+            let len = self.panel_len(panel);
+            self.panel_list(panel).clamp(len);
+        }
     }
 
     fn apply_output(&mut self, output: JobOutput, label: Option<&str>) {
@@ -791,6 +786,7 @@ impl App {
             &config.presets,
             &self.active_presets(),
             &self.package_files,
+            &self.package_names(),
         )
     }
 
@@ -802,41 +798,47 @@ impl App {
     pub fn current_tool(&self) -> Option<&ToolRow> {
         match self.current_item()? {
             ToolItem::Tool(index) => self.tools.rows().get(index),
-            ToolItem::Header { .. } => None,
-            ToolItem::Package { tool, .. }
-            | ToolItem::File { tool, .. }
-            | ToolItem::Binary { tool, .. } => self.tools.row(&tool),
+            ToolItem::Header { .. }
+            | ToolItem::Package { .. }
+            | ToolItem::File { tool: None, .. } => None,
+            ToolItem::Group { tool, .. }
+            | ToolItem::File {
+                tool: Some(tool), ..
+            }
+            | ToolItem::Binary { tool, .. }
+            | ToolItem::Requires { tool, .. } => self.tools.row(&tool),
         }
     }
 
     /// The open-state key of a line that can be opened or closed, and
-    /// whether it is open. Tools count only when they have packages or
-    /// binaries to show, and groups only without a filter, which holds
-    /// every group open. A tool or package the filter holds open for what
+    /// whether it is open. Tools count only when they have something to
+    /// show under them, and the groups of tools only without a filter,
+    /// which holds every one open. A line the filter holds open for what
     /// it found there doesn't count either.
     fn tool_node(&self, item: &ToolItem) -> Option<(String, bool)> {
         match item {
             ToolItem::Header { .. } if !self.filter.is_empty() => None,
             ToolItem::Header { key, open, .. } => Some((key.clone(), *open)),
-            ToolItem::Package { pinned: true, .. } => None,
-            ToolItem::Package {
-                tool, name, open, ..
-            } => Some((ToolItem::package_key(tool, name), *open)),
+            ToolItem::Group { pinned: true, .. } | ToolItem::Package { pinned: true, .. } => None,
+            ToolItem::Group {
+                tool, part, open, ..
+            } => Some((ToolItem::group_key(tool, *part), *open)),
+            ToolItem::Package { name, open, .. } => Some((ToolItem::package_key(name), *open)),
             ToolItem::Tool(index) => {
                 let (key, open, pinned) = self.tool_state(*index)?;
                 (!pinned).then_some((key, open))
             }
-            ToolItem::File { .. } | ToolItem::Binary { .. } => None,
+            ToolItem::File { .. } | ToolItem::Binary { .. } | ToolItem::Requires { .. } => None,
         }
     }
 
-    /// For the tool on line `index` of the plan, when it has packages or
-    /// binaries to show: its open-state key, whether it is open, and
-    /// whether the filter is what holds it open.
+    /// For the tool on line `index` of the plan, when it has config files,
+    /// binaries, or required tools to show: its open-state key, whether it
+    /// is open, and whether the filter is what holds it open.
     fn tool_state(&self, index: usize) -> Option<(String, bool, bool)> {
         let name = &self.tools.rows().get(index)?.name;
         let tool = self.session.workspace.config.tools.get(name)?;
-        if tool.packages.is_empty() && tool.bins.is_empty() {
+        if tool.packages.is_empty() && tool.bins.is_empty() && tool.requires.is_empty() {
             return None;
         }
         let key = ToolItem::tool_key(name);
@@ -879,8 +881,8 @@ impl App {
     }
 
     /// Puts the Tools cursor on `anchor`, opening the group it is in when
-    /// that group is closed.
-    fn reveal_tool_line(&mut self, anchor: &ToolAnchor) {
+    /// that group is closed. False when the tree has no such line.
+    fn reveal_tool_line(&mut self, anchor: &ToolAnchor) -> bool {
         let closed: Vec<String> = self
             .tool_items()
             .into_iter()
@@ -899,7 +901,7 @@ impl App {
             let items = self.tool_items();
             if let Some(index) = ToolsState::find(&items, self.tools.rows(), anchor) {
                 self.tools.list.cursor = index;
-                return;
+                return true;
             }
             match (key, before) {
                 (Some(key), Some(Some(open))) => self.tools.open.insert(key, open),
@@ -907,13 +909,12 @@ impl App {
                 (None, _) => None,
             };
         }
+        false
     }
 
     fn set_plan(&mut self, plan: Plan, notes: BTreeMap<String, Notes>) {
+        let item = self.current_item();
         let anchor = self.tool_anchor();
-        // The tools a plan lists decide which packages the Everything tab
-        // shows under a tool, so the Dotfiles lines can change with it.
-        let dot = self.current_dot();
         self.tools
             .marked
             .retain(|marked| plan.rows.iter().any(|row| &row.name == marked));
@@ -921,8 +922,18 @@ impl App {
         self.tools.notes = notes;
         *self.notes.borrow_mut() = None;
         self.tools.error = None;
-        self.restore_tool_anchor(anchor);
-        self.restore_dot(dot);
+        self.restore_tool_anchor(anchor.clone());
+        // The tools a plan lists decide where a package's files are: under
+        // a tool, or among the other dotfiles. The cursor follows a package
+        // that moved.
+        let (package, file) = match item {
+            Some(ToolItem::Package { name, .. }) => (name, None),
+            Some(ToolItem::File { package, index, .. }) => (package, Some(index)),
+            _ => return,
+        };
+        if self.tool_anchor() != anchor {
+            self.reveal_package(&package, file);
+        }
     }
 
     pub fn preset_names(&self) -> Vec<String> {
@@ -964,8 +975,8 @@ impl App {
     }
 
     /// The tool whose lines hold `package`: the first tool in the tools
-    /// list that brings it along. `None` until a version lookup has listed
-    /// the tools, so a package is never left without a line.
+    /// list that brings it along. `None` for a package no listed tool
+    /// brings, which has a line of its own among the other dotfiles.
     fn package_tool(&self, package: &str) -> Option<&str> {
         let tools = &self.session.workspace.config.tools;
         self.tools
@@ -979,22 +990,6 @@ impl App {
             .map(|row| row.name.as_str())
     }
 
-    /// The packages the Everything tab lists under a tool and so leaves
-    /// out of its Dotfiles section. The other tabs keep every package in
-    /// the Dotfiles area.
-    fn packages_under_tools(&self) -> BTreeSet<String> {
-        if self.tab != Tab::Everything {
-            return BTreeSet::new();
-        }
-        let tools = &self.session.workspace.config.tools;
-        self.tools
-            .rows()
-            .iter()
-            .filter_map(|row| tools.get(&row.name))
-            .flat_map(|tool| tool.packages.iter().cloned())
-            .collect()
-    }
-
     pub fn dot_rows(&self) -> Vec<DotRow> {
         self.dotfiles.rows(
             DotSources {
@@ -1003,69 +998,56 @@ impl App {
                 deployed: &self.session.selection.packages,
                 files: &self.package_files,
                 has_palettes: !self.session.workspace.palettes.is_empty(),
-                vars: &self.var_names(),
-                under_tools: &self.packages_under_tools(),
             },
             &self.needle(),
         )
     }
 
-    /// Puts the Dotfiles cursor back on `row` after the tab or the tools
-    /// list changed which lines the area has. When the row is a package,
-    /// or a file of one, that the Everything tab lists under a tool, and
-    /// the tree's cursor was on it, the cursor follows it there.
-    fn restore_dot(&mut self, row: Option<DotRow>) {
-        let Some(row) = row else {
-            return;
-        };
-        let (package, file) = match &row {
-            DotRow::Package { name, .. } => (Some(name.clone()), None),
-            DotRow::File { package, index } => (Some(package.clone()), Some(*index)),
-            _ => (None, None),
-        };
-        if let Some(package) = &package
-            && self.tab == Tab::Everything
-            && self.focus == Panel::Dotfiles
-            && !self.at_section
-            && let Some(tool) = self.package_tool(package).map(str::to_string)
-        {
-            self.show_under_tool(&tool, package, file);
-        }
-        // A file whose package is closed leaves the cursor on the package.
-        if let Some(package) = &package {
-            self.select_dot(Some(&format!("package:{package}")));
-        }
-        self.select_dot(Some(&row.key()));
+    /// The template variables the Variables tab lists, by name.
+    pub fn var_rows(&self) -> Vec<String> {
+        let needle = self.needle();
+        let mut names = self.var_names();
+        names.retain(|name| name.to_lowercase().contains(&needle));
+        names
     }
 
-    /// Moves the tree's cursor to a package under `tool`, opened to its
-    /// files, or to one of those files.
-    fn show_under_tool(&mut self, tool: &str, package: &str, file: Option<usize>) {
-        self.focus_line(Panel::Tools);
-        self.tools.open.insert(ToolItem::tool_key(tool), true);
-        self.tools
-            .open
-            .insert(ToolItem::package_key(tool, package), true);
-        let line = match file {
-            Some(index) => format!("{tool}/{package}/{index}"),
-            None => format!("{tool}/{package}"),
+    pub fn current_var(&self) -> Option<String> {
+        self.var_rows().get(self.variables.cursor).cloned()
+    }
+
+    /// Puts the Tools cursor where the tools tree has a package's files,
+    /// opened, or on one of those files: under the tool that brings the
+    /// package, or else on the package's own line among the other dotfiles.
+    fn reveal_package(&mut self, package: &str, file: Option<usize>) {
+        let line = match self.package_tool(package).map(str::to_string) {
+            Some(tool) => {
+                self.tools.open.insert(ToolItem::tool_key(&tool), true);
+                let key = ToolItem::group_key(&tool, ToolPart::Files);
+                self.tools.open.insert(key, true);
+                match file {
+                    Some(index) => format!("{tool}/{package}/{index}"),
+                    None => format!("{tool}/{}", ToolPart::Files.label()),
+                }
+            }
+            None => {
+                self.tools.open.insert(ToolItem::package_key(package), true);
+                match file {
+                    Some(index) => format!("/{package}/{index}"),
+                    None => format!("/{package}"),
+                }
+            }
         };
         self.reveal_tool_line(&ToolAnchor::Child(line));
     }
 
-    /// Moves the tree's cursor to a package's line, opened to its files:
-    /// under its tool where the Everything tab lists it there, else in the
-    /// Dotfiles area.
+    /// Moves the cursor to a package's files: in the tools tree when the
+    /// Tools tab is on screen and lists them, else on the Dotfiles tab.
     fn show_package(&mut self, package: &str) {
-        let tool = self.package_tool(package).map(str::to_string);
-        match tool {
-            Some(tool) if self.tab == Tab::Everything => {
-                self.show_under_tool(&tool, package, None);
-            }
-            _ => {
-                self.focus_line(Panel::Dotfiles);
-                self.open_package(package.to_string(), true);
-            }
+        if self.tab == Tab::Tools && self.tools.plan.is_some() {
+            self.reveal_package(package, None);
+        } else {
+            self.show_tab(Tab::Dotfiles);
+            self.open_package(package.to_string(), true);
         }
     }
 
@@ -1087,10 +1069,7 @@ impl App {
 
     /// The package file the cursor is on, which the detail pane previews.
     pub fn preview_entry(&self) -> Option<&Entry> {
-        if self.tab == Tab::Todo || self.at_section {
-            return None;
-        }
-        match self.focus {
+        match self.tab.panel()? {
             Panel::Tools => match self.current_item()? {
                 ToolItem::File { package, index, .. } => self.package_file(&package, index),
                 _ => None,
@@ -1099,14 +1078,14 @@ impl App {
                 DotRow::File { package, index } => self.package_file(&package, index),
                 _ => None,
             },
-            Panel::Presets | Panel::Repos => None,
+            Panel::Presets | Panel::Variables | Panel::Repos => None,
         }
     }
 
     /// The tool the cursor is on, when an update is waiting for it: the
     /// detail pane shows that update's release notes.
     fn notes_tool(&self) -> Option<&ToolRow> {
-        if self.tab == Tab::Todo || self.at_section || self.focus != Panel::Tools {
+        if self.tab != Tab::Tools {
             return None;
         }
         let ToolItem::Tool(index) = self.current_item()? else {
@@ -1230,13 +1209,11 @@ impl App {
         if self.tab == Tab::Todo {
             return format!("to do/{:?}", self.current_todo());
         }
-        if self.at_section {
-            return format!("section/{:?}", self.focus);
-        }
         let which = match self.focus {
             Panel::Tools => format!("{:?}", self.tool_anchor()),
             Panel::Presets => format!("{:?}", self.current_preset_item()),
             Panel::Dotfiles => format!("{:?}", self.current_dot()),
+            Panel::Variables => format!("{:?}", self.current_var()),
             Panel::Repos => format!("{:?}", self.current_repo()),
         };
         format!("{:?}/{which}", self.focus)
@@ -1322,9 +1299,9 @@ impl App {
             KeyCode::Char('U') => self.confirm_update(),
             KeyCode::Char(':') => self.open_search(),
             KeyCode::Char('/') => {
-                // The To do tab has nothing to filter, so search everything.
+                // The To do tab has nothing to filter, so search the tools.
                 if self.tab == Tab::Todo {
-                    self.show_tab(Tab::Everything);
+                    self.show_tab(Tab::Tools);
                 }
                 self.filtering = true;
             }
@@ -1343,55 +1320,12 @@ impl App {
     // ----- tabs and the tree ----------------------------------------------
 
     fn show_tab(&mut self, tab: Tab) {
-        // The Everything tab lists some packages under their tools, so the
-        // Dotfiles lines differ between it and the other tabs. Going to the
-        // Dotfiles tab, the cursor follows a package under a tool to its
-        // own line there. Going the other way, it follows it to the tool.
-        let on_tool_line = self.focus == Panel::Tools && !self.at_section;
-        let under_tool = match self.current_item() {
-            _ if !on_tool_line || tab != Tab::Dotfiles => None,
-            Some(ToolItem::Package { name, .. }) => Some((name, None)),
-            Some(ToolItem::File { package, index, .. }) => Some((package, Some(index))),
-            _ => None,
-        };
-        let dot = self.current_dot();
         self.tab = tab;
+        if let Some(panel) = tab.panel() {
+            self.focus = panel;
+        }
         self.detail_focus = false;
         self.filtering = false;
-        match under_tool {
-            Some((package, file)) => {
-                self.open_package(package.clone(), true);
-                if let Some(index) = file {
-                    self.select_dot(Some(&DotRow::File { package, index }.key()));
-                }
-            }
-            None => self.restore_dot(dot),
-        }
-        // Coming back to Everything from a line in an area's own tab, open
-        // that area so the cursor stays on the line.
-        if tab == Tab::Everything && !self.at_section && self.panel_len(self.focus) > 0 {
-            self.sections[self.focus.index()] = true;
-        }
-    }
-
-    /// Moves the cursor to a line of `panel`, showing it if the current
-    /// tab doesn't: Everything opens the area, another area's tab gives way
-    /// to this one's.
-    fn focus_line(&mut self, panel: Panel) {
-        self.focus = panel;
-        self.at_section = false;
-        self.detail_focus = false;
-        match self.tab {
-            Tab::Everything => self.sections[panel.index()] = true,
-            tab if tab.panel() == Some(panel) => {}
-            _ => self.tab = Tab::of(panel),
-        }
-    }
-
-    /// Whether the Everything tab shows the lines of `panel`. A filter
-    /// opens every area, so no match stays hidden.
-    pub fn section_open(&self, panel: Panel) -> bool {
-        self.sections[panel.index()] || !self.filter.is_empty()
     }
 
     pub fn panel_len(&self, panel: Panel) -> usize {
@@ -1399,6 +1333,7 @@ impl App {
             Panel::Tools => self.tool_items().len(),
             Panel::Presets => self.preset_items().len(),
             Panel::Dotfiles => self.dot_rows().len(),
+            Panel::Variables => self.var_rows().len(),
             Panel::Repos => self.repo_rows().len(),
         }
     }
@@ -1408,114 +1343,45 @@ impl App {
             Panel::Tools => &mut self.tools.list,
             Panel::Presets => &mut self.presets.list,
             Panel::Dotfiles => &mut self.dotfiles.list,
+            Panel::Variables => &mut self.variables,
             Panel::Repos => &mut self.repos.list,
         }
     }
 
-    fn panel_cursor(&self, panel: Panel) -> usize {
+    pub fn panel_cursor(&self, panel: Panel) -> usize {
         match panel {
             Panel::Tools => self.tools.list.cursor,
             Panel::Presets => self.presets.list.cursor,
             Panel::Dotfiles => self.dotfiles.list.cursor,
+            Panel::Variables => self.variables.cursor,
             Panel::Repos => self.repos.list.cursor,
         }
     }
 
-    /// Every line of the tree the current tab shows, top to bottom. The To
-    /// do tab has none: it lists [`App::todo_rows`] instead.
-    pub fn nodes(&self) -> Vec<Node> {
-        let lines =
-            |panel: Panel| (0..self.panel_len(panel)).map(move |index| Node::Line(panel, index));
-        match self.tab {
-            Tab::Todo => Vec::new(),
-            Tab::Everything => {
-                let mut nodes = Vec::new();
-                for panel in Panel::ALL {
-                    nodes.push(Node::Section(panel));
-                    if self.section_open(panel) {
-                        nodes.extend(lines(panel));
-                    }
-                }
-                nodes
-            }
-            Tab::Tools | Tab::Presets | Tab::Dotfiles | Tab::Repos => Panel::ALL
-                .into_iter()
-                .filter(|panel| self.tab.panel() == Some(*panel))
-                .flat_map(lines)
-                .collect(),
-        }
-    }
-
-    /// Where the cursor is in `nodes`.
-    pub fn tree_cursor(&self, nodes: &[Node]) -> usize {
-        let wanted = if self.at_section {
-            Node::Section(self.focus)
-        } else {
-            Node::Line(self.focus, self.panel_cursor(self.focus))
-        };
-        nodes
-            .iter()
-            .position(|node| *node == wanted)
-            .or_else(|| {
-                nodes
-                    .iter()
-                    .position(|node| *node == Node::Section(self.focus))
-            })
-            .unwrap_or(0)
-    }
-
-    fn select(&mut self, node: Node) {
-        match node {
-            Node::Section(panel) => {
-                self.focus = panel;
-                self.at_section = true;
-            }
-            Node::Line(panel, index) => {
-                self.focus = panel;
-                self.at_section = false;
-                self.panel_list(panel).cursor = index;
-            }
-        }
-    }
-
-    /// Moves the cursor of the tree, or of the To do list. `target` gets
-    /// where the cursor is and the last line, and says where it goes.
+    /// Moves the cursor of the tab's tree, or of the To do list. `target`
+    /// gets where the cursor is and the last line, and says where it goes.
     fn step(&mut self, target: impl FnOnce(usize, usize) -> usize) {
-        if self.tab == Tab::Todo {
+        let Some(panel) = self.tab.panel() else {
             let last = self.todo_rows().len().saturating_sub(1);
             self.todo.cursor = target(self.todo.cursor.min(last), last).min(last);
             return;
-        }
-        let nodes = self.nodes();
-        let Some(last) = nodes.len().checked_sub(1) else {
+        };
+        let Some(last) = self.panel_len(panel).checked_sub(1) else {
             return;
         };
-        let to = target(self.tree_cursor(&nodes), last).min(last);
-        self.select(nodes[to]);
+        let list = self.panel_list(panel);
+        list.cursor = target(list.cursor.min(last), last).min(last);
     }
 
-    /// Brings the cursor in line with what the tab shows, after anything
+    /// Brings the cursors in line with what the tabs show, after anything
     /// that may have changed either.
     fn normalize(&mut self) {
+        if let Some(panel) = self.tab.panel() {
+            self.focus = panel;
+        }
         self.clamp_lists();
         let rows = self.todo_rows().len();
         self.todo.clamp(rows);
-        match self.tab {
-            Tab::Todo => {}
-            Tab::Everything => {
-                // An area with no lines on screen holds the cursor on its
-                // section line.
-                if !self.section_open(self.focus) || self.panel_len(self.focus) == 0 {
-                    self.at_section = true;
-                }
-            }
-            Tab::Tools | Tab::Presets | Tab::Dotfiles | Tab::Repos => {
-                if let Some(panel) = self.tab.panel() {
-                    self.focus = panel;
-                }
-                self.at_section = false;
-            }
-        }
     }
 
     /// Whether the line the cursor is on is open, when it can be opened or
@@ -1542,17 +1408,7 @@ impl App {
                 }) => Some(open),
                 _ => None,
             },
-            Panel::Repos => None,
-        }
-    }
-
-    /// How deep the line the cursor is on sits in its area's tree.
-    fn line_depth(&self) -> usize {
-        match self.focus {
-            Panel::Tools => self.current_item().map_or(0, |item| item.depth()),
-            Panel::Presets => self.current_preset_item().map_or(0, |item| item.depth()),
-            Panel::Dotfiles => self.current_dot().map_or(0, |row| row.depth()),
-            Panel::Repos => 0,
+            Panel::Variables | Panel::Repos => None,
         }
     }
 
@@ -1562,53 +1418,26 @@ impl App {
             Panel::Tools => self.tools_key(key),
             Panel::Presets => self.presets_key(key),
             Panel::Dotfiles => self.dotfiles_key(key),
+            Panel::Variables => self.variables_key(key),
             Panel::Repos => self.repos_key(key),
         }
     }
 
-    /// A key for the line the cursor is on. Left and Right work the tree:
-    /// Right opens a closed line and otherwise moves to the detail pane,
-    /// Left closes an open line and otherwise goes up to its parent.
+    /// A key for the line the cursor is on. Right on a line with nothing
+    /// to open or go to moves to the detail pane; every other key is its
+    /// area's.
     fn line_key(&mut self, key: KeyEvent) -> Effect {
         if self.tab == Tab::Todo {
             return self.todo_key(key);
         }
-        let everything = self.tab == Tab::Everything;
-        let panel = self.focus;
-        if self.at_section {
-            let open = self.section_open(panel);
-            match key.code {
-                KeyCode::Right | KeyCode::Char('l') if !open => self.sections[panel.index()] = true,
-                KeyCode::Right | KeyCode::Char('l') => self.detail_focus = true,
-                // A filter holds every area open, so there is nothing to close.
-                KeyCode::Left | KeyCode::Char('h' | ' ') if !self.filter.is_empty() => {}
-                KeyCode::Left | KeyCode::Char('h') => self.sections[panel.index()] = false,
-                KeyCode::Char(' ') => self.sections[panel.index()] = !open,
-                // A section line takes its area's general keys only, so a
-                // key meant for a line never lands on whichever line the
-                // area's cursor was left on.
-                code if area_commands(panel)
-                    .iter()
-                    .any(|command| command.code == code) =>
-                {
-                    return self.area_key(panel, key);
-                }
-                _ => {}
-            }
-            return Effect::None;
-        }
+        let leads = matches!(self.current_item(), Some(ToolItem::Requires { .. }))
+            && self.focus == Panel::Tools;
         match key.code {
-            KeyCode::Right | KeyCode::Char('l') if self.node_open() != Some(false) => {
+            KeyCode::Right | KeyCode::Char('l') if self.node_open() != Some(false) && !leads => {
                 self.detail_focus = true;
                 Effect::None
             }
-            KeyCode::Left | KeyCode::Char('h')
-                if everything && self.node_open() != Some(true) && self.line_depth() == 0 =>
-            {
-                self.at_section = true;
-                Effect::None
-            }
-            _ => self.area_key(panel, key),
+            _ => self.area_key(self.focus, key),
         }
     }
 
@@ -1699,9 +1528,7 @@ impl App {
         };
         // A filter could be hiding the line.
         self.filter.clear();
-        self.tab = Tab::of(row.panel());
-        self.focus = row.panel();
-        self.at_section = false;
+        self.show_tab(Tab::of(row.panel()));
         let index = match row {
             TodoRow::Tools(_) => {
                 let rows = self.tools.rows();
@@ -1747,7 +1574,7 @@ impl App {
             if on {
                 "✓ dfutil opens on the To do tab from now on"
             } else {
-                "✓ dfutil opens on the Everything tab from now on"
+                "✓ dfutil opens on the Tools tab from now on"
             },
             Tone::Success,
         );
@@ -1756,18 +1583,18 @@ impl App {
     // ----- menus ----------------------------------------------------------
 
     /// What the screen region of the line the cursor is on is recorded as.
-    fn cursor_hit(&self) -> Option<Hit> {
-        if self.tab == Tab::Todo {
-            return Some(Hit::Todo(self.todo.cursor));
+    fn cursor_hit(&self) -> Hit {
+        let Some(panel) = self.tab.panel() else {
+            return Hit::Todo(self.todo.cursor);
+        };
+        let index = self.panel_cursor(panel);
+        match panel {
+            Panel::Tools => Hit::ToolItem(index),
+            Panel::Presets => Hit::Preset(index),
+            Panel::Dotfiles => Hit::DotRow(index),
+            Panel::Variables => Hit::VarRow(index),
+            Panel::Repos => Hit::RepoRow(index),
         }
-        let nodes = self.nodes();
-        Some(match *nodes.get(self.tree_cursor(&nodes))? {
-            Node::Section(panel) => Hit::Section(panel),
-            Node::Line(Panel::Tools, index) => Hit::ToolItem(index),
-            Node::Line(Panel::Presets, index) => Hit::Preset(index),
-            Node::Line(Panel::Dotfiles, index) => Hit::DotRow(index),
-            Node::Line(Panel::Repos, index) => Hit::RepoRow(index),
-        })
     }
 
     /// A short name for the line the cursor is on, as a menu's title.
@@ -1775,16 +1602,20 @@ impl App {
         if self.tab == Tab::Todo {
             return Tab::Todo.title().into();
         }
-        if self.at_section {
-            return self.focus.title().into();
-        }
+        let file_name = |package: &str, index: usize| {
+            self.package_file(package, index)
+                .map(|entry| entry.relative.display().to_string())
+        };
         let name = match self.focus {
             Panel::Tools => match self.current_item() {
                 Some(ToolItem::Header { label, .. }) => Some(label),
-                Some(ToolItem::Package { name, .. } | ToolItem::Binary { name, .. }) => Some(name),
-                Some(ToolItem::File { package, index, .. }) => self
-                    .package_file(&package, index)
-                    .map(|entry| entry.relative.display().to_string()),
+                Some(ToolItem::Group { part, .. }) => Some(part.label().into()),
+                Some(
+                    ToolItem::Package { name, .. }
+                    | ToolItem::Binary { name, .. }
+                    | ToolItem::Requires { name, .. },
+                ) => Some(name),
+                Some(ToolItem::File { package, index, .. }) => file_name(&package, index),
                 Some(ToolItem::Tool(_)) => self.current_tool().map(|row| row.name.clone()),
                 None => None,
             },
@@ -1792,15 +1623,14 @@ impl App {
                 .current_preset_item()
                 .map(|item| item.name().to_string()),
             Panel::Dotfiles => match self.current_dot() {
-                Some(DotRow::Package { name, .. } | DotRow::Var(name)) => Some(name),
-                Some(DotRow::File { package, index }) => self
-                    .package_file(&package, index)
-                    .map(|entry| entry.relative.display().to_string()),
+                Some(DotRow::Package { name, .. }) => Some(name),
+                Some(DotRow::File { package, index }) => file_name(&package, index),
                 Some(DotRow::Palette) => Some("Palette".into()),
                 Some(DotRow::Font) => Some("Font".into()),
                 Some(DotRow::Edited(_)) => Some("Edited file".into()),
                 Some(DotRow::Change(_) | DotRow::Current(_) | DotRow::Problem(_)) | None => None,
             },
+            Panel::Variables => self.current_var(),
             Panel::Repos => match self.current_repo() {
                 Some(RepoRow::Root(index)) => {
                     Some(self.session.workspace.roots[index].name.clone())
@@ -1813,11 +1643,11 @@ impl App {
     }
 
     /// Everything that can be done with the line the cursor is on: the
-    /// detail pane's buttons, plus marking and opening, which the pane
-    /// leaves to the keys.
+    /// detail pane's buttons, plus marking, opening, and going to another
+    /// line, which the pane leaves to the keys.
     pub fn menu_actions(&self) -> Vec<Button> {
         let mut actions = self.detail_actions();
-        if self.tab == Tab::Todo || self.at_section {
+        if self.tab == Tab::Todo {
             return actions;
         }
         match self.focus {
@@ -1835,14 +1665,11 @@ impl App {
                         actions.push(open_button(open, ""));
                     }
                 }
-                Some(ToolItem::Package { .. }) => {
-                    // A package the filter holds open can't be closed.
+                Some(ToolItem::Group { .. }) => {
+                    // A group the filter holds open can't be closed.
                     if let Some(open) = self.node_open() {
                         actions.insert(0, open_button(open, ""));
                     }
-                }
-                Some(ToolItem::File { .. }) => {
-                    actions.insert(0, primary("e", KeyCode::Char('e'), "Edit"));
                 }
                 _ => {}
             },
@@ -1851,7 +1678,7 @@ impl App {
                     actions.push(open_button(open, ""));
                 }
             }
-            Panel::Dotfiles | Panel::Repos => {}
+            Panel::Dotfiles | Panel::Variables | Panel::Repos => {}
         }
         actions
     }
@@ -1859,7 +1686,7 @@ impl App {
     /// Opens the menu for the line the cursor is on, beside `at` or else
     /// beside the line.
     fn open_menu(&mut self, at: Option<(u16, u16)>) {
-        let mut items: Vec<MenuItem> = self
+        let items: Vec<MenuItem> = self
             .menu_actions()
             .into_iter()
             .map(|action| MenuItem {
@@ -1868,15 +1695,12 @@ impl App {
                 run: Run::Key(action.code),
             })
             .collect();
-        if self.tab == Tab::Everything {
-            items.push(go_to(Tab::of(self.focus), "Show in the"));
-        }
         if items.is_empty() {
             return;
         }
         let beside = self
-            .cursor_hit()
-            .and_then(|hit| self.hits.rect_of(&hit))
+            .hits
+            .rect_of(&self.cursor_hit())
             .map(|line| (line.x + 4, line.y));
         self.modal = Some(Modal::Menu(Menu {
             title: self.selection_name(),
@@ -1891,7 +1715,7 @@ impl App {
     /// general ones, the ones that work anywhere, and the tabs.
     fn open_search(&mut self) {
         let mut items = Vec::new();
-        if self.tab != Tab::Todo && !self.at_section {
+        if self.tab != Tab::Todo {
             let name = self.selection_name();
             items.extend(self.menu_actions().into_iter().map(|action| MenuItem {
                 keys: action.keys.into(),
@@ -1919,7 +1743,7 @@ impl App {
             label: label.into(),
             run: Run::Key(KeyCode::Char(code)),
         }));
-        items.extend(Tab::ALL.into_iter().map(|tab| go_to(tab, "Go to the")));
+        items.extend(Tab::ALL.into_iter().map(go_to));
         self.modal = Some(Modal::Menu(Menu {
             title: "Actions".into(),
             items,
@@ -2203,17 +2027,22 @@ impl App {
     }
 
     /// Whether `hit` is a line that a click only selects, so a double click
-    /// can stand for Enter. Section lines, group headers, and packages in
-    /// the Tools tree already open and close on each click.
+    /// can stand for Enter. Every line of the Tools tree that holds others,
+    /// but a tool's own, already opens and closes on each click.
     fn is_plain_line(&self, hit: &Hit) -> bool {
         if self.modal.is_some() {
             return false;
         }
         match hit {
             Hit::ToolItem(index) => self.tool_items().get(*index).is_some_and(|item| {
-                !matches!(item, ToolItem::Header { .. } | ToolItem::Package { .. })
+                !matches!(
+                    item,
+                    ToolItem::Header { .. } | ToolItem::Group { .. } | ToolItem::Package { .. }
+                )
             }),
-            Hit::Preset(_) | Hit::DotRow(_) | Hit::RepoRow(_) | Hit::Todo(_) => true,
+            Hit::Preset(_) | Hit::DotRow(_) | Hit::VarRow(_) | Hit::RepoRow(_) | Hit::Todo(_) => {
+                true
+            }
             _ => false,
         }
     }
@@ -2240,21 +2069,21 @@ impl App {
     /// Puts the cursor on the line `hit` is part of. False when `hit`
     /// isn't a line.
     fn select_hit(&mut self, hit: &Hit) -> bool {
-        let node = match *hit {
+        let (panel, index) = match *hit {
             Hit::Todo(index) => {
                 self.todo.cursor = index;
                 return true;
             }
-            Hit::Section(panel) => Node::Section(panel),
-            Hit::ToolItem(index) | Hit::ToolMark(index) => Node::Line(Panel::Tools, index),
+            Hit::ToolItem(index) | Hit::ToolMark(index) => (Panel::Tools, index),
             Hit::Preset(index) | Hit::PresetToggle(index) | Hit::PresetOpen(index) => {
-                Node::Line(Panel::Presets, index)
+                (Panel::Presets, index)
             }
-            Hit::DotRow(index) => Node::Line(Panel::Dotfiles, index),
-            Hit::RepoRow(index) => Node::Line(Panel::Repos, index),
+            Hit::DotRow(index) => (Panel::Dotfiles, index),
+            Hit::VarRow(index) => (Panel::Variables, index),
+            Hit::RepoRow(index) => (Panel::Repos, index),
             _ => return false,
         };
-        self.select(node);
+        self.panel_list(panel).cursor = index;
         true
     }
 
@@ -2281,13 +2110,10 @@ impl App {
         self.select_hit(&hit);
         match hit {
             Hit::Tab(tab) => self.show_tab(tab),
-            Hit::Section(panel) if self.filter.is_empty() => {
-                self.sections[panel.index()] = !self.section_open(panel);
-            }
-            Hit::Section(_) => {}
             Hit::ToolItem(index) => {
-                // Groups and packages open and close on a click; a tool line
-                // is only selected, since a click usually means to act on it.
+                // A line that holds others opens and closes on a click, but
+                // a tool's line is only selected, since a click usually
+                // means to act on it.
                 if let Some(item) = self.tool_items().get(index)
                     && !matches!(item, ToolItem::Tool(_))
                     && let Some((key, open)) = self.tool_node(item)
@@ -2307,6 +2133,7 @@ impl App {
             | Hit::Todo(_)
             | Hit::Preset(_)
             | Hit::DotRow(_)
+            | Hit::VarRow(_)
             | Hit::RepoRow(_)
             | Hit::Detail
             | Hit::Scrollbar(_)
@@ -2418,7 +2245,6 @@ impl App {
                 return self.scroll_detail(WHEEL as isize * direction);
             }
             Hit::Tree
-            | Hit::Section(_)
             | Hit::Todo(_)
             | Hit::StartTab
             | Hit::ToolItem(_)
@@ -2429,6 +2255,7 @@ impl App {
             | Hit::PresetToggle(_)
             | Hit::PresetOpen(_)
             | Hit::DotRow(_)
+            | Hit::VarRow(_)
             | Hit::RepoRow(_)
             | Hit::Scrollbar(Scroll::Tree) => {}
             _ => return Effect::None,
@@ -2469,34 +2296,36 @@ impl App {
                 button("s", KeyCode::Char('s'), "sync"),
                 button("o", KeyCode::Char('o'), "open on this tab"),
             ]
-        } else if self.at_section {
-            // The rest of the area's commands are buttons in the detail pane.
-            let mut hints = vec![button("enter", KeyCode::Enter, "open/close")];
-            hints.extend(match self.focus {
-                Panel::Tools => vec![
-                    button("g", KeyCode::Char('g'), "group"),
-                    button("n", KeyCode::Char('n'), "new tool"),
-                ],
-                Panel::Presets => vec![button("n", KeyCode::Char('n'), "new from marked")],
-                Panel::Dotfiles => vec![
-                    button("d", KeyCode::Char('d'), "deploy"),
-                    button("c", KeyCode::Char('c'), "capture edits"),
-                ],
-                Panel::Repos => vec![
-                    button("s", KeyCode::Char('s'), "sync"),
-                    button("R", KeyCode::Char('R'), "check again"),
-                ],
-            });
-            hints
         } else {
             let mut hints = vec![button("enter", KeyCode::Enter, "actions")];
             hints.extend(match self.focus {
-                Panel::Tools => vec![
-                    button("space", KeyCode::Char(' '), "mark"),
-                    button("u", KeyCode::Char('u'), "update"),
-                    button("x", KeyCode::Char('x'), "uninstall"),
-                    button("g", KeyCode::Char('g'), "group"),
-                ],
+                Panel::Tools => {
+                    // The line's own key first, then its tool's, if it
+                    // has one.
+                    let mut hints = match self.current_item() {
+                        Some(ToolItem::Tool(_)) => {
+                            vec![button("space", KeyCode::Char(' '), "mark")]
+                        }
+                        Some(ToolItem::File { .. }) => {
+                            vec![button("e", KeyCode::Char('e'), "edit")]
+                        }
+                        Some(ToolItem::Requires { .. }) => {
+                            vec![button("→", KeyCode::Right, "go to tool")]
+                        }
+                        Some(
+                            ToolItem::Header { .. }
+                            | ToolItem::Group { .. }
+                            | ToolItem::Package { .. },
+                        ) => vec![button("space", KeyCode::Char(' '), "open/close")],
+                        Some(ToolItem::Binary { .. }) | None => Vec::new(),
+                    };
+                    if self.current_tool().is_some() {
+                        hints.push(button("u", KeyCode::Char('u'), "update"));
+                        hints.push(button("x", KeyCode::Char('x'), "uninstall"));
+                    }
+                    hints.push(button("g", KeyCode::Char('g'), "group"));
+                    hints
+                }
                 Panel::Presets => vec![
                     button("space", KeyCode::Char(' '), "turn on/off"),
                     button("n", KeyCode::Char('n'), "new from marked"),
@@ -2507,6 +2336,7 @@ impl App {
                     button("e", KeyCode::Char('e'), "edit"),
                     button("n", KeyCode::Char('n'), "new file"),
                 ],
+                Panel::Variables => vec![button("e", KeyCode::Char('e'), "edit value")],
                 Panel::Repos => vec![
                     button("s", KeyCode::Char('s'), "sync"),
                     button("R", KeyCode::Char('R'), "check again"),
@@ -2587,27 +2417,31 @@ impl App {
         if self.tab == Tab::Todo {
             return self.todo_actions();
         }
-        if self.at_section {
-            let mut actions = area_commands(self.focus);
-            if self.tab == Tab::Everything && self.filter.is_empty() {
-                actions.insert(0, open_button(self.section_open(self.focus), ""));
-            }
-            return actions;
-        }
         match self.focus {
             Panel::Tools => {
+                let item = self.current_item();
+                // A file's line and a required tool's lead with their own
+                // action, ahead of the tool's.
+                let mut buttons = match &item {
+                    Some(ToolItem::File { .. }) => vec![primary("e", KeyCode::Char('e'), "Edit")],
+                    Some(ToolItem::Requires { name, .. }) => {
+                        vec![primary("→", KeyCode::Right, format!("Go to {name}"))]
+                    }
+                    _ => Vec::new(),
+                };
+                let leads = !buttons.is_empty();
                 let Some(row) = self.current_tool() else {
-                    return match self.node_open() {
-                        Some(open)
-                            if matches!(self.current_item(), Some(ToolItem::Header { .. })) =>
-                        {
-                            vec![open_button(open, " group")]
-                        }
-                        _ => Vec::new(),
+                    // A group of tools, or a line among the other dotfiles.
+                    let what = match item {
+                        Some(ToolItem::Header { .. }) => " group",
+                        _ => "",
                     };
+                    let open = self.node_open().map(|open| open_button(open, what));
+                    buttons.extend(open);
+                    return buttons;
                 };
                 let available = row.available.clone().unwrap_or_default();
-                let mut buttons = match Status::of(row) {
+                buttons.extend(match Status::of(row) {
                     Status::Upgrade => {
                         vec![primary(
                             "u",
@@ -2639,7 +2473,13 @@ impl App {
                         format!("Reinstall {available}"),
                     )],
                     Status::Current => Vec::new(),
-                };
+                });
+                // Only one button leads.
+                if leads {
+                    for button in &mut buttons[1..] {
+                        button.primary = false;
+                    }
+                }
                 if row.installed.is_some() && Status::of(row) != Status::Held {
                     buttons.push(button("r", KeyCode::Char('r'), "Reinstall"));
                 }
@@ -2678,7 +2518,6 @@ impl App {
                 ],
                 Some(DotRow::Palette) => vec![primary("p", KeyCode::Char('p'), "Next palette")],
                 Some(DotRow::Font) => vec![primary("f", KeyCode::Char('f'), "Pick a font")],
-                Some(DotRow::Var(_)) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
                 Some(DotRow::Package { .. }) => self
                     .node_open()
                     .map(|open| open_button(open, ""))
@@ -2693,6 +2532,10 @@ impl App {
                     button("d", KeyCode::Char('d'), "Deploy"),
                 ],
                 Some(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
+                None => Vec::new(),
+            },
+            Panel::Variables => match self.current_var() {
+                Some(_) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
                 None => Vec::new(),
             },
             Panel::Repos => match self.current_repo() {
@@ -2742,8 +2585,7 @@ impl App {
     /// Drops the filter. What holds the line the cursor is on opens, so
     /// the cursor stays on the line the filter found.
     fn clear_filter(&mut self) {
-        if self.tab != Tab::Todo && !self.at_section && self.panel_len(self.focus) > 0 {
-            self.sections[self.focus.index()] = true;
+        if self.tab != Tab::Todo && self.panel_len(self.focus) > 0 {
             match self.focus {
                 Panel::Tools => {
                     let items = self.tool_items();
@@ -2752,22 +2594,25 @@ impl App {
                         ToolItem::Header { key, .. } => Some(key.clone()),
                         _ => None,
                     });
-                    if let Some(key) = group {
-                        self.tools.open.insert(key, true);
-                    }
-                    // A package or file found under a tool keeps the tool
-                    // open, and a file its package.
-                    let (tool, package) = match &items[cursor] {
-                        ToolItem::Package { tool, .. } => (Some(tool), None),
-                        ToolItem::File { tool, package, .. } => (Some(tool), Some(package)),
-                        _ => (None, None),
+                    // A line found under a tool keeps the tool open, and a
+                    // file whatever lists it.
+                    let holders = match &items[cursor] {
+                        ToolItem::Group { tool, .. } => vec![ToolItem::tool_key(tool)],
+                        ToolItem::File {
+                            tool: Some(tool), ..
+                        } => vec![
+                            ToolItem::tool_key(tool),
+                            ToolItem::group_key(tool, ToolPart::Files),
+                        ],
+                        ToolItem::File {
+                            tool: None,
+                            package,
+                            ..
+                        } => vec![ToolItem::package_key(package)],
+                        _ => Vec::new(),
                     };
-                    if let Some(tool) = tool {
-                        self.tools.open.insert(ToolItem::tool_key(tool), true);
-                        if let Some(package) = package {
-                            let key = ToolItem::package_key(tool, package);
-                            self.tools.open.insert(key, true);
-                        }
+                    for key in group.into_iter().chain(holders) {
+                        self.tools.open.insert(key, true);
                     }
                 }
                 Panel::Presets => {
@@ -2780,27 +2625,23 @@ impl App {
                         self.dotfiles.open.insert(package);
                     }
                 }
-                Panel::Repos => {}
+                Panel::Variables | Panel::Repos => {}
             }
         }
         self.keeping_cursors(|app| app.filter.clear());
     }
 
-    /// Puts the cursor on the first line the filter left, passing over the
-    /// section lines and group headers above it.
+    /// Puts each area's cursor on the first line the filter left, passing
+    /// over the group headers above it in the tools tree.
     fn select_first_match(&mut self) {
         for panel in Panel::ALL {
             self.panel_list(panel).home();
         }
-        let tools = self.tool_items();
-        let first = self.nodes().into_iter().find(|node| match node {
-            Node::Section(_) => false,
-            Node::Line(Panel::Tools, index) => !matches!(tools[*index], ToolItem::Header { .. }),
-            Node::Line(..) => true,
-        });
-        if let Some(node) = first {
-            self.select(node);
-        }
+        let first = self
+            .tool_items()
+            .iter()
+            .position(|item| !matches!(item, ToolItem::Header { .. }));
+        self.tools.list.cursor = first.unwrap_or(0);
     }
 
     fn toggle_mark(&mut self) {
@@ -2849,11 +2690,15 @@ impl App {
                     }
                 }
             }
-            KeyCode::Right | KeyCode::Char('l') => {
-                if let Some((key, false)) = current.and_then(|item| self.tool_node(&item)) {
-                    self.set_open(key, true);
+            KeyCode::Right | KeyCode::Char('l') => match current {
+                Some(ToolItem::Requires { name, .. }) => self.go_to_tool(&name),
+                Some(item) => {
+                    if let Some((key, false)) = self.tool_node(&item) {
+                        self.set_open(key, true);
+                    }
                 }
-            }
+                None => {}
+            },
             KeyCode::Char('m') => {
                 let names: Vec<String> = items
                     .iter()
@@ -2887,6 +2732,22 @@ impl App {
             _ => {}
         }
         Effect::None
+    }
+
+    /// Moves the Tools cursor to the line of the tool called `name`,
+    /// dropping a filter that hides it.
+    fn go_to_tool(&mut self, name: &str) {
+        let anchor = ToolAnchor::Tool(name.to_string());
+        if self.reveal_tool_line(&anchor) {
+            return;
+        }
+        if !self.filter.is_empty() {
+            self.keeping_cursors(|app| app.filter.clear());
+            if self.reveal_tool_line(&anchor) {
+                return;
+            }
+        }
+        self.info(format!("{name} is not in the tools list"));
     }
 
     fn apply_all(&mut self) {
@@ -3471,17 +3332,21 @@ impl App {
             KeyCode::Char('c') => self.dotfiles_capture(),
             KeyCode::Char('p') => return self.cycle_palette(),
             KeyCode::Char('f') => self.open_fonts(),
-            KeyCode::Char('e') => match current {
-                Some(DotRow::Var(name)) => self.open_edit_var(name),
-                Some(DotRow::File { package, index }) => {
+            KeyCode::Char('e') => {
+                if let Some(DotRow::File { package, index }) = current {
                     return self.edit_package_file(&package, index);
                 }
-                _ => match self.var_names().first().cloned() {
-                    Some(name) => self.open_edit_var(name),
-                    None => self.info("this config declares no template variables"),
-                },
-            },
+            }
             _ => {}
+        }
+        Effect::None
+    }
+
+    fn variables_key(&mut self, key: KeyEvent) -> Effect {
+        if key.code == KeyCode::Char('e')
+            && let Some(name) = self.current_var()
+        {
+            self.open_edit_var(name);
         }
         Effect::None
     }
@@ -3533,14 +3398,19 @@ impl App {
     }
 
     /// The package the cursor is on or in, as an index into the declared
-    /// packages, for a form's package choice: the one under a tool when
-    /// the tree's cursor is there, or else the Dotfiles cursor's.
+    /// packages, for a form's package choice. On the Tools tab that is the
+    /// package of the cursor's line, or the first package of the tool the
+    /// line belongs to. Anywhere else, and on a line with no package behind
+    /// it, it is the Dotfiles cursor's.
     fn current_package_index(&self) -> usize {
         let under_tool = match self.current_item() {
-            _ if self.focus != Panel::Tools || self.at_section => None,
+            _ if self.tab != Tab::Tools => None,
             Some(ToolItem::Package { name, .. }) => Some(name),
             Some(ToolItem::File { package, .. }) => Some(package),
-            _ => None,
+            _ => self.current_tool().and_then(|row| {
+                let tool = self.session.workspace.config.tools.get(&row.name)?;
+                tool.packages.first().cloned()
+            }),
         };
         let package = under_tool.or_else(|| match self.current_dot() {
             Some(DotRow::Package { name, .. }) => Some(name),
@@ -3633,7 +3503,7 @@ impl App {
     }
 
     /// Reloads after a form changed the repo or `host.toml`, and puts the
-    /// Dotfiles cursor on `package`, opened.
+    /// cursor on `package`, opened.
     fn reload_onto_package(&mut self, package: &str) -> Result<(), String> {
         self.session
             .reload()
@@ -3779,10 +3649,10 @@ impl App {
 }
 
 /// The menu item that shows `tab`, chosen with the tab's digit.
-fn go_to(tab: Tab, verb: &str) -> MenuItem {
+fn go_to(tab: Tab) -> MenuItem {
     MenuItem {
         keys: (tab.index() + 1).to_string(),
-        label: format!("{verb} {} tab", tab.title()),
+        label: format!("Go to the {} tab", tab.title()),
         run: Run::Tab(tab),
     }
 }
