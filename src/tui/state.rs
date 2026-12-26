@@ -120,6 +120,8 @@ impl Tab {
 /// One line of the To do tab, with how many things it stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TodoRow {
+    /// Problems with the config files, which stop anything being applied.
+    Problems(usize),
     /// Tool changes the plan would apply.
     Tools(usize),
     /// Targets a deploy would change.
@@ -144,7 +146,8 @@ pub enum TodoGroup {
 impl TodoRow {
     pub fn count(self) -> usize {
         match self {
-            TodoRow::Tools(count)
+            TodoRow::Problems(count)
+            | TodoRow::Tools(count)
             | TodoRow::Deploy(count)
             | TodoRow::Edited(count)
             | TodoRow::Incoming(count) => count,
@@ -160,7 +163,7 @@ impl TodoRow {
             | TodoRow::Edited(_)
             | TodoRow::Change(_)
             | TodoRow::EditedFile(_) => Panel::Dotfiles,
-            TodoRow::Incoming(_) => Panel::Settings,
+            TodoRow::Problems(_) | TodoRow::Incoming(_) => Panel::Settings,
         }
     }
 
@@ -1229,16 +1232,24 @@ pub enum RepoRow {
 /// The sections of the Settings tab, each a line that opens to its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
+    /// What is wrong with the config files, listed only while something is.
+    Problems,
     Repos,
     Options,
     Variables,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Repos, Section::Options, Section::Variables];
+    pub const ALL: [Section; 4] = [
+        Section::Problems,
+        Section::Repos,
+        Section::Options,
+        Section::Variables,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Section::Problems => "Problems",
             Section::Repos => "Repos",
             Section::Options => "Options",
             Section::Variables => "Variables",
@@ -1356,6 +1367,8 @@ pub enum SettingsRow {
         /// Held open by the filter, so it can't be closed.
         pinned: bool,
     },
+    /// A problem with a config file, by its place among them.
+    Problem(usize),
     Repo(RepoRow),
     Option(Setting),
     /// A template variable, by name.
@@ -1371,6 +1384,7 @@ impl SettingsRow {
     pub fn section(&self) -> Section {
         match self {
             SettingsRow::Section { section, .. } => *section,
+            SettingsRow::Problem(_) => Section::Problems,
             SettingsRow::Repo(_) => Section::Repos,
             SettingsRow::Option(_) => Section::Options,
             SettingsRow::Variable(_) => Section::Variables,

@@ -114,6 +114,13 @@ impl Fixture {
         }
     }
 
+    /// Starts the UI again on the files as they are, as a new run would.
+    fn reopen(&mut self) {
+        let host = self.home.path().join(".config/dfutil/host.toml");
+        let session = Session::load(&host, Some(self.home.path()), true).unwrap();
+        self.app = App::new(session);
+    }
+
     fn config_text(&self) -> String {
         std::fs::read_to_string(self.home.path().join("dotfiles/dfutil.toml")).unwrap()
     }
@@ -3038,6 +3045,53 @@ fn a_secret_edited_in_place_is_not_shown() {
 }
 
 #[test]
+fn a_config_that_stops_loading_takes_its_changes_off_the_screen() {
+    let files = [(
+        "zsh/.netrc.tmpl",
+        "login me\nmachine example.com\npassword {{ token }}\n",
+    )];
+    let mut fixture = Fixture::with_config(REPO, &files);
+    fixture.settle();
+    deploy(&mut fixture);
+    let rendered = std::fs::canonicalize(fixture.home.path().join(".netrc")).unwrap();
+    std::fs::write(
+        &rendered,
+        "login me\nmachine example.com\npassword brand-new\n",
+    )
+    .unwrap();
+    fixture.refresh_dotfiles();
+    select_todo(&mut fixture, TodoRow::EditedFile(0));
+    assert!(!fixture.screen().contains("brand-new"));
+
+    // The config breaks, and a job that ends reads it again. With no
+    // variables known, none is known to be secret, so the change read
+    // before isn't drawn, even before the dotfiles are listed again.
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    let context = fixture.app.context();
+    let late = job::run(JobRequest::LoadDotfiles, &context, &|_line: String| {})
+        .map_err(|error| format!("{error:#}"));
+    std::fs::write(&main, format!("{REPO}\n[tools.hello\n")).unwrap();
+    assert!(matches!(fixture.ch('s'), Effect::Start(JobRequest::Sync)));
+    fixture.app.on_event(JobEvent::Done(Err("stopped".into())));
+    assert!(fixture.app.session.workspace.is_bad());
+    assert!(fixture.app.dotfiles.edited.is_empty());
+    for height in [HEIGHT, 18] {
+        let screen = buffer_text(&draw(&fixture.app, WIDTH, height));
+        assert!(!screen.contains("brand-new"), "{screen}");
+    }
+
+    // A listing read while the config still loaded arrives late. Its lines
+    // are back, and what they would change still isn't drawn.
+    fixture.app.on_event(JobEvent::Done(late));
+    assert!(!fixture.app.dotfiles.edited.is_empty());
+    select_todo(&mut fixture, TodoRow::EditedFile(0));
+    for height in [HEIGHT, 18] {
+        let screen = buffer_text(&draw(&fixture.app, WIDTH, height));
+        assert!(!screen.contains("brand-new"), "{screen}");
+    }
+}
+
+#[test]
 fn a_change_is_read_again_when_the_dotfiles_are() {
     let mut fixture = Fixture::new();
     fixture.settle();
@@ -5483,6 +5537,195 @@ fn rollback_lists_the_versions_a_tool_kept() {
         confirm_request(&fixture.app),
         Some(JobRequest::Rollback(_, Some(version))) if version == "1.0.0"
     ));
+}
+
+#[test]
+fn a_config_with_a_problem_opens_on_it_and_applies_nothing_until_it_is_fixed() {
+    let mut fixture = Fixture::new();
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    std::fs::write(&main, format!("{REPO}\n[tools.hello\n")).unwrap();
+    fixture.reopen();
+    fixture.settle();
+
+    // The UI opens, on the problem.
+    assert_eq!(fixture.app.tab, Tab::Settings);
+    assert_eq!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Problem(0))
+    );
+    assert_eq!(sections(&fixture)[0], (Section::Problems, 1, true));
+    let screen = fixture.screen();
+    for text in ["▾ Problems", "✗ dfutil.toml: line", "config not loaded"] {
+        assert!(screen.contains(text), "no {text:?} in:\n{screen}");
+    }
+    // Nothing of the repo's config is listed.
+    assert!(fixture.app.tools.rows().is_empty());
+    assert!(fixture.app.var_names().is_empty());
+
+    // The To do tab counts it and leads back to it.
+    fixture.ch('1');
+    assert!(
+        fixture
+            .screen()
+            .contains("1 config problem(s): nothing is applied")
+    );
+    fixture.press(KeyCode::Right);
+    assert_eq!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Problem(0))
+    );
+
+    // What would change this host is refused before it starts.
+    fixture.area(Panel::Dotfiles);
+    assert!(matches!(fixture.ch('d'), Effect::None));
+    assert!(
+        fixture
+            .status()
+            .contains("nothing is applied until this is fixed"),
+        "{}",
+        fixture.status()
+    );
+    fixture.select_setting(SettingsRow::Problem(0));
+    // A sync still pulls.
+    assert!(matches!(fixture.ch('s'), Effect::Start(JobRequest::Sync)));
+    fixture.app.on_event(JobEvent::Done(Err("stopped".into())));
+
+    // R reads the files again, and says so when they are still wrong.
+    fixture.ch('R');
+    assert!(fixture.status().contains("1 config problem(s)"));
+
+    // e opens the file, and closing the editor on a fixed file loads it.
+    fixture.app.editor = Some("true".into());
+    match fixture.ch('e') {
+        Effect::Edit(path) => assert_eq!(path, main),
+        other => panic!("{other:?}"),
+    }
+    std::fs::write(&main, REPO).unwrap();
+    fixture.app.after_edit(&main, Ok(()));
+    fixture.settle();
+    assert_eq!(fixture.status(), "✓ the config loads again");
+    assert_eq!(sections(&fixture)[0].0, Section::Repos);
+    assert!(!fixture.app.tools.rows().is_empty());
+    fixture.ch('1');
+    assert!(!fixture.screen().contains("config problem"));
+}
+
+#[test]
+fn a_config_that_breaks_while_the_ui_is_open_is_said_and_listed() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    let broken = format!("{REPO}\n[tools.hello\n");
+    let said = "1 config problem(s): nothing is applied until the config loads";
+
+    // R on the Tools tab reads the config as well as the versions, and has
+    // nothing to say about a config that was right and still is.
+    fixture.area(Panel::Tools);
+    fixture.ch('R');
+    assert_eq!(fixture.status(), "looking up tool versions again");
+    fixture.settle();
+    std::fs::write(&main, &broken).unwrap();
+    fixture.ch('R');
+    assert_eq!(fixture.status(), said);
+    fixture.settle();
+    assert_eq!(sections(&fixture)[0].0, Section::Problems);
+    fixture.ch('1');
+    assert!(fixture.screen().contains("1 config problem(s)"));
+
+    // An edit made from the UI that finds the config broken says that, and
+    // not that all went well.
+    std::fs::write(&main, REPO).unwrap();
+    fixture.area(Panel::Dotfiles);
+    fixture.ch('R');
+    fixture.settle();
+    assert!(fixture.app.session.workspace.problems.is_empty());
+    assert!(fixture.status().contains("the config loads again"));
+    fixture.select_var("editor");
+    fixture.ch('e');
+    fixture.type_text("x");
+    std::fs::write(&main, &broken).unwrap();
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.status(), said);
+    assert!(fixture.host_text().contains("editor = \"nvimx\""));
+
+    // One of two problems fixed outside is no new problem: an edit that
+    // works says that it did.
+    let host = fixture.home.path().join(".config/dfutil/host.toml");
+    let host_text = fixture.host_text();
+    std::fs::write(&host, format!("keep_versions = \"x\"\n{host_text}")).unwrap();
+    fixture.area(Panel::Settings);
+    fixture.ch('R');
+    fixture.settle();
+    assert_eq!(fixture.app.session.workspace.problems.len(), 2);
+    std::fs::write(&main, REPO).unwrap();
+    fixture.select_setting(SettingsRow::Option(Setting::Pull));
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.app.session.workspace.problems.len(), 1);
+    assert!(fixture.status().starts_with('✓'), "{}", fixture.status());
+    assert!(fixture.config_text().contains("pull = \"ff-only\""));
+}
+
+#[test]
+fn a_newer_config_that_doesnt_load_says_to_update_by_hand() {
+    let config = format!("dfutil_version = \"999.0.0\"\n{REPO}\n[tools.later]\nkind = \"brew\"\n");
+    let mut fixture = Fixture::new();
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    std::fs::write(&main, config).unwrap();
+    fixture.reopen();
+    fixture.settle();
+    assert_eq!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Problem(0))
+    );
+    let screen = fixture.screen();
+    for text in ["written by a newer dfutil", "by hand"] {
+        assert!(screen.contains(text), "no {text:?} in:\n{screen}");
+    }
+}
+
+#[test]
+fn a_problem_fixed_outside_goes_away_when_the_config_is_read_again() {
+    let mut fixture = Fixture::new();
+    let host = fixture.home.path().join(".config/dfutil/host.toml");
+    let text = fixture.host_text();
+    let stamp = format!("dfutil_version = \"{}\"", crate::config::VERSION);
+    assert!(text.contains(&stamp));
+    let newer = text.replace(&stamp, "dfutil_version = \"99.0.0\"");
+    std::fs::write(&host, newer).unwrap();
+    fixture.reopen();
+    fixture.settle();
+
+    // A file a newer dfutil wrote is read: the tools are listed.
+    assert_eq!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Problem(0))
+    );
+    let screen = fixture.screen();
+    for text in [
+        "↑ ",
+        "written by dfutil 99.0.0",
+        "written by a newer dfutil",
+    ] {
+        assert!(screen.contains(text), "no {text:?} in:\n{screen}");
+    }
+    assert!(!fixture.app.tools.rows().is_empty());
+    // Nothing but dfutil's own update is applied.
+    fixture.area(Panel::Dotfiles);
+    assert!(matches!(fixture.ch('d'), Effect::None));
+    assert!(fixture.status().contains("update dfutil to apply changes"));
+    // A dialog for what would be refused doesn't open.
+    fixture.select_tool("hello");
+    fixture.ch('r');
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.status().contains("update dfutil to apply changes"));
+    fixture.select_setting(SettingsRow::Problem(0));
+
+    std::fs::write(&host, text).unwrap();
+    fixture.ch('R');
+    assert_eq!(fixture.status(), "✓ the config loads again");
+    assert_eq!(sections(&fixture)[0].0, Section::Repos);
 }
 
 #[test]

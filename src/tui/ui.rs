@@ -7,7 +7,7 @@ use super::app::{
 use super::input::{FieldKind, Form, Input};
 use super::mouse::{Hit, Scroll};
 use super::state::*;
-use crate::config::VarDef;
+use crate::config::{ProblemKind, VarDef};
 use crate::deploy::{Change, Entry};
 use crate::plan::ToolRow;
 use ratatui::Frame;
@@ -680,6 +680,7 @@ fn settings_line(app: &App, row: &SettingsRow, guide: String, width: usize) -> L
                 Span::styled(format!("  {count}"), dim()),
             ]);
         }
+        SettingsRow::Problem(index) => problem_line(app, *index, room),
         SettingsRow::Repo(row) => repo_line(app, row),
         SettingsRow::Option(setting) => option_line(app, *setting, room),
         SettingsRow::Variable(name) => var_line(app, name, room),
@@ -835,6 +836,11 @@ fn todo_line(app: &App, rows: &[TodoRow], index: usize, width: usize) -> Line<'s
         None => "",
     };
     let (glyph, color, text) = match row {
+        TodoRow::Problems(count) => (
+            "✗",
+            Color::Red,
+            format!("{count} config problem(s): nothing is applied"),
+        ),
         TodoRow::Tools(count) => (
             "↑",
             Color::Yellow,
@@ -1608,6 +1614,21 @@ fn todo_detail(app: &App, width: usize) -> Detail {
         return detail;
     };
     match row {
+        TodoRow::Problems(count) => {
+            let mut detail =
+                Detail::new("Config problems").pill(format!("{count} to fix"), Color::Red);
+            for problem in &app.session.workspace.problems {
+                let (_, color) = problem_mark(problem.kind);
+                detail.prose(&problem.message, width, fg(color));
+            }
+            detail.blank();
+            detail.prose(
+                "Nothing is applied until these are fixed. Right shows them in the Settings tab, where e opens a problem's file in your editor.",
+                width,
+                dim(),
+            );
+            detail
+        }
         TodoRow::Tools(count) => {
             let mut detail =
                 Detail::new("Tool changes").pill(format!("{count} to apply"), Color::Yellow);
@@ -2172,12 +2193,43 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
     }
 }
 
+/// A problem with a config file: the file's name, then what is wrong.
+fn problem_line(app: &App, index: usize, width: usize) -> Line<'static> {
+    let Some(problem) = app.session.workspace.problems.get(index) else {
+        return Line::default();
+    };
+    let (glyph, color) = problem_mark(problem.kind);
+    // The detail gives the whole path; the line has room for the name.
+    let path = problem.file.display().to_string();
+    let text = match (
+        problem.message.strip_prefix(&path),
+        problem.file.file_name(),
+    ) {
+        (Some(rest), Some(name)) => format!("{}{rest}", name.to_string_lossy()),
+        _ => problem.message.clone(),
+    };
+    Line::from(vec![
+        Span::styled(format!("{glyph} "), fg(color)),
+        Span::raw(fit(&clean(&text), width.saturating_sub(2))),
+    ])
+}
+
+/// The mark and color of a config problem: one that stops the config
+/// loading, or a file a newer dfutil wrote.
+fn problem_mark(kind: ProblemKind) -> (&'static str, Color) {
+    match kind {
+        ProblemKind::Bad => ("✗", Color::Red),
+        ProblemKind::Newer => ("↑", Color::Yellow),
+    }
+}
+
 /// A template variable: what it is for, its value (a secret's stays
 /// hidden), and where the value comes from.
 /// The detail of the line under the cursor on the Settings tab.
 fn settings_detail(app: &App, width: usize) -> Detail {
     match app.current_settings_row() {
         Some(SettingsRow::Section { section, .. }) => section_detail(app, section, width),
+        Some(SettingsRow::Problem(index)) => problem_detail(app, index, width),
         Some(SettingsRow::Repo(RepoRow::Root(index))) => root_detail(app, index, width),
         Some(SettingsRow::Repo(RepoRow::Schedule)) => schedule_detail(app, width),
         Some(SettingsRow::Option(setting)) => option_detail(app, setting, width),
@@ -2186,9 +2238,54 @@ fn settings_detail(app: &App, width: usize) -> Detail {
     }
 }
 
+/// One config problem: what is wrong, the file to fix, and what it stops.
+fn problem_detail(app: &App, index: usize, width: usize) -> Detail {
+    let workspace = &app.session.workspace;
+    let Some(problem) = workspace.problems.get(index) else {
+        return Detail::new(Section::Problems.title());
+    };
+    let (_, color) = problem_mark(problem.kind);
+    let (pill, stops) = match problem.kind {
+        ProblemKind::Bad => (
+            "config not loaded",
+            "dfutil reads nothing from the config files until every problem is fixed, so there are no tools or dotfiles to list and nothing is applied. Sync still pulls the repos, and the options on this tab can still be changed.",
+        ),
+        // dfutil installs its own update from a config that loads.
+        ProblemKind::Newer if workspace.is_bad() => (
+            "written by a newer dfutil",
+            "Nothing is applied until this dfutil is as new as the one that wrote the file. The config doesn't load in this dfutil, so it can't install its own update from it: update dfutil by hand.",
+        ),
+        ProblemKind::Newer => (
+            "written by a newer dfutil",
+            "The file is read, and nothing is applied until this dfutil is as new as the one that wrote it. U syncs the repos and updates dfutil alone.",
+        ),
+    };
+    let mut detail = Detail::new("Problem").pill(pill, color);
+    detail.prose(&problem.message, width, fg(color));
+    detail.blank();
+    detail.field(
+        "File",
+        tilde(&workspace.paths.home, &problem.file),
+        width,
+        Style::default(),
+    );
+    detail.blank();
+    detail.prose(stops, width, dim());
+    detail.blank();
+    detail.prose(
+        "e opens the file in your editor and reads the config again when you close it. R reads it again after a fix made somewhere else.",
+        width,
+        dim(),
+    );
+    detail
+}
+
 fn section_detail(app: &App, section: Section, width: usize) -> Detail {
     let mut detail = Detail::new(section.title());
     let text = match section {
+        Section::Problems => {
+            "What is wrong with the config files. Nothing is applied while a problem is listed here. e on a problem opens its file in your editor, and R reads the config again."
+        }
         Section::Repos => {
             "The dotfiles repo and the other repos this config draws from, with the commits waiting in each, and the schedule that syncs them. s syncs, R checks again."
         }
@@ -2473,7 +2570,7 @@ fn schedule_detail(app: &App, width: usize) -> Detail {
     );
     detail.blank();
     detail.heading("Config check");
-    let problems = workspace.validate();
+    let problems = &workspace.problems;
     if problems.is_empty() {
         detail.prose(
             &format!(
@@ -2488,7 +2585,8 @@ fn schedule_detail(app: &App, width: usize) -> Detail {
         );
     }
     for problem in problems {
-        detail.prose(&format!("problem: {problem}"), width, fg(Color::Red));
+        let (_, color) = problem_mark(problem.kind);
+        detail.prose(&format!("problem: {}", problem.message), width, fg(color));
     }
     for note in &workspace.notes {
         detail.prose(&format!("note: {note}"), width, dim());
@@ -2741,6 +2839,10 @@ const HELP: &[(&str, &str)] = &[
         "change an option; set a variable's value on this host",
     ),
     ("n, x", "declare a variable; remove one no template names"),
+    (
+        "e, R on a problem",
+        "open its config file to fix it; read the config again",
+    ),
     ("To do", ""),
     ("right, l", "open a line, or show it in its own tab"),
     ("left, h", "close a line, or go to the line a file is under"),

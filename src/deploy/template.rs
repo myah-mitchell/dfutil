@@ -193,14 +193,10 @@ pub fn workspace_vars(workspace: &Workspace) -> Result<Vars> {
             vars.insert(name.clone(), value.to_string());
         }
     }
+    // A value for a variable nothing declares is left out, with a note from
+    // the config load.
     for (name, value) in &workspace.host.vars {
-        if !workspace.config.vars.contains_key(name) {
-            bail!(
-                "{}: vars.{name}: not declared in [vars] of dfutil.toml",
-                workspace.host_path.display()
-            );
-        }
-        if value.contains('\n') {
+        if workspace.config.vars.contains_key(name) && value.contains('\n') {
             bail!(
                 "{}: vars.{name}: values can't contain newlines",
                 workspace.host_path.display()

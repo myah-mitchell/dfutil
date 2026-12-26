@@ -1,23 +1,69 @@
 //! Edits to `dfutil.toml` and `host.toml` that keep the user's comments and
 //! formatting, through `toml_edit`.
 
-use crate::config::{HostConfig, PackageDef, PresetDef, ToolDef, VarDef, is_valid_name};
+use crate::config::{
+    HostConfig, PackageDef, PresetDef, ToolDef, VERSION, VERSION_KEY, VarDef, is_valid_name,
+};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 fn load(path: &Path) -> Result<DocumentMut> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
-    text.parse()
-        .with_context(|| format!("parsing {}", path.display()))
+    // A file that isn't there is not made: a repo path that is wrong would
+    // get an empty config of its own, and that one would load.
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
+        crate::config::parse_error(path, &text, error.message(), error.span())
+    })?;
+    // In a file of comments alone they follow whatever is added, so the
+    // stamp goes in under them here, which keeps them at the top.
+    if document.is_empty() && !document.trailing().as_str().unwrap_or_default().is_empty() {
+        let mut comments = document.trailing().as_str().unwrap_or_default().to_string();
+        // The last comment may end the file with no newline of its own.
+        if !comments.ends_with('\n') {
+            comments.push('\n');
+        }
+        document.set_trailing("");
+        document.insert(VERSION_KEY, value(VERSION));
+        if let Some(mut key) = document.key_mut(VERSION_KEY) {
+            key.leaf_decor_mut().set_prefix(comments);
+        }
+    }
+    Ok(document)
 }
 
+/// Writes the file, marked as written by this dfutil.
 fn save(path: &Path, document: &DocumentMut) -> Result<()> {
+    let mut document = document.clone();
+    stamp(&mut document);
     crate::util::write_atomic(path, document.to_string().as_bytes())
+}
+
+/// Sets the file's `dfutil_version` to this dfutil's, unless the file already
+/// names this version or a newer one: an edit never lowers it. A value that
+/// isn't a version is left for the config load to report.
+fn stamp(document: &mut DocumentMut) {
+    let written_by = document.get(VERSION_KEY);
+    let current = crate::config::written_by(VERSION);
+    if written_by.is_some_and(|item| {
+        item.as_str().is_none_or(|text| {
+            crate::config::written_by(text).is_none_or(|version| Some(version) >= current)
+        })
+    }) {
+        return;
+    }
+    let mut stamped = Value::from(VERSION);
+    // A file with no keys above its first section gets the key on its own
+    // line at the top, with a blank line under it.
+    if written_by.is_none()
+        && document
+            .iter()
+            .all(|(_, item)| item.is_table() || item.is_array_of_tables())
+    {
+        stamped.decor_mut().set_suffix("\n");
+    }
+    put(document.as_table_mut(), VERSION_KEY, stamped);
 }
 
 /// Converts a serializable value into a `toml_edit` table.
@@ -109,7 +155,10 @@ pub fn create_host(path: &Path, host: &HostConfig) -> Result<()> {
     }
     let mut text =
         String::from("# This host's dfutil choices. See docs/config.md in the dfutil repo.\n");
-    text.push_str(&toml::to_string(host)?);
+    text.push_str(&toml::to_string(&HostConfig {
+        dfutil_version: Some(VERSION.to_string()),
+        ..host.clone()
+    })?);
     crate::util::write_atomic(path, text.as_bytes())?;
     // May hold secret variable values.
     use std::os::unix::fs::PermissionsExt;
@@ -349,9 +398,10 @@ mod tests {
         let text = "[settings]\n# how a sync pulls\npull = \"rebase\" # keeps local commits\n";
         std::fs::write(&path, text).unwrap();
         setting(&path, "pull", "ff-only").unwrap();
+        let stamp = format!("{VERSION_KEY} = \"{VERSION}\"\n");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            text.replace("rebase", "ff-only")
+            format!("{stamp}\n{}", text.replace("rebase", "ff-only"))
         );
 
         let path = dir.path().join("host.toml");
@@ -363,9 +413,108 @@ mod tests {
         host_var(&path, "email", "you@example.com").unwrap();
         let expected = text
             .replace("= 1", "= 3")
-            .replace("mocha", "latte")
+            .replace("mocha\" # dark\n", &format!("latte\" # dark\n{stamp}"))
             .replace("me@", "you@");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_saved_file_names_the_dfutil_that_wrote_it_and_is_never_lowered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("host.toml");
+        let version_of = |path: &Path| {
+            let document = load(path).unwrap();
+            document[VERSION_KEY].as_str().map(str::to_string)
+        };
+
+        // A new host file carries it.
+        create_host(
+            &path,
+            &HostConfig {
+                repo: "~/dotfiles".into(),
+                ..HostConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(version_of(&path).as_deref(), Some(VERSION));
+        assert_eq!(
+            HostConfig::load(&path).unwrap().dfutil_version.as_deref(),
+            Some(VERSION)
+        );
+
+        // An older one is raised, with its comment kept.
+        std::fs::write(
+            &path,
+            format!("{VERSION_KEY} = \"0.0.1\" # written by\nrepo = \"~/d\"\n"),
+        )
+        .unwrap();
+        host_set(&path, "palette", Some("mocha")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!(
+                "{VERSION_KEY} = \"{VERSION}\" # written by\nrepo = \"~/d\"\npalette = \"mocha\"\n"
+            )
+        );
+
+        // A newer one stays, and so does one that isn't a version.
+        for kept in ["999.0.0", "soon", "soon 5"] {
+            std::fs::write(
+                &path,
+                format!("{VERSION_KEY} = \"{kept}\"\nrepo = \"~/d\"\n"),
+            )
+            .unwrap();
+            host_set(&path, "palette", Some("mocha")).unwrap();
+            assert_eq!(version_of(&path).as_deref(), Some(kept));
+        }
+
+        // A file that starts with a comment and a section gets the key first.
+        let path = dir.path().join("dfutil.toml");
+        std::fs::write(&path, "# my tools\n\n[settings]\npull = \"rebase\"\n").unwrap();
+        add_var(&path, "shell", &VarDef::Value("zsh".into())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!(
+                "{VERSION_KEY} = \"{VERSION}\"\n\n# my tools\n\n[settings]\npull = \"rebase\"\n\n[vars]\nshell = \"zsh\"\n"
+            )
+        );
+
+        // A file of comments alone keeps them at the top.
+        std::fs::write(&path, "# nothing yet\n").unwrap();
+        setting(&path, "pull", "ff-only").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!(
+                "# nothing yet\n{VERSION_KEY} = \"{VERSION}\"\n\n[settings]\npull = \"ff-only\"\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_comment_with_no_newline_stays_a_comment_above_the_stamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("dfutil.toml");
+        std::fs::write(&path, "# nothing yet").unwrap();
+        setting(&path, "pull", "ff-only").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!(
+                "# nothing yet\ndfutil_version = \"{VERSION}\"\n\n[settings]\npull = \"ff-only\"\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_file_that_isnt_there_is_not_made_by_an_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        // A repo path that is wrong: the edit would otherwise make the
+        // directory and an empty config in it, and that config would load.
+        let path = dir.path().join("dotfile/dfutil.toml");
+        let error = setting(&path, "pull", "ff-only").unwrap_err();
+        assert!(format!("{error:#}").contains("reading"), "{error:#}");
+        let variable = VarDef::Value("zsh".into());
+        assert!(add_var(&path, "shell", &variable).is_err());
+        assert!(add_tool(&path, "tool", &ToolDef::default()).is_err());
+        assert!(!path.parent().unwrap().exists());
     }
 
     #[test]
@@ -399,6 +548,7 @@ mod tests {
     fn added_script_tools_keep_tag_versions_and_post_apply() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dfutil.toml");
+        std::fs::write(&path, "").unwrap();
         let tool = ToolDef {
             kind: Some(crate::config::ToolKind::Script),
             repo: Some("zsh-users/zsh-autosuggestions".into()),

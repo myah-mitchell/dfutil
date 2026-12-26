@@ -78,7 +78,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | `var list`, `var set <name> <value>` | Template variables for this host |
 | `hook install` | Installs the pre-commit hook that blocks secret values |
 | `schedule enable [--frequency daily\|weekly]`, `disable`, `status` | Scheduled updates. `--interval` is an alias for `--frequency` |
-| `config validate`, `config show` | Checks the configuration, or prints this host's merged choices |
+| `config validate`, `config show` | Lists the configuration's problems and notes, or prints this host's merged choices |
 
 `apply`, `reinstall`, and `uninstall` ask for confirmation on a terminal and refuse without `--yes` when there's none.
 
@@ -123,7 +123,7 @@ A grouped tree ends with an *Other dotfiles* group, which holds every package th
 
 ### Act on a line
 
-`Enter` opens or closes a line that can be opened. On any other line it opens a menu of the line's actions: `Up` and `Down` choose one and `Enter` runs it. `Esc` closes the menu. A right click opens the same menu for the line under the pointer. Each action also has its own key, shown beside it in the menu, which runs the action with or without the menu open.
+`Enter` opens or closes a line that can be opened. On any other line it opens a menu of the line's actions: `Up` and `Down` choose one, `Home` and `End` go to the first and the last, and `Enter` runs it. `Esc` closes the menu. A right click opens the same menu for the line under the pointer. Each action also has its own key, shown beside it in the menu, which runs the action with or without the menu open.
 
 Press `:` to search every action by name, whatever the cursor is on. Type to narrow the list, then press `Enter` to run the first match.
 
@@ -165,7 +165,7 @@ The pane shows a note in place of the lines when a link at the target leads outs
 
 ### See what is waiting
 
-The To do tab has one line for each kind of work that is waiting, and says so when there is none. The line for dotfiles to deploy and the line for files edited in place each open to a line for every file they count, and both start open. `Left` closes such a line and `Right` opens it again.
+The To do tab has one line for each kind of work that is waiting, and says so when there is none. Config problems come first, since nothing is applied while one is listed. The line for dotfiles to deploy and the line for files edited in place each open to a line for every file they count, and both start open. `Left` closes such a line and `Right` opens it again.
 
 `Right` on an open line, or on a line with no files under it, goes to the tab that lists the line's work, with the cursor on the first thing waiting. On a file's line it goes to that file on the Dotfiles tab. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
 
@@ -196,10 +196,11 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
 | `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
 | `e`, `n`, `A`, `P` | Dotfiles | Edits a file, creates a file, adopts a file, creates a package |
-| `s`, `R` | Settings | Syncs, checks again |
+| `s`, `R` | Settings | Syncs, checks the repos and reads the config again |
 | `e`, `Enter` | Settings, on an option | Changes the option |
 | `e`, `x` | Settings, on a variable | Sets the variable's value on this host, removes the variable |
 | `n` | Settings | Declares a variable |
+| `e`, `R` | Settings, on a problem | Opens the problem's file in the editor, reads the config again |
 | `Left`, `Right` | To do | Closes or opens a line that counts files; `Right` on any other line goes to the tab that lists its work |
 | `o` | To do | Chooses whether dfutil opens on To do |
 
@@ -225,7 +226,7 @@ The `:` search runs the other three from any tab. Their forms offer every packag
 
 ### Change settings
 
-The Settings tab holds three sections, *Repos*, *Options*, and *Variables*, and each closes and opens like any line that holds others. *Repos* lists the content repos with the commits waiting in each, and the update schedule.
+The Settings tab holds three sections, *Repos*, *Options*, and *Variables*, and each closes and opens like any line that holds others. A fourth, *Problems*, is listed above them while a config file has a problem. See [Fix a config problem](#fix-a-config-problem). *Repos* lists the content repos with the commits waiting in each, and the update schedule.
 
 *Options* lists the settings below, each with its value and where the value comes from. Press `e` or `Enter` on one to change it: a list of choices opens, or a field for a number.
 
@@ -255,11 +256,23 @@ The *Variables* section of the Settings tab lists every variable declared under 
 
 `x` refuses while a template still names the variable, and lists those templates. It also refuses a variable that a secondary source declares, and names that source's `dfutil.toml` as the file to remove it from.
 
-Another host that set a value for a removed variable fails to deploy until the value is deleted from its `host.toml`. The error names the file and the variable.
+Another host that set a value for a removed variable keeps the value in its `host.toml`, unused. dfutil notes the file and the variable there until the value is deleted.
+
+### Fix a config problem
+
+dfutil opens even when a config file is wrong. While one is, the Settings tab has a *Problems* section above the others, dfutil opens on it with the cursor on the first problem, and the To do tab has a line that leads to it. Nothing is applied until the section is gone.
+
+1. Select the problem. The detail pane gives the message and the file to fix.
+2. Press `e`. The file opens in the editor named by `VISUAL`, or else `EDITOR`.
+3. Fix the file and close the editor. dfutil reads the config again, and the problem leaves the list once the file loads.
+
+After a change made outside dfutil, press `R` on any tab but Presets to read the config again. dfutil also reads it after each change it makes, and says so when a problem appears.
+
+A problem marked `✗` means the config is bad: dfutil lists no tools or dotfiles and applies nothing, though `s` still syncs and the options still change. A problem marked `↑` means a newer dfutil wrote the file: everything is listed, and `U` syncs and then updates dfutil alone. When both marks are listed, install the newer dfutil by hand. See [Config problems](docs/config.md#config-problems).
 
 ## Use from ansible
 
-Every command takes `--json`. The output always has a `changed` key, and commands that install or sync also have `failed`. The exit code is non-zero on failure.
+Every command takes `--json`. The output always has a `changed` key, and commands that install or sync also have `failed`. The exit code is non-zero on failure, and `2` when a command that only reads ran on a bad config. See [Config problems](docs/config.md#config-problems).
 
 ```yaml
 - name: Apply dfutil

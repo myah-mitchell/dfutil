@@ -20,6 +20,7 @@ pub fn create_package(
     name: &str,
     description: Option<&str>,
 ) -> Result<PathBuf> {
+    workspace.checked()?;
     if !is_valid_name(name) {
         bail!(
             "`{name}` isn't a valid package name (letters, digits, `.`, `_`, `-`, not starting with `.`)"
@@ -50,6 +51,7 @@ pub fn create_package(
 /// directories, where a deploy links it at `relative` under `$HOME`. Returns
 /// the file's path in the repo.
 pub fn create_file(workspace: &Workspace, package: &str, relative: &str) -> Result<PathBuf> {
+    workspace.checked()?;
     let definition = declared_package(workspace, package)?;
     // Checked on the text, since `Path::components` hides inner `.` and empty
     // parts.
@@ -83,6 +85,7 @@ pub fn create_file(workspace: &Workspace, package: &str, relative: &str) -> Resu
 /// Refuses anything but a regular file under `$HOME` and outside every content
 /// repo, and any file a deploy of this package wouldn't link back.
 pub fn adopt(workspace: &Workspace, path: &Path, package: &str) -> Result<PathBuf> {
+    workspace.checked()?;
     let definition = declared_package(workspace, package)?;
     if !definition.when.matches(&workspace.platform) {
         bail!(

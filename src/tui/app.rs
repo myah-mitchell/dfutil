@@ -346,6 +346,9 @@ pub struct App {
     pub status: Option<StatusMessage>,
     pub job: Option<RunningJob>,
     pub quit_armed: bool,
+    /// Set when reading the config again found problems it didn't have, so
+    /// they are said once the event that read it is done with the status.
+    problems_appeared: bool,
     /// Animation frame for the running-job indicator.
     pub frame: usize,
     pub detail_scroll: usize,
@@ -420,6 +423,7 @@ impl App {
             status: None,
             job: None,
             quit_armed: false,
+            problems_appeared: false,
             frame: 0,
             detail_scroll: 0,
             detail_focus: false,
@@ -452,6 +456,11 @@ impl App {
         let notes = app.session.workspace.notes.clone();
         for note in notes {
             app.log_line(format!("note: {note}"));
+        }
+        // A config that has a problem is the first thing to see.
+        if !app.session.workspace.problems.is_empty() {
+            app.show_problems();
+            app.report_problems();
         }
         app
     }
@@ -528,6 +537,10 @@ impl App {
     /// Starts a user-requested job, or refuses it while another runs.
     fn start(&mut self, request: JobRequest) -> Effect {
         if self.refuse_if_busy() {
+            return Effect::None;
+        }
+        if let Some(refused) = self.refusal(&request) {
+            self.fail(refused);
             return Effect::None;
         }
         self.begin(request)
@@ -1080,16 +1093,21 @@ impl App {
     }
 
     /// The lines of the Settings tab: each section, and under an open one
-    /// its repos, options, or template variables. A filter leaves the
+    /// its config problems, repos, options, or template variables. A filter leaves the
     /// lines it matches, under sections it holds open.
     pub fn settings_rows(&self) -> Vec<SettingsRow> {
         let needle = self.needle();
         let filtering = !needle.is_empty();
         let named = |name: &str| name.to_lowercase().contains(&needle);
         let roots = &self.session.workspace.roots;
+        let problems = &self.session.workspace.problems;
         let mut rows = Vec::new();
         for section in Section::ALL {
             let lines: Vec<SettingsRow> = match section {
+                Section::Problems => (0..problems.len())
+                    .filter(|index| named(&problems[*index].message))
+                    .map(SettingsRow::Problem)
+                    .collect(),
                 Section::Repos => (0..roots.len())
                     .filter(|index| named(&roots[*index].name))
                     .map(RepoRow::Root)
@@ -1108,7 +1126,8 @@ impl App {
                     .map(SettingsRow::Variable)
                     .collect(),
             };
-            if filtering && lines.is_empty() {
+            // The Problems section is there only while something is wrong.
+            if lines.is_empty() && (filtering || section == Section::Problems) {
                 continue;
             }
             let open = filtering || !self.settings.closed.contains(&section);
@@ -1272,17 +1291,20 @@ impl App {
     /// again only when one of them changes on disk, or a variable does.
     pub fn change_preview(&self, line: ChangeLine) -> RefMut<'_, Preview> {
         let workspace = &self.session.workspace;
+        // A config that is bad names no secret variables, so a change read
+        // while it loaded can't be shown with its secrets hidden.
+        let known = !workspace.is_bad();
         let item = match line {
-            ChangeLine::Deploy(place) => self
+            ChangeLine::Deploy(place) if known => self
                 .dotfiles
                 .items
                 .as_ref()
                 .and_then(|items| items.get(place)),
-            ChangeLine::Edited(_) => None,
+            _ => None,
         };
         let edit = match line {
-            ChangeLine::Edited(place) => self.dotfiles.edited.get(place),
-            ChangeLine::Deploy(_) => None,
+            ChangeLine::Edited(place) if known => self.dotfiles.edited.get(place),
+            _ => None,
         };
         // The package file this host deploys at the target.
         let entry = item.and_then(|item| self.deployed_files.get(&item.target));
@@ -1431,6 +1453,10 @@ impl App {
     }
 
     fn settle(&mut self) {
+        // Said last, over whatever the event said of its own success.
+        if std::mem::take(&mut self.problems_appeared) {
+            self.report_problems();
+        }
         self.normalize();
         let key = self.detail_key();
         if key != self.detail_for {
@@ -1712,6 +1738,7 @@ impl App {
             .as_ref()
             .map_or(0, |plan| plan.changes().count());
         [
+            TodoRow::Problems(self.session.workspace.problems.len()),
             TodoRow::Tools(tools),
             TodoRow::Deploy(self.dotfiles.pending()),
             TodoRow::Edited(self.dotfiles.edited.len()),
@@ -1774,10 +1801,21 @@ impl App {
                 self.want(JobRequest::LoadDotfiles);
                 self.want(JobRequest::LoadSync);
                 self.info("checking tools, dotfiles, and repos again");
+                self.read_config_again();
             }
             _ => {}
         }
         Effect::None
+    }
+
+    /// Shows the config problems: the Settings tab, with the cursor on the
+    /// first of them.
+    fn show_problems(&mut self) {
+        // A filter could be hiding the line.
+        self.filter.clear();
+        self.show_tab(Tab::Settings);
+        self.settings.closed.remove(&Section::Problems);
+        self.select_settings_row(&SettingsRow::Problem(0));
     }
 
     /// Shows what the highlighted To do line counts: its area's tab, with
@@ -1790,6 +1828,7 @@ impl App {
         self.filter.clear();
         self.show_tab(Tab::of(row.panel()));
         let index = match row {
+            TodoRow::Problems(_) => return self.show_problems(),
             TodoRow::Tools(_) => {
                 let rows = self.tools.rows();
                 self.tool_items().iter().position(|item| {
@@ -1902,6 +1941,7 @@ impl App {
             },
             Panel::Settings => match self.current_settings_row() {
                 Some(SettingsRow::Section { section, .. }) => Some(section.title().into()),
+                Some(SettingsRow::Problem(_)) => Some("Problem".into()),
                 Some(SettingsRow::Repo(RepoRow::Root(index))) => {
                     Some(self.session.workspace.roots[index].name.clone())
                 }
@@ -2651,6 +2691,10 @@ impl App {
                     button("n", KeyCode::Char('n'), "new file"),
                 ],
                 Panel::Settings => match self.current_settings_row() {
+                    Some(SettingsRow::Problem(_)) => vec![
+                        button("e", KeyCode::Char('e'), "edit the file"),
+                        button("R", KeyCode::Char('R'), "read again"),
+                    ],
                     Some(SettingsRow::Option(_)) => {
                         vec![button("e", KeyCode::Char('e'), "change")]
                     }
@@ -2668,6 +2712,9 @@ impl App {
                             hints.push(button("space", KeyCode::Char(' '), "open/close"));
                         }
                         match section {
+                            Section::Problems => {
+                                hints.push(button("R", KeyCode::Char('R'), "read again"));
+                            }
                             Section::Repos => {
                                 hints.push(button("s", KeyCode::Char('s'), "sync"));
                                 hints.push(button("R", KeyCode::Char('R'), "check again"));
@@ -2715,6 +2762,7 @@ impl App {
             return Vec::new();
         };
         let mut actions = match row {
+            TodoRow::Problems(_) => vec![button("R", KeyCode::Char('R'), "Read the config again")],
             TodoRow::Tools(count) => vec![primary(
                 "a",
                 KeyCode::Char('a'),
@@ -2901,6 +2949,9 @@ impl App {
                         actions.push(open_button(open, ""));
                     }
                     match section {
+                        Section::Problems => {
+                            actions.push(button("R", KeyCode::Char('R'), "Read the config again"));
+                        }
                         Section::Repos => {
                             actions.push(button("s", KeyCode::Char('s'), "Sync now"));
                             actions.push(button("R", KeyCode::Char('R'), "Check again"));
@@ -2912,6 +2963,10 @@ impl App {
                     }
                     actions
                 }
+                Some(SettingsRow::Problem(_)) => vec![
+                    primary("e", KeyCode::Char('e'), "Open the file in the editor"),
+                    button("R", KeyCode::Char('R'), "Read the config again"),
+                ],
                 Some(SettingsRow::Repo(RepoRow::Root(_))) => vec![
                     primary("s", KeyCode::Char('s'), "Sync now"),
                     button("U", KeyCode::Char('U'), "Sync and apply"),
@@ -3115,6 +3170,7 @@ impl App {
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadPlan);
                 self.info("looking up tool versions again");
+                self.read_config_again();
             }
             KeyCode::Char('u') => self.tools_update(),
             KeyCode::Char('r') => self.tools_reinstall(),
@@ -3163,14 +3219,14 @@ impl App {
         let mut lines = plan_lines(&plan);
         lines.push(String::new());
         lines.push("Dotfiles are deployed afterwards.".into());
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Apply {count} change(s)?"),
             lines,
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Apply(plan)),
             then: None,
-        }));
+        });
     }
 
     /// Installs, upgrades, or keeps the marked or highlighted tools.
@@ -3220,14 +3276,14 @@ impl App {
                 skipped.join(", ")
             ));
         }
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Update {} tool(s)?", names.len()),
             lines,
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Install(names)),
             then: None,
-        }));
+        });
     }
 
     fn tools_reinstall(&mut self) {
@@ -3252,14 +3308,14 @@ impl App {
                 },
             )
             .collect();
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Reinstall {} tool(s)?", names.len()),
             lines,
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Reinstall(names)),
             then: None,
-        }));
+        });
     }
 
     fn tools_uninstall(&mut self) {
@@ -3293,14 +3349,14 @@ impl App {
             "The tools are dropped from this host's list, or excluded when a preset selects them."
                 .into(),
         );
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Uninstall {} tool(s)?", names.len()),
             lines,
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Uninstall(names)),
             then: None,
-        }));
+        });
     }
 
     fn tools_rollback(&mut self) {
@@ -3349,7 +3405,7 @@ impl App {
             return;
         };
         let (name, installed) = (row.name.clone(), row.installed.clone().unwrap_or_default());
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Roll back {name}?"),
             lines: vec![
                 format!("rollback   {name:<20} {installed} -> {version}"),
@@ -3360,7 +3416,7 @@ impl App {
             yes: false,
             request: Some(JobRequest::Rollback(name, Some(version))),
             then: None,
-        }));
+        });
     }
 
     // ----- add-tool form --------------------------------------------------
@@ -3752,6 +3808,7 @@ impl App {
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadDotfiles);
                 self.info("checking dotfiles again");
+                self.read_config_again();
             }
             KeyCode::Char('d') => return self.start(JobRequest::Deploy),
             KeyCode::Char('c') => self.dotfiles_capture(),
@@ -3799,7 +3856,14 @@ impl App {
     /// Records how an editor run on `path` went and re-reads the dotfiles,
     /// since the edit may change what a deploy would do.
     pub fn after_edit(&mut self, path: &Path, result: Result<(), String>) {
+        let problems = &self.session.workspace.problems;
+        let fixing = problems.iter().any(|problem| problem.file == path);
         match result {
+            // The file was opened to fix the config, so see whether it did.
+            Ok(()) if fixing => {
+                self.log_line(format!("edited {}", path.display()));
+                self.read_config_again();
+            }
             Ok(()) => {
                 self.log_line(format!("edited {}", path.display()));
                 self.say(
@@ -3978,7 +4042,7 @@ impl App {
             .filter(|edit| edit.problem.is_none())
             .count();
         let request = (capturable > 0).then_some(JobRequest::Capture);
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: if capturable > 0 {
                 format!("Capture {capturable} edited file(s) into their templates?")
             } else {
@@ -3989,7 +4053,7 @@ impl App {
             yes: false,
             request,
             then: None,
-        }));
+        });
     }
 
     fn open_edit_var(&mut self, name: String) {
@@ -4028,6 +4092,12 @@ impl App {
                 self.want(JobRequest::LoadSync);
                 self.want(JobRequest::LoadSchedule);
                 self.info("checking the repos and the schedule");
+                self.read_config_again();
+            }
+            (KeyCode::Char('e'), Some(SettingsRow::Problem(index))) => {
+                if let Some(problem) = self.session.workspace.problems.get(index) {
+                    return self.edit(problem.file.clone());
+                }
             }
             (KeyCode::Char('s'), _) => return self.start(JobRequest::Sync),
             (KeyCode::Char('n'), _) => self.open_new_var(),
@@ -4087,16 +4157,108 @@ impl App {
     /// each area's cursor on the line it was on.
     fn reload_config(&mut self) -> Result<(), String> {
         let mut result = Ok(());
+        let before = self.session.workspace.problems.clone();
         // The lines are read before the config is, to find them again.
         self.keeping_cursors(|app| {
             result = app.session.reload().map_err(|error| format!("{error:#}"));
             if result.is_ok() {
                 app.refresh_package_files();
             }
+            // What the last preview listed was read from a config that no
+            // longer loads.
+            if app.session.workspace.is_bad() {
+                if let Some(items) = &mut app.dotfiles.items {
+                    items.clear();
+                }
+                app.dotfiles.edited.clear();
+            }
         });
         result?;
+        // A problem counts as new by what it says, not by where it is in
+        // the list or on which line of its file.
+        let said = |problem: &crate::config::Problem| {
+            let mut message = problem.message.clone();
+            message.retain(|character| !character.is_ascii_digit());
+            (problem.kind, problem.file.clone(), message)
+        };
+        let known: Vec<_> = before.iter().map(said).collect();
+        let problems = &self.session.workspace.problems;
+        self.problems_appeared = problems
+            .iter()
+            .any(|problem| !known.contains(&said(problem)));
         self.close_menu_of(|run| matches!(run, Run::Choose(..)));
         Ok(())
+    }
+
+    /// Reads the config files again, for a change made outside dfutil: a
+    /// fix to a problem, or a new one. Says which when it is either.
+    fn read_config_again(&mut self) {
+        let had_problems = !self.session.workspace.problems.is_empty();
+        // A job that changes things reads the config itself when it ends.
+        // Only a wait for a fix is worth a word about it.
+        if self.job.as_ref().is_some_and(|job| job.reload) {
+            if had_problems {
+                self.refuse_if_busy();
+            }
+            return;
+        }
+        match self.reload_config() {
+            Ok(()) if self.session.workspace.problems.is_empty() => {
+                if had_problems {
+                    self.say("✓ the config loads again", Tone::Success);
+                }
+            }
+            // The same problems as before are said again.
+            Ok(()) => self.problems_appeared = true,
+            Err(error) => self.fail(format!("reading the config failed: {error}")),
+        }
+        self.want(JobRequest::LoadPlan);
+        self.want(JobRequest::LoadDotfiles);
+    }
+
+    /// Says how many problems the config files have, and what that stops.
+    fn report_problems(&mut self) {
+        let workspace = &self.session.workspace;
+        let count = workspace.problems.len();
+        let stops = if workspace.is_bad() {
+            "nothing is applied until the config loads"
+        } else {
+            "update dfutil to apply changes"
+        };
+        self.fail(format!("{count} config problem(s): {stops}"));
+    }
+
+    /// Why a job can't run while the config has a problem, when it can't.
+    /// The job applies the same rule itself; asking first keeps a dialog
+    /// from offering what would only fail.
+    fn refusal(&self, request: &JobRequest) -> Option<String> {
+        let only: Option<BTreeSet<String>> = match request {
+            JobRequest::LoadPlan
+            | JobRequest::LoadDotfiles
+            | JobRequest::LoadSync
+            | JobRequest::LoadSchedule
+            | JobRequest::Sync
+            | JobRequest::Update => return None,
+            JobRequest::Reinstall(names) | JobRequest::Install(names) => {
+                Some(names.iter().cloned().collect())
+            }
+            _ => None,
+        };
+        let refused = self.session.check(only.as_ref()).err()?;
+        Some(format!("{refused:#}"))
+    }
+
+    /// Opens a yes/no dialog, unless it asks for a job the config's
+    /// problems refuse, which it says instead.
+    fn ask(&mut self, confirm: Confirm) {
+        match confirm
+            .request
+            .as_ref()
+            .and_then(|request| self.refusal(request))
+        {
+            Some(refused) => self.fail(refused),
+            None => self.modal = Some(Modal::Confirm(confirm)),
+        }
     }
 
     // ----- options ----------------------------------------------------------
@@ -4265,7 +4427,8 @@ impl App {
         };
         let (current, source) = self.setting_value(setting);
         let set_here = setting.shared() || source == "host.toml";
-        let same = label.eq_ignore_ascii_case(&current);
+        // A config that is bad may show a value its file doesn't hold.
+        let same = label.eq_ignore_ascii_case(&current) && !self.session.workspace.is_bad();
         if saved.is_some() && set_here && same {
             self.info(format!("{} is already {label}", setting.label()));
             return Effect::None;
@@ -4278,7 +4441,7 @@ impl App {
             Setting::Palette => self.pick_palette(label),
             // Only a scope other than the one in force moves anything.
             Setting::Scope if !same => {
-                self.modal = Some(Modal::Confirm(Confirm {
+                self.ask(Confirm {
                     title: "Change where tools are installed?".into(),
                     lines: vec![
                         format!("scope      {current} -> {label}"),
@@ -4292,7 +4455,7 @@ impl App {
                     yes: false,
                     request: None,
                     then: Some(Then::Choose(setting, index)),
-                }));
+                });
                 Effect::None
             }
             _ => self.save_choice(setting, &label, saved.as_deref()),
@@ -4467,14 +4630,14 @@ impl App {
             lines.extend(users.iter().map(|path| path.display().to_string()));
             lines.push(String::new());
             lines.push("Take it out of them first, then remove it here.".into());
-            self.modal = Some(Modal::Confirm(Confirm {
+            self.ask(Confirm {
                 title: format!("{name} is still in use"),
                 lines,
                 scroll: 0,
                 yes: false,
                 request: None,
                 then: None,
-            }));
+            });
             return;
         }
         let config = workspace.main_config_file();
@@ -4499,7 +4662,7 @@ impl App {
             ));
             return;
         }
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: format!("Remove variable {name}?"),
             lines: vec![
                 format!("remove     {name}"),
@@ -4507,14 +4670,14 @@ impl App {
                 format!("It is taken out of [vars] in {}", config.display()),
                 "and this host's value out of host.toml. No template names it.".into(),
                 String::new(),
-                "Another host that still sets it in its own host.toml can't render".into(),
-                "templates until the value is removed there too.".into(),
+                "Another host that still sets it in its own host.toml keeps the value".into(),
+                "there, unused, and dfutil notes it.".into(),
             ],
             scroll: 0,
             yes: false,
             request: None,
             then: Some(Then::RemoveVar(name)),
-        }));
+        });
     }
 
     fn remove_var(&mut self, name: &str) {
@@ -4559,14 +4722,14 @@ impl App {
                 ));
             }
         }
-        self.modal = Some(Modal::Confirm(Confirm {
+        self.ask(Confirm {
             title: "Update everything now?".into(),
             lines,
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Update),
             then: None,
-        }));
+        });
     }
 }
 
