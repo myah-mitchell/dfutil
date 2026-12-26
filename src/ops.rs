@@ -166,7 +166,7 @@ impl Session {
     pub fn capture(&self, write: bool) -> Result<Vec<deploy::Edited>> {
         let _locks = if write { self.lock()? } else { Vec::new() };
         let mut state = self.deploy_state()?;
-        let edited = deploy::capture_all(&self.workspace, &mut state, write)?;
+        let edited = deploy::capture_all(&self.workspace, &self.selection, &mut state, write)?;
         if write {
             state::save(&self.workspace.paths.deploy_state, &state)?;
         }
@@ -185,7 +185,7 @@ impl Session {
         gitops::clone_missing(&self.workspace, &log)?;
         self.reload()?;
         let mut state = self.deploy_state()?;
-        let captured = deploy::capture_all(&self.workspace, &mut state, true)?;
+        let captured = deploy::capture_all(&self.workspace, &self.selection, &mut state, true)?;
         state::save(&self.workspace.paths.deploy_state, &state)?;
         for edited in &captured {
             match &edited.problem {

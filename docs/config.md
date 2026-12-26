@@ -217,7 +217,7 @@ The terminal UI's Dotfiles tab creates packages and files and moves existing fil
 
 ## Templates and variables
 
-A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/.gitconfig.tmpl` deploys to `~/.gitconfig`. The rendered copy lives under `~/.local/share/dfutil/rendered/`, and the link in `$HOME` points there.
+A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/.gitconfig.tmpl` deploys to `~/.gitconfig`. The rendered copy lives under `~/.local/share/dfutil/rendered/`, and the link in `$HOME` points there. A deploy removes every file in that directory that no template renders to, such as the copy of a template that moved or was deleted. `dfutil deploy --dry-run` lists them first. A package can't deploy a file to that directory or over one of its parents.
 
 ```text
 [user]
@@ -250,6 +250,8 @@ A variable can't reuse a built-in name, or start with `palette.` or `font.`.
 ### Editing rendered files
 
 Editors write through the symlink into the rendered copy. `dfutil deploy` won't overwrite a rendered file that was edited this way; `dfutil capture` copies the edit back into the template instead. Unchanged lines keep their template text, and in changed lines any text equal to a variable's value is turned back into `{{ name }}`. Capture prints the lines where that happened, so a coincidental match can be checked. It refuses when the template or variables changed since the last render, since the edit can't be mapped safely then. `dfutil sync` and `dfutil update` capture first.
+
+Capture writes to the template that renders to the edited copy. When that template moved, the edit goes into the template that deploys at the same path. While a package can't be read, such as one with a bad `.linkignore` pattern, capture reports each edit and writes nothing. When a plain file has taken the template's place, the edit can't be captured: deploy skips the file and keeps the copy. Put the edit in the plain file yourself, then run `dfutil deploy --force`.
 
 ### Secret variables
 

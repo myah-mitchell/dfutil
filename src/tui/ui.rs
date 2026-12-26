@@ -1982,7 +1982,7 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
                         "A real file is in the way. Deploy moves it aside with a timestamped .bak suffix, then links."
                     }
                     Change::Pruned => {
-                        "The link points at a file the repos no longer have. Deploy removes it."
+                        "Nothing in the repos uses this any more. Deploy removes it."
                     }
                     Change::Rerendered => {
                         "The template or a variable changed. Deploy renders it again."
