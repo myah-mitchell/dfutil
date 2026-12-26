@@ -590,28 +590,11 @@ fn dispatch(
             Ok(output.report(&report))
         }
         Command::Var(VarCommand::List) => {
-            let vars = crate::deploy::template::workspace_vars(&session.workspace)?;
-            let rows: Vec<serde_json::Value> = session
-                .workspace
-                .config
-                .vars
-                .iter()
-                .map(|(name, definition)| {
-                    let value = vars.get(name).map(|value| if definition.is_secret() { "(secret)".to_string() } else { value.clone() });
-                    json!({ "name": name, "value": value, "secret": definition.is_secret(), "description": definition.description() })
-                })
-                .collect();
+            let rows = var_rows(session)?;
             if output.json {
-                output.print_json(json!({
-                    "changed": false,
-                    "vars": rows,
-                    "problems": session.workspace.problems,
-                }));
+                output.print_json(var_list_json(session, &rows));
             } else {
-                for row in &rows {
-                    let value = row["value"].as_str().unwrap_or("(not set)");
-                    println!("{:<24} {value}", row["name"].as_str().unwrap_or_default());
-                }
+                print!("{}", var_list_text(&rows));
             }
             Ok(0)
         }
@@ -804,11 +787,71 @@ fn dispatch(
             Ok(0)
         }
         Command::Config(ConfigCommand::Show) => {
-            let text = toml::to_string_pretty(&serde_json::to_value(ShowConfig::from(&*session))?)?;
-            print!("{text}");
+            print!("{}", shown_config(session)?);
             Ok(0)
         }
     }
+}
+
+/// Printed in place of a secret variable's value.
+const SECRET: &str = "(secret)";
+
+/// Printed in place of a value no config that loaded declares: nothing says
+/// it isn't a secret.
+const HIDDEN: &str = "(hidden)";
+
+/// One row for each declared variable: its name, the value this host
+/// renders with (a secret's is replaced by [`SECRET`], and one that isn't
+/// set is null), whether it is secret, and its description.
+fn var_rows(session: &Session) -> Result<Vec<serde_json::Value>> {
+    let vars = crate::deploy::template::workspace_vars(&session.workspace)?;
+    Ok(session
+        .workspace
+        .config
+        .vars
+        .iter()
+        .map(|(name, definition)| {
+            let value = vars.get(name).map(|value| {
+                if definition.is_secret() {
+                    SECRET.to_string()
+                } else {
+                    value.clone()
+                }
+            });
+            json!({
+                "name": name,
+                "value": value,
+                "secret": definition.is_secret(),
+                "description": definition.description(),
+            })
+        })
+        .collect())
+}
+
+/// What `var list --json` prints.
+fn var_list_json(session: &Session, rows: &[serde_json::Value]) -> serde_json::Value {
+    json!({
+        "changed": false,
+        "vars": rows,
+        "problems": session.workspace.problems,
+    })
+}
+
+/// What `var list` prints: one line for each variable.
+fn var_list_text(rows: &[serde_json::Value]) -> String {
+    rows.iter()
+        .map(|row| {
+            let value = row["value"].as_str().unwrap_or("(not set)");
+            format!("{:<24} {value}\n", row["name"].as_str().unwrap_or_default())
+        })
+        .collect()
+}
+
+/// What `config show` prints: this host's choices and what they select, as
+/// TOML.
+fn shown_config(session: &Session) -> Result<String> {
+    let shown = serde_json::to_value(ShowConfig::from(session))?;
+    Ok(toml::to_string_pretty(&shown)?)
 }
 
 #[derive(Serialize)]
@@ -823,8 +866,19 @@ struct ShowConfig {
 
 impl From<&Session> for ShowConfig {
     fn from(session: &Session) -> Self {
+        // A variable's value is printed only when a config that loaded
+        // declares it and doesn't mark it secret. A config that is bad
+        // declares none, so every value is hidden then.
+        let mut host = session.workspace.host.clone();
+        for (name, value) in &mut host.vars {
+            match session.workspace.config.vars.get(name) {
+                Some(definition) if !definition.is_secret() => {}
+                Some(_) => *value = SECRET.into(),
+                None => *value = HIDDEN.into(),
+            }
+        }
         Self {
-            host: session.workspace.host.clone(),
+            host,
             selected_tools: session.selection.tools.clone(),
             selected_packages: session.selection.packages.clone(),
             shells: session.selection.shells.clone(),
@@ -1363,6 +1417,61 @@ mod tests {
         std::fs::write(&config, "dfutil_version = \"999.0.0\"\n").unwrap();
         assert_eq!(run_in(home.path(), &host, &["status"]).unwrap(), 0);
         assert!(run_in(home.path(), &host, &["apply"]).is_err());
+    }
+
+    /// A host with a plain variable it overrides, one it leaves unset, a
+    /// secret, and a value no config declares.
+    fn setup_with_vars() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (home, host, config) = setup();
+        std::fs::write(
+            &config,
+            r#"[vars]
+editor = "nvim"
+git_email = { description = "Commit email" }
+token = { secret = true, description = "API token" }
+"#,
+        )
+        .unwrap();
+        for (name, value) in [
+            ("editor", "hx"),
+            ("token", "hunter2-token"),
+            ("stale", "left-behind"),
+        ] {
+            crate::config_edit::host_var(&host, name, value).unwrap();
+        }
+        (home, host, config)
+    }
+
+    #[test]
+    fn config_show_prints_no_value_that_may_be_a_secret() {
+        let (home, host, config) = setup_with_vars();
+        let shown = |session: &Session| {
+            let text = shown_config(session).unwrap();
+            assert!(
+                !text.contains("hunter2") && !text.contains("left-behind"),
+                "{text}"
+            );
+            let table: toml::Table = text.parse().unwrap();
+            table["host"]["vars"].clone()
+        };
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let vars = shown(&session);
+        assert_eq!(vars["editor"].as_str(), Some("hx"));
+        assert_eq!(vars["token"].as_str(), Some("(secret)"));
+        // No config declares it, so nothing says it isn't a secret.
+        assert_eq!(vars["stale"].as_str(), Some("(hidden)"));
+        // The file itself keeps the values.
+        let text = std::fs::read_to_string(&host).unwrap();
+        assert!(text.contains("hunter2-token"), "{text}");
+
+        // A config that is bad declares nothing, so every value is hidden.
+        std::fs::write(&config, "[vars\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let vars = shown(&session);
+        for name in ["editor", "token", "stale"] {
+            assert_eq!(vars[name].as_str(), Some("(hidden)"), "{name}");
+        }
+        assert_eq!(run_in(home.path(), &host, &["config", "show"]).unwrap(), 2);
     }
 
     #[test]
