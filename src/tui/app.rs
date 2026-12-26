@@ -2027,19 +2027,25 @@ impl App {
     }
 
     /// Whether `hit` is a line that a click only selects, so a double click
-    /// can stand for Enter. Every line of the Tools tree that holds others,
-    /// but a tool's own, already opens and closes on each click.
+    /// can stand for Enter. A line of the Tools tree that holds others
+    /// already opens and closes on each click.
     fn is_plain_line(&self, hit: &Hit) -> bool {
         if self.modal.is_some() {
             return false;
         }
         match hit {
-            Hit::ToolItem(index) => self.tool_items().get(*index).is_some_and(|item| {
-                !matches!(
-                    item,
-                    ToolItem::Header { .. } | ToolItem::Group { .. } | ToolItem::Package { .. }
-                )
-            }),
+            Hit::ToolItem(index) => self
+                .tool_items()
+                .get(*index)
+                .is_some_and(|item| match item {
+                    ToolItem::Header { .. } | ToolItem::Group { .. } | ToolItem::Package { .. } => {
+                        false
+                    }
+                    ToolItem::Tool(tool) => self.tool_state(*tool).is_none(),
+                    ToolItem::File { .. } | ToolItem::Binary { .. } | ToolItem::Requires { .. } => {
+                        true
+                    }
+                }),
             Hit::Preset(_) | Hit::DotRow(_) | Hit::VarRow(_) | Hit::RepoRow(_) | Hit::Todo(_) => {
                 true
             }
@@ -2111,11 +2117,8 @@ impl App {
         match hit {
             Hit::Tab(tab) => self.show_tab(tab),
             Hit::ToolItem(index) => {
-                // A line that holds others opens and closes on a click, but
-                // a tool's line is only selected, since a click usually
-                // means to act on it.
+                // A line that holds others opens and closes on a click.
                 if let Some(item) = self.tool_items().get(index)
-                    && !matches!(item, ToolItem::Tool(_))
                     && let Some((key, open)) = self.tool_node(item)
                 {
                     self.set_open(key, !open);

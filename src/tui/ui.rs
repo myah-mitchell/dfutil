@@ -573,8 +573,9 @@ impl Lists {
         let tools = app.tool_items();
         let presets = app.preset_items();
         let dots = app.dot_rows();
+        let lift = app.tools.grouping.lift();
         Self {
-            tool_depths: tools.iter().map(ToolItem::depth).collect(),
+            tool_depths: tools.iter().map(|item| item.depth() - lift).collect(),
             preset_depths: presets.iter().map(PresetItem::depth).collect(),
             dot_depths: dots.iter().map(DotRow::depth).collect(),
             tools,
@@ -2534,7 +2535,7 @@ const HELP: &[(&str, &str)] = &[
     ("space", "mark a tool, or open and close a group"),
     ("right, Enter", "on a required tool, go to its line"),
     ("m", "mark or clear every shown tool"),
-    ("g", "group by status, preset, or category"),
+    ("g", "group by status, preset, or category, or list by name"),
     ("u", "install or update the marked or highlighted tools"),
     ("r, b, x", "reinstall, roll back, uninstall"),
     ("e", "edit a config file"),
@@ -2558,7 +2559,11 @@ const HELP: &[(&str, &str)] = &[
     ("o", "open dfutil on this tab, or not"),
     ("Mouse", ""),
     ("click", "select; a tab, key chip, or button runs it"),
-    ("double click", "the same as Enter on that line"),
+    ("click a line", "open or close it, when it holds others"),
+    (
+        "double click",
+        "the same as Enter, on a line that holds none",
+    ),
     (
         "scrollbar",
         "click or drag to move the tree or the detail pane",

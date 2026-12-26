@@ -498,7 +498,7 @@ fn tool_lines_show_a_status_glyph() {
 // ----- grouping, groups, and filtering ----------------------------------
 
 #[test]
-fn g_switches_between_status_preset_and_category_groups() {
+fn g_switches_between_status_preset_category_and_name() {
     let mut fixture = Fixture::new();
     fixture.settle();
     assert_eq!(fixture.app.tools.grouping, Grouping::Status);
@@ -518,7 +518,151 @@ fn g_switches_between_status_preset_and_category_groups() {
     assert_eq!(labels.len(), 2, "{labels:?}");
 
     fixture.ch('g');
+    assert_eq!(fixture.app.tools.grouping, Grouping::Name);
+    assert!(fixture.header_labels().is_empty());
+    assert_eq!(fixture.tool_lines(), ["extra", "hello"]);
+    assert!(fixture.status().contains("grouped by name"));
+
+    fixture.ch('g');
     assert_eq!(fixture.app.tools.grouping, Grouping::Status);
+}
+
+/// The names on the tool and package lines of the Tools tree, in order.
+fn names_in_the_tools_tree(fixture: &Fixture) -> Vec<String> {
+    let rows = fixture.app.tools.rows();
+    fixture
+        .app
+        .tool_items()
+        .iter()
+        .filter_map(|item| match item {
+            ToolItem::Tool(index) => Some(rows[*index].name.clone()),
+            ToolItem::Package { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_name_grouping_is_one_list_with_no_group_lines() {
+    let config = REPO.replace("zsh = {}", "zsh = {}\ngit = {}");
+    let mut fixture = Fixture::with_config(&config, &[("git/.gitconfig", "[user]\n")]);
+    fixture.settle();
+    fixture.click_hit(Hit::Grouping(Grouping::Name));
+    assert_eq!(fixture.app.tools.grouping, Grouping::Name);
+    // Tools and the package no tool brings share the list, by name.
+    assert!(fixture.header_labels().is_empty());
+    assert_eq!(names_in_the_tools_tree(&fixture), ["extra", "git", "hello"]);
+    let screen = fixture.screen();
+    assert!(!screen.contains("Other dotfiles"), "{screen}");
+    assert!(!screen.contains("Needs attention"), "{screen}");
+    // With no group line over them, the lines start at the edge.
+    for line in ["[ ] ○ extra", "▸ git  1 file(s)", "[ ] + hello"] {
+        let found = screen
+            .lines()
+            .find(|row| row.contains(line))
+            .unwrap_or_else(|| panic!("no {line}: {screen}"));
+        let before = found.split(line).next().unwrap();
+        assert!(!before.contains('─'), "{found}");
+    }
+
+    // A tool opens to the same lines, one step in.
+    fixture.select_tool("hello");
+    let tool = fixture.app.tools.list.cursor;
+    fixture.press(KeyCode::Right);
+    let screen = fixture.screen();
+    assert!(screen.contains("├─ ▾ Config files 2"), "{screen}");
+    assert!(screen.contains("│  └─ ~/.zshrc"), "{screen}");
+    assert!(!screen.contains("│  ├─ ▾ Config files 2"), "{screen}");
+    // Left walks from a file to its group, and from there to the tool.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::File { .. })
+    ));
+    fixture.press(KeyCode::Left);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Group { .. })
+    ));
+    fixture.press(KeyCode::Left);
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.tools.list.cursor, tool);
+    // Left on a line at the edge has nowhere to go.
+    fixture.press(KeyCode::Left);
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
+
+    // The package opens to its files.
+    fixture.press(KeyCode::Up);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::Package { name, open: false, .. }) if name == "git"
+    ));
+    fixture.press(KeyCode::Right);
+    assert!(
+        fixture.screen().contains("└─ .gitconfig"),
+        "{}",
+        fixture.screen()
+    );
+
+    // Marks and the filter work on the list as they do under a grouping.
+    fixture.ch('m');
+    assert_eq!(fixture.app.tools.marked.len(), 2);
+    fixture.ch('m');
+    fixture.ch('/');
+    fixture.type_text("gitconfig");
+    assert_eq!(names_in_the_tools_tree(&fixture), ["git"]);
+    fixture.press(KeyCode::Esc);
+    fixture.ch('/');
+    fixture.type_text("zshrc");
+    assert_eq!(names_in_the_tools_tree(&fixture), ["hello"]);
+    assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    // Clearing the filter leaves the cursor on the line it found.
+    fixture.press(KeyCode::Esc);
+    assert!(matches!(
+        fixture.app.current_item(),
+        Some(ToolItem::File { tool: Some(tool), .. }) if tool == "hello"
+    ));
+    assert_eq!(names_in_the_tools_tree(&fixture), ["extra", "git", "hello"]);
+}
+
+#[test]
+fn a_click_on_a_tool_line_opens_and_closes_it() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.click_text("Not selected");
+    assert_eq!(
+        fixture.app.tool_open(0).or(fixture.app.tool_open(1)),
+        Some(false)
+    );
+    // Past the mark box, a click opens the tool's lines.
+    let (column, row) = position_of(&fixture.screen(), "[ ] + hello");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 6, row);
+    assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
+    assert!(fixture.app.tools.marked.is_empty());
+    assert!(fixture.screen().contains("hello ▾"), "{}", fixture.screen());
+    assert!(fixture.screen().contains("Config files 2"));
+    // A second click right after closes it: it isn't Enter there.
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 6, row);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.screen().contains("hello ▸"), "{}", fixture.screen());
+    // The mark box marks and leaves the tool closed.
+    fixture.click_text("[ ] + hello");
+    assert!(fixture.app.tools.marked.contains("hello"));
+    assert!(fixture.screen().contains("hello ▸"), "{}", fixture.screen());
+
+    // A tool with nothing under it is selected, and a double click on it
+    // is Enter.
+    let (column, row) = position_of(&fixture.screen(), "[ ] ○ extra");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 6, row);
+    assert_eq!(fixture.app.current_tool().unwrap().name, "extra");
+    assert!(fixture.app.modal.is_none());
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 6, row);
+    assert!(fixture.app.modal.is_some(), "the action menu opens");
 }
 
 #[test]
@@ -3363,8 +3507,11 @@ fn a_package_no_tool_names_is_listed_under_other_dotfiles() {
 
     // The tools tree ends with the group, whatever the tools are grouped by.
     fixture.ch('2');
-    for _ in Grouping::ALL {
-        assert_eq!(fixture.header_labels().last(), Some(&other));
+    for grouping in Grouping::ALL {
+        assert_eq!(fixture.app.tools.grouping, grouping);
+        // The list by name has no groups, this one included.
+        let last = (grouping != Grouping::Name).then_some(&other);
+        assert_eq!(fixture.header_labels().last(), last);
         fixture.ch('g');
     }
     let items = fixture.app.tool_items();

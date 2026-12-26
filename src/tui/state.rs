@@ -300,16 +300,24 @@ pub enum Grouping {
     Status,
     Preset,
     Category,
+    /// No groups: every tool, and every package no tool brings, by name.
+    Name,
 }
 
 impl Grouping {
-    pub const ALL: [Grouping; 3] = [Grouping::Status, Grouping::Preset, Grouping::Category];
+    pub const ALL: [Grouping; 4] = [
+        Grouping::Status,
+        Grouping::Preset,
+        Grouping::Category,
+        Grouping::Name,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Grouping::Status => "status",
             Grouping::Preset => "preset",
             Grouping::Category => "category",
+            Grouping::Name => "name",
         }
     }
 
@@ -317,8 +325,15 @@ impl Grouping {
         match self {
             Grouping::Status => Grouping::Preset,
             Grouping::Preset => Grouping::Category,
-            Grouping::Category => Grouping::Status,
+            Grouping::Category => Grouping::Name,
+            Grouping::Name => Grouping::Status,
         }
+    }
+
+    /// How far left its lines sit of where [`ToolItem::depth`] puts them:
+    /// with no group lines over them, tools start at the edge.
+    pub fn lift(self) -> usize {
+        usize::from(self == Grouping::Name)
     }
 }
 
@@ -573,35 +588,35 @@ impl ToolsState {
     /// files when opened. With a `needle`, only the packages it matches by
     /// name or by a file's path, one holding a matching file pinned open to
     /// the files that match.
-    fn other_dotfiles(
+    /// The packages no tool brings that `needle` matches, each with its
+    /// own line and, when it is open, its files' lines.
+    fn other_packages(
         &self,
         needle: &str,
         tools: &BTreeMap<String, ToolDef>,
         files: &BTreeMap<String, Vec<Entry>>,
         packages: &[String],
-    ) -> Vec<ToolItem> {
+    ) -> Vec<(String, Vec<ToolItem>)> {
         let under: BTreeSet<&String> = self
             .rows()
             .iter()
             .filter_map(|row| tools.get(&row.name))
             .flat_map(|tool| &tool.packages)
             .collect();
-        let mut lines = Vec::new();
-        let mut count = 0;
+        let mut blocks = Vec::new();
         for name in packages.iter().filter(|name| !under.contains(name)) {
             let entries = files.get(name).map_or(&[][..], Vec::as_slice);
             let pinned = !needle.is_empty() && entries.iter().any(|entry| in_path(entry, needle));
             if !pinned && !name.to_lowercase().contains(needle) {
                 continue;
             }
-            count += 1;
             let open = pinned || self.is_open(&ToolItem::package_key(name));
-            lines.push(ToolItem::Package {
+            let mut lines = vec![ToolItem::Package {
                 name: name.clone(),
                 files: entries.len(),
                 open,
                 pinned,
-            });
+            }];
             if open {
                 lines.extend(
                     (0..entries.len())
@@ -613,12 +628,23 @@ impl ToolsState {
                         }),
                 );
             }
+            blocks.push((name.clone(), lines));
         }
+        blocks
+    }
+
+    /// The group of packages no tool brings, under its own line.
+    fn other_dotfiles(
+        &self,
+        blocks: Vec<(String, Vec<ToolItem>)>,
+        filtered: bool,
+    ) -> Vec<ToolItem> {
+        let count = blocks.len();
         if count == 0 {
             return Vec::new();
         }
         let key = ToolItem::OTHER_DOTFILES.to_string();
-        let open = !needle.is_empty() || self.open.get(&key).copied().unwrap_or(true);
+        let open = filtered || self.open.get(&key).copied().unwrap_or(true);
         let mut items = vec![ToolItem::Header {
             key,
             label: "Other dotfiles".into(),
@@ -628,7 +654,7 @@ impl ToolsState {
             open,
         }];
         if open {
-            items.extend(lines);
+            items.extend(blocks.into_iter().flat_map(|(_, lines)| lines));
         }
         items
     }
@@ -726,9 +752,21 @@ impl ToolsState {
                 }
                 groups.push(("-".into(), "Uncategorized".into(), None, rest));
             }
+            Grouping::Name => {}
         }
         groups.retain(|(_, _, _, members)| !members.is_empty());
 
+        // A tool's line, and under an open tool the lines it holds.
+        let tool_lines = |index: usize| {
+            let name = &rows[index].name;
+            let mut lines = vec![ToolItem::Tool(index)];
+            if let Some(tool) = tools.get(name)
+                && (self.is_open(&ToolItem::tool_key(name)) || found(name))
+            {
+                lines.extend(self.children(name, tool, files, needle));
+            }
+            lines
+        };
         let any_flagged = shown.iter().any(|index| {
             let status = status(index);
             status.needs_attention() || status == Status::Held
@@ -758,16 +796,22 @@ impl ToolsState {
                 continue;
             }
             for index in members {
-                items.push(ToolItem::Tool(index));
-                let name = &rows[index].name;
-                if let Some(tool) = tools.get(name)
-                    && (self.is_open(&ToolItem::tool_key(name)) || found(name))
-                {
-                    items.extend(self.children(name, tool, files, needle));
-                }
+                items.extend(tool_lines(index));
             }
         }
-        items.extend(self.other_dotfiles(needle, tools, files, packages));
+        let mut other = self.other_packages(needle, tools, files, packages);
+        if self.grouping == Grouping::Name {
+            // One list: each tool and each of those packages, by name.
+            let mut blocks: Vec<(String, Vec<ToolItem>)> = shown
+                .iter()
+                .map(|index| (rows[*index].name.clone(), tool_lines(*index)))
+                .collect();
+            blocks.append(&mut other);
+            blocks.sort_by_cached_key(|(name, _)| name.to_lowercase());
+            items.extend(blocks.into_iter().flat_map(|(_, lines)| lines));
+        } else {
+            items.extend(self.other_dotfiles(other, !needle.is_empty()));
+        }
         items
     }
 
