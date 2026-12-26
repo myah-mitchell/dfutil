@@ -104,10 +104,11 @@ The lines of a tab form a tree. `Right` opens a line, and `Left` closes it or mo
 | Tools | A group's tools, then what each tool holds |
 | Presets | What the preset extends, its tools, and its packages |
 | Dotfiles | Each package's files |
+| To do | Each file that a line counts |
 
 ### Browse the tools
 
-Tools are grouped by status, by preset, or by `category`. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open.
+Tools are grouped by status, by preset, or by `category`, or listed by name with no groups. Press `g`, or click the group switch, to change the grouping. Groups that need attention start open.
 
 A tool opens to as many as three groups. A group with nothing to list is left out.
 
@@ -119,7 +120,7 @@ A tool opens to as many as three groups. A group with nothing to list is left ou
 
 When a tool names more than one package, each file line says which package the file is from. `Enter` or `Right` on a line under *Requires* moves the cursor to that tool. The [configuration reference](docs/config.md#tools) describes both keys.
 
-The tree ends with an *Other dotfiles* group, which holds every package that no tool names. Each package there opens to its files.
+A grouped tree ends with an *Other dotfiles* group, which holds every package that no tool names. Each package there opens to its files. Listed by name, those packages sit among the tools in one alphabetical list.
 
 ### Act on a line
 
@@ -145,15 +146,35 @@ The notes come from the GitHub releases of the tool's `repo`, read along with th
 
 A detail pane shorter than 16 rows shows the detail alone.
 
+### See what a change does to a file
+
+With the cursor on a file that a deploy would change, or on a file edited in place, the detail pane gives its lower part to what the change does to the file. Both the To do tab and the Dotfiles tab have these lines. The pane lists only the lines that change, each with three unchanged lines around it: a removed line starts with `-` and is red, and an added line starts with `+` and is green. A file that isn't there yet is shown whole, with line numbers. The pane scrolls the way a file's preview does, and has the same limits.
+
+| Change | The pane compares |
+| --- | --- |
+| A deploy links or renders the file | What is at the target today with the file the deploy puts there, a template as it renders on this host |
+| A deploy removes the file | The file at the target with nothing, so every line is removed |
+| A file edited in place | The template with the template as capturing the edit leaves it |
+
+A secret variable's value shows as `********`. Lines are counted and not shown when another value of a secret, which dfutil has no way to recognize, may be among them:
+
+- Removed lines of a rendered file that a secret went into, or whose deploy record doesn't say whether one did until the next deploy records it.
+- Removed lines of a file of your own that stands where a template that uses a secret deploys, or where a rendered file with a secret was linked.
+- Added lines that take the place of a template line naming a secret, in a file edited in place. The edit may be the secret's next value.
+
+The pane shows a note in place of the lines when a link at the target leads outside the repos and the rendered files, when the text stays the same and only the link changes, or when the file at the target isn't dfutil's and the deploy leaves it alone. A target that the deploy fails on has no pane. In a detail pane shorter than 16 rows, the detail of a file edited in place lists the changes itself.
+
 ### See what is waiting
 
-The To do tab has one line for each kind of work that is waiting, and says so when there is none. `Right` goes to the tab that lists what the highlighted line counts, with the cursor on the first thing waiting. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
+The To do tab has one line for each kind of work that is waiting, and says so when there is none. The line for dotfiles to deploy and the line for files edited in place each open to a line for every file they count, and both start open. `Left` closes such a line and `Right` opens it again.
+
+`Right` on an open line, or on a line with no files under it, goes to the tab that lists the line's work, with the cursor on the first thing waiting. On a file's line it goes to that file on the Dotfiles tab. `d`, `c`, and `s` deploy, capture edits, and sync without leaving the tab.
 
 To open dfutil on the To do tab from then on, press `o` there or click **Open on this tab**. That sets `start_tab` in `host.toml`, and the same key or click removes it again. See the [configuration reference](docs/config.md#hosttoml).
 
 ### Keys and mouse
 
-Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette at the end of the tab row to switch it. A double click on a line does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane, a file's preview, or an update's release notes, and both scrollbars take a click or a drag. Press `?` for the full key list.
+Everything works with the mouse as well as the keyboard: click a tab, a line, a mark box, a hint chip, or a button, and click the palette at the end of the tab row to switch it. A click on a line that holds others opens or closes it, and a double click on a line that holds none does what `Enter` does there. The wheel moves the cursor over the tree and scrolls the detail pane and what is under it (a file's preview, a file's change, or an update's release notes), and both scrollbars take a click or a drag. Press `?` for the full key list.
 
 `Right` on a line with nothing to open moves to the detail pane, where the arrows scroll and `Left` or `Esc` returns to the tree. In a confirmation dialog, `Left` and `Right` choose between the two buttons and `Enter` presses the chosen one, which starts as the one that cancels.
 
@@ -164,7 +185,7 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `h`, `l`, `Left`, `Right` | The tree | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
 | `Enter` | The tree | Opens or closes a line, or opens its menu |
 | `/`, `:` | Anywhere | Filters the tree, searches every action |
-| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane, a file's preview, or an update's release notes, a line or a page |
+| `J`, `K`, `Ctrl+d`, `Ctrl+u` | Anywhere | Scrolls the detail pane, a file's preview, a file's change, or an update's release notes, a line or a page |
 | `v` | A template's file line | Switches the preview between the template's source and the file it renders to |
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
@@ -178,7 +199,8 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `e`, `n`, `A`, `P` | Dotfiles | Edits a file, creates a file, adopts a file, creates a package |
 | `e` | Variables | Sets the variable's value on this host |
 | `s`, `R` | Repos | Syncs, checks again |
-| `Right`, `o` | To do | Goes to the tab that lists the line's work, chooses whether dfutil opens on To do |
+| `Left`, `Right` | To do | Closes or opens a line that counts files; `Right` on any other line goes to the tab that lists its work |
+| `o` | To do | Chooses whether dfutil opens on To do |
 
 On a group's line in the tools tree, only the keys that need no tool act (new tool or change the grouping, say), so a key meant for a tool never lands on one the cursor isn't on. `Esc` clears the filter, then the marks, then quits.
 

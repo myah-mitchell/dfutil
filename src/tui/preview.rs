@@ -1,14 +1,17 @@
-//! The preview under the detail: a file's text, or the release notes of a
-//! tool's update, with its syntax highlighted in the terminal's own colors.
+//! The preview under the detail: a file's text, what a change does to one,
+//! or the release notes of a tool's update, with its syntax highlighted in
+//! the terminal's own colors.
 //!
 //! Highlighting is lazy. A [`Preview`] keeps the text and highlights only as
 //! far down as it has been asked to show, so opening a long file costs what
 //! its first screen costs and scrolling pays for the rest a line at a time.
 
-use super::state::clean;
-use crate::deploy::Entry;
+use super::state::{MASKED, clean};
+use crate::config::Workspace;
 use crate::deploy::template::{self, Vars};
+use crate::deploy::{Change, Edited, Entry, Item, takes_a_secret};
 use crate::remote::ReleaseNote;
+use crate::state::DeployState;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::io::Read;
@@ -27,6 +30,22 @@ pub const MAX_LINES: usize = 5000;
 /// Longer lines are cut and marked, so one minified line can't stall the
 /// highlighter.
 pub const MAX_COLUMNS: usize = 400;
+/// How many unchanged lines a change shows on each side of what changed.
+const CONTEXT: usize = 3;
+/// The longest a change is compared for. Past it, the comparison settles
+/// for a coarser list of what changed.
+const COMPARE_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+/// What stands in for removed lines that aren't shown.
+pub const HIDDEN: &str = "not shown: a secret's value may be among them";
+
+/// Which lines of a change are counted in place of shown.
+#[derive(Clone, Copy, Default)]
+pub struct Hide<'a> {
+    /// Every removed line.
+    pub removed: bool,
+    /// The lines added where a removed line this holds for was.
+    pub added_for: Option<&'a dyn Fn(&str) -> bool>,
+}
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
@@ -136,6 +155,9 @@ pub struct Preview {
     /// What to say about the text: that it was cut short, or why there is
     /// none to show.
     pub note: Option<String>,
+    /// The text lists what changes in a document, and isn't one: its
+    /// lines have no numbers of their own.
+    pub changes: bool,
     text: Vec<String>,
     lines: Vec<Line<'static>>,
     highlighter: HighlightLines<'static>,
@@ -193,6 +215,7 @@ impl Preview {
         Self {
             syntax: syntax.name.clone(),
             note,
+            changes: false,
             text,
             lines: Vec::new(),
             highlighter: HighlightLines::new(syntax, &THEME),
@@ -237,11 +260,97 @@ impl Preview {
         Self::new("notes.md", lines.join("\n").trim_end())
     }
 
+    /// What a change does to the document called `name`: the lines that
+    /// change, each with a few of those around it, a removed line behind a
+    /// `-` and an added one behind a `+`. With no `before` there is no
+    /// document yet, and the new one is shown whole, in its own syntax.
+    /// The lines `hide` names are counted and not shown.
+    pub fn change(name: &str, before: Option<&str>, after: Option<&str>, hide: Hide) -> Self {
+        let (before, after) = match (before, after) {
+            (None, None) => return Self::note("There is nothing to show for this change."),
+            (None, Some(after)) => return Self::new(name, after),
+            (Some(before), after) => (before, after.unwrap_or_default()),
+        };
+        if before == after {
+            return Self::note("The text stays as it is. Only the link changes.");
+        }
+        let diff = similar::TextDiff::configure()
+            .timeout(COMPARE_FOR)
+            .diff_lines(before, after);
+        let mut lines: Vec<String> = Vec::new();
+        for hunk in diff.unified_diff().context_radius(CONTEXT).iter_hunks() {
+            lines.push(hunk.header().to_string());
+            let operations = hunk.ops();
+            let unchanged =
+                |operation: &similar::DiffOp| operation.tag() == similar::DiffTag::Equal;
+            let mut next = 0;
+            while next < operations.len() {
+                // The operations with no unchanged line between them are
+                // one change: what it removes, then what it adds.
+                let same = unchanged(&operations[next]);
+                let rest = operations[next..].iter();
+                let length = rest
+                    .take_while(|operation| unchanged(operation) == same)
+                    .count();
+                let run = &operations[next..next + length];
+                next += length;
+                let changes = || {
+                    let operations = run.iter();
+                    operations.flat_map(|operation| diff.iter_changes(operation))
+                };
+                let removed: usize = run
+                    .iter()
+                    .map(|operation| operation.old_range().len())
+                    .sum();
+                let added: usize = run
+                    .iter()
+                    .map(|operation| operation.new_range().len())
+                    .sum();
+                let hide_removed = !same && hide.removed && removed > 0;
+                let hide_added = !same
+                    && added > 0
+                    && hide.added_for.is_some_and(|holds| {
+                        changes().any(|change| {
+                            change.tag() == similar::ChangeTag::Delete && holds(change.value())
+                        })
+                    });
+                if hide_removed {
+                    lines.push(format!("-{removed} line(s) {HIDDEN}"));
+                }
+                for change in changes() {
+                    let sign = match change.tag() {
+                        similar::ChangeTag::Delete if hide_removed => continue,
+                        similar::ChangeTag::Insert if hide_added => continue,
+                        similar::ChangeTag::Delete => '-',
+                        similar::ChangeTag::Insert => '+',
+                        similar::ChangeTag::Equal => ' ',
+                    };
+                    let text = change.value().trim_end_matches(['\n', '\r']);
+                    lines.push(format!("{sign}{text}"));
+                }
+                if hide_added {
+                    lines.push(format!("+{added} line(s) {HIDDEN}"));
+                }
+            }
+        }
+        let mut preview = Self::new("changes.diff", &lines.join("\n"));
+        preview.changes = true;
+        preview
+    }
+
     /// A preview with nothing to show but the reason why.
     pub fn note(note: impl Into<String>) -> Self {
         let mut preview = Self::new("", "");
         preview.note = Some(clean(&note.into()));
         preview
+    }
+
+    /// Notes that the text was read only as far as [`MAX_BYTES`], unless
+    /// there is something else to say about it.
+    fn say_cut(&mut self) {
+        if self.note.is_none() {
+            self.note = Some(format!("the first {} KiB", MAX_BYTES / 1024));
+        }
     }
 
     /// How many lines there are to show.
@@ -286,43 +395,268 @@ impl Preview {
 /// link can point at anything the user can read, a private key say, and a
 /// preview appears without being asked for.
 pub fn load(entry: &Entry, root: Option<&Path>, vars: Option<&Result<Vars, String>>) -> Preview {
-    if let Ok(file) = std::fs::canonicalize(&entry.source) {
-        let root = root.and_then(|root| std::fs::canonicalize(root).ok());
-        if !root.is_some_and(|root| file.starts_with(root)) {
-            return Preview::note(
-                "This file is a link to somewhere outside its repo, so it isn't previewed.",
-            );
-        }
-    }
-    let (text, cut) = match read(&entry.source) {
+    let (text, cut) = match source_text(entry, root, vars) {
         Ok(read) => read,
         Err(reason) => return Preview::note(reason),
     };
-    let text = match vars {
-        None => text,
-        Some(vars) => {
-            let label = entry.relative.display().to_string();
-            let rendered = vars.clone().and_then(|vars| {
-                template::render(&text, &vars, &label).map_err(|error| format!("{error:#}"))
-            });
-            match rendered {
-                Ok(text) => text,
-                Err(error) => {
-                    return Preview::note(format!("This template doesn't render: {error}"));
-                }
-            }
-        }
-    };
-    let name = entry
-        .relative
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
-    let mut preview = Preview::new(&name, &text);
-    if cut && preview.note.is_none() {
-        preview.note = Some(format!("the first {} KiB", MAX_BYTES / 1024));
+    let mut preview = Preview::new(&file_name(entry), &text);
+    if cut {
+        preview.say_cut();
     }
     preview
+}
+
+/// The name a package file's syntax follows from.
+fn file_name(entry: &Entry) -> String {
+    let name = entry.relative.file_name();
+    name.map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The text of a package file as [`load`] shows it, and whether it was cut
+/// short, or the reason there is none to show.
+fn source_text(
+    entry: &Entry,
+    root: Option<&Path>,
+    vars: Option<&Result<Vars, String>>,
+) -> Result<(String, bool), String> {
+    if let Ok(file) = std::fs::canonicalize(&entry.source) {
+        let root = root.and_then(|root| std::fs::canonicalize(root).ok());
+        if !root.is_some_and(|root| file.starts_with(root)) {
+            return Err(
+                "This file is a link to somewhere outside its repo, so it isn't previewed.".into(),
+            );
+        }
+    }
+    let (text, cut) = read(&entry.source)?;
+    let Some(vars) = vars else {
+        return Ok((text, cut));
+    };
+    let label = entry.relative.display().to_string();
+    vars.clone()
+        .and_then(|vars| {
+            template::render(&text, &vars, &label).map_err(|error| format!("{error:#}"))
+        })
+        .map(|text| (text, cut))
+        .map_err(|error| format!("This template doesn't render: {error}"))
+}
+
+/// Whether `path` leads to a file under one of the content repos.
+fn in_a_repo(workspace: &Workspace, path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|file| {
+        workspace
+            .roots
+            .iter()
+            .any(|root| std::fs::canonicalize(&root.path).is_ok_and(|root| file.starts_with(root)))
+    })
+}
+
+/// `text` with the value of every secret variable replaced by [`MASKED`].
+/// Without the variables there is no telling what to replace, and nothing
+/// is shown.
+fn mask(workspace: &Workspace, text: String) -> Result<String, String> {
+    let vars = template::workspace_vars(workspace)
+        .map_err(|error| format!("The variables can't be read, so this isn't shown: {error:#}"))?;
+    let secrets = workspace.config.vars.iter();
+    let secrets = secrets.filter(|(_, definition)| definition.is_secret());
+    let mut values: Vec<&String> = secrets
+        .filter_map(|(name, _)| vars.get(name).filter(|value| !value.is_empty()))
+        .collect();
+    // The longest first: a value inside another would leave the rest of
+    // the longer one in place.
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    let mut text = text;
+    for value in values {
+        text = text.replace(value.as_str(), MASKED);
+    }
+    Ok(text)
+}
+
+/// What is at a deploy's target today, the "before" of a change.
+struct Standing {
+    text: String,
+    /// The text was cut short.
+    cut: bool,
+    /// Its lines are kept off the screen.
+    hide: bool,
+    /// A file of the user's own: not a link, and not a rendered copy.
+    own: bool,
+}
+
+/// What is at a deploy's target today. `None` when nothing is there, or a
+/// link that leads nowhere.
+///
+/// A link is followed only into the rendered directory or a content repo.
+/// One to anywhere else can point at anything the user can read, and a
+/// change is shown without being asked for. The lines of a rendered copy,
+/// reached by a link or named itself, are kept off the screen unless the
+/// deploy state says no secret went into it. So are those of a file
+/// standing where the state says a copy a secret may be in was linked:
+/// what replaced the link was most likely written from the copy.
+fn at_target(
+    workspace: &Workspace,
+    state: &DeployState,
+    target: &Path,
+) -> Result<Option<Standing>, String> {
+    let metadata = match std::fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("What is there now can't be read: {error}")),
+    };
+    let link = metadata.file_type().is_symlink();
+    let file = match std::fs::canonicalize(target) {
+        Ok(file) => file,
+        Err(_) if link => return Ok(None),
+        Err(error) => return Err(format!("What is there now can't be read: {error}")),
+    };
+    let standing = |hide: bool, own: bool| {
+        let (text, cut) = read(&file)?;
+        Ok(Some(Standing {
+            text,
+            cut,
+            hide,
+            own,
+        }))
+    };
+    let copies = || {
+        state
+            .links
+            .values()
+            .filter_map(|record| record.rendered.as_ref())
+    };
+    let rendered = std::fs::canonicalize(&workspace.paths.rendered_dir);
+    if rendered.is_ok_and(|rendered| file.starts_with(rendered)) {
+        let plain = copies()
+            .filter(|copy| std::fs::canonicalize(&copy.output).is_ok_and(|copy| copy == file))
+            .map(|copy| copy.secret)
+            .reduce(|left, right| if left == right { left } else { None })
+            .flatten()
+            == Some(false);
+        return standing(!plain, false);
+    }
+    if !link {
+        let record = state.links.get(target);
+        let copy = record.and_then(|record| record.rendered.as_ref());
+        return standing(copy.is_some_and(|copy| copy.secret != Some(false)), true);
+    }
+    if in_a_repo(workspace, &file) {
+        return standing(false, false);
+    }
+    Err(
+        "A link to somewhere outside the repos is in the way, so what it leads to isn't shown."
+            .into(),
+    )
+}
+
+/// What a deploy would do to the document at `item`'s target: see
+/// [`Preview::change`]. `entry` is the package file that deploys there, if
+/// this host has one, and `vars` are the variables a template renders
+/// with, every secret's value already replaced.
+///
+/// No secret's value is shown. The new text of a template is rendered with
+/// `vars`, and every secret's value is replaced in the text on both sides.
+/// Since a secret may have had another value when the text at the target
+/// was written, its removed lines are also kept off the screen where
+/// [`at_target`] says so, and where a template that uses a secret deploys.
+pub fn load_change(
+    workspace: &Workspace,
+    state: &DeployState,
+    item: &Item,
+    entry: Option<&Entry>,
+    vars: &Result<Vars, String>,
+) -> Preview {
+    deploy_change(workspace, state, item, entry, vars).unwrap_or_else(Preview::note)
+}
+
+fn deploy_change(
+    workspace: &Workspace,
+    state: &DeployState,
+    item: &Item,
+    entry: Option<&Entry>,
+    vars: &Result<Vars, String>,
+) -> Result<Preview, String> {
+    let before = at_target(workspace, state, &item.target)?;
+    if item.change == Change::Pruned {
+        let Some(before) = before else {
+            return Err("This link leads nowhere any more. Deploy removes it.".into());
+        };
+        if before.own {
+            return Err("The file there isn't a link of dfutil's. Deploy leaves it alone.".into());
+        }
+        let hide = Hide {
+            removed: before.hide,
+            ..Hide::default()
+        };
+        let mut preview = Preview::change("", Some(&mask(workspace, before.text)?), None, hide);
+        if before.cut {
+            preview.say_cut();
+        }
+        return Ok(preview);
+    }
+    let entry = entry.ok_or("The file that deploys here isn't in a package of this host.")?;
+    let root = workspace.roots.iter().find(|root| root.name == entry.root);
+    let (after, cut_after) = source_text(
+        entry,
+        root.map(|root| root.path.as_path()),
+        entry.template.then_some(vars),
+    )?;
+    let after = mask(workspace, after)?;
+    // A template that takes a secret deploys where the secret already is.
+    // One too long to read whole is taken to.
+    let takes_a_secret = entry.template
+        && read(&entry.source).is_ok_and(|(text, cut)| cut || takes_a_secret(workspace, &text));
+    let mut cut = cut_after;
+    let mut hide = Hide::default();
+    let before = match before {
+        Some(before) => {
+            cut |= before.cut;
+            hide.removed = before.hide || takes_a_secret;
+            Some(mask(workspace, before.text)?)
+        }
+        None => None,
+    };
+    let mut preview = Preview::change(&file_name(entry), before.as_deref(), Some(&after), hide);
+    if cut {
+        preview.say_cut();
+    }
+    Ok(preview)
+}
+
+/// What capturing `edit` would do to its template: see [`Preview::change`].
+///
+/// An edit to a line that renders a secret may be the secret's next value,
+/// which nothing knows to replace, so what stands in place of a template
+/// line that names a secret is counted and not shown.
+pub fn load_capture(workspace: &Workspace, edit: &Edited) -> Preview {
+    capture_change(workspace, edit).unwrap_or_else(Preview::note)
+}
+
+fn capture_change(workspace: &Workspace, edit: &Edited) -> Result<Preview, String> {
+    if let Some(problem) = &edit.problem {
+        return Err(format!("This edit can't be captured: {problem}"));
+    }
+    let captured = edit.captured.clone();
+    let captured = captured.ok_or("There is nothing to capture from this file.")?;
+    if !in_a_repo(workspace, &edit.template) {
+        return Err("The template isn't in a content repo, so it isn't shown.".into());
+    }
+    let (template, cut) = read(&edit.template)?;
+    let name = edit.template.file_name().unwrap_or_default();
+    let name = name.to_string_lossy();
+    let names_a_secret = |line: &str| takes_a_secret(workspace, line);
+    let mut preview = Preview::change(
+        name.trim_end_matches(".tmpl"),
+        Some(&mask(workspace, template)?),
+        Some(&mask(workspace, captured)?),
+        Hide {
+            removed: false,
+            added_for: Some(&names_a_secret),
+        },
+    );
+    if cut {
+        preview.say_cut();
+    }
+    Ok(preview)
 }
 
 /// Reads a file for a preview: its text, and whether it was cut at

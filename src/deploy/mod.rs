@@ -333,6 +333,15 @@ pub fn deploy(
     Ok(items)
 }
 
+/// Whether the template `text` names a secret variable, so that what it
+/// renders to holds the secret's value.
+pub fn takes_a_secret(workspace: &Workspace, text: &str) -> bool {
+    text.lines().flat_map(template::line_vars).any(|name| {
+        let definition = workspace.config.vars.get(&name);
+        definition.is_some_and(|definition| definition.is_secret())
+    })
+}
+
 /// Whether reaching `path` passes a link into one of `repos`, at one of its
 /// parent directories or on the way to what a link there points at, `hops`
 /// links deep. `repos` holds each checkout's resolved path.
@@ -466,6 +475,8 @@ fn deploy_one(
             .to_string();
         let rendered_text = template::render(&text, vars, &label)?;
         let sha256 = crate::util::sha256_hex(rendered_text.as_bytes());
+        // Whether a secret's value is in the rendered text.
+        let secret = takes_a_secret(workspace, &text);
         let on_disk = hash_of(&output);
         // An edit that happens to be the new text is no loss.
         let lost = |hash: &String| *hash != sha256;
@@ -504,14 +515,7 @@ fn deploy_one(
             rerendered = true;
             if !options.dry_run {
                 // Rendered secrets stay readable by the owner only.
-                let private = text.lines().flat_map(template::line_vars).any(|name| {
-                    workspace
-                        .config
-                        .vars
-                        .get(&name)
-                        .is_some_and(|var| var.is_secret())
-                });
-                write_preserving_mode(&output, rendered_text.as_bytes(), &entry.source, private)?;
+                write_preserving_mode(&output, rendered_text.as_bytes(), &entry.source, secret)?;
             }
         }
         if !options.dry_run {
@@ -523,7 +527,10 @@ fn deploy_one(
                 .values_mut()
                 .filter_map(|record| record.rendered.as_mut())
                 .filter(|rendered| rendered.output == output)
-                .for_each(|rendered| rendered.sha256.clone_from(&sha256));
+                .for_each(|rendered| {
+                    rendered.sha256.clone_from(&sha256);
+                    rendered.secret = Some(secret);
+                });
         }
         (
             output.clone(),
@@ -531,6 +538,7 @@ fn deploy_one(
                 template: entry.source.clone(),
                 output,
                 sha256,
+                secret: Some(secret),
             }),
         )
     } else {
@@ -729,6 +737,12 @@ pub fn capture_all(
                     crate::util::write_atomic(&template, captured.template.as_bytes())?;
                     rendered.template = template;
                     rendered.sha256 = crate::util::sha256_hex(edited.as_bytes());
+                    // The copy holds what it held before the edit, so a
+                    // capture only ever adds a secret to what the record
+                    // says is in it.
+                    if takes_a_secret(workspace, &captured.template) {
+                        rendered.secret = Some(true);
+                    }
                 }
                 result.restored_lines = captured.restored_lines;
                 result.captured = Some(captured.template);
@@ -817,6 +831,37 @@ mod tests {
         };
         assert_eq!(mode(".netrc"), 0o600);
         assert_eq!(mode(".plain"), 0o644);
+        // The state says which copy a secret went into.
+        let secret = |name: &str| {
+            let record = &state.links[&home.path().join(name)];
+            record.rendered.as_ref().unwrap().secret
+        };
+        assert_eq!(secret(".netrc"), Some(true));
+        assert_eq!(secret(".plain"), Some(false));
+        // A record from before that was kept reads as unknown, and the
+        // next deploy fills it in.
+        let mut older = serde_json::to_value(&state).unwrap();
+        for record in older["links"].as_object_mut().unwrap().values_mut() {
+            record["rendered"].as_object_mut().unwrap().remove("secret");
+        }
+        let mut state: DeployState = serde_json::from_value(older).unwrap();
+        assert_eq!(
+            state.links[&home.path().join(".netrc")]
+                .rendered
+                .as_ref()
+                .unwrap()
+                .secret,
+            None
+        );
+        deploy(&workspace, &selection, &mut state, &Options::default()).unwrap();
+        assert_eq!(
+            state.links[&home.path().join(".netrc")]
+                .rendered
+                .as_ref()
+                .unwrap()
+                .secret,
+            Some(true)
+        );
         assert_eq!(
             std::fs::read_to_string(home.path().join(".netrc")).unwrap(),
             "password hunter22\n"

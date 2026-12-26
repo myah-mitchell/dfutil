@@ -244,6 +244,42 @@ struct CachedPreview {
     preview: Preview,
 }
 
+/// A line that stands for one file's change: what a deploy would do at a
+/// target, or what capturing an edit would do to a template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeLine {
+    /// By its place in the last deploy preview's items.
+    Deploy(usize),
+    /// By its place among the files edited in place.
+    Edited(usize),
+}
+
+/// When a file was last modified, and its size.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// What a change's preview was made from, to tell when it is out of date.
+#[derive(PartialEq)]
+struct ChangeSource {
+    line: ChangeLine,
+    target: PathBuf,
+    /// What a deploy would do there; `None` for an edit to capture.
+    change: Option<Change>,
+    /// The files read: what is at the target, what goes there, and the
+    /// deploy state.
+    stamps: [Stamp; 3],
+    vars: Result<Vars, String>,
+}
+
+struct CachedChange {
+    source: ChangeSource,
+    preview: Preview,
+}
+
 /// The release notes last drawn and what they were laid out for.
 struct CachedNotes {
     tool: String,
@@ -259,6 +295,8 @@ pub enum Lower<'a> {
     /// The release notes of the update waiting for the tool the cursor is
     /// on.
     Notes(&'a ToolRow),
+    /// What the change on the cursor's line does to its file.
+    Change(ChangeLine),
 }
 
 pub struct App {
@@ -306,6 +344,9 @@ pub struct App {
     /// Every declared package's files, read when the session loads so the
     /// trees don't walk the repo on each frame.
     pub package_files: BTreeMap<String, Vec<Entry>>,
+    /// The file this host deploys at each target. Two packages may hold a
+    /// file for the same target, on hosts that take one or the other.
+    deployed_files: BTreeMap<PathBuf, Entry>,
     /// The editor command, from `$VISUAL` or else `$EDITOR`.
     pub editor: Option<String>,
     /// Set to preview a template as the file it renders to, not its source.
@@ -322,6 +363,10 @@ pub struct App {
     /// The release notes last drawn, so they are wrapped once for a width
     /// and highlighted only as far as they have been scrolled.
     notes: RefCell<Option<CachedNotes>>,
+    /// The change last drawn, so its files are read and compared once.
+    change: RefCell<Option<CachedChange>>,
+    /// The To do lines closed over their files. They start open.
+    pub todo_closed: BTreeSet<TodoGroup>,
     /// Read-only refreshes waiting for the worker to be free.
     wanted: VecDeque<JobRequest>,
 }
@@ -361,12 +406,15 @@ impl App {
             detail_for: String::new(),
             hits: HitMap::default(),
             package_files: BTreeMap::new(),
+            deployed_files: BTreeMap::new(),
             editor: ["VISUAL", "EDITOR"]
                 .into_iter()
                 .filter_map(|name| std::env::var(name).ok())
                 .find(|command| !command.trim().is_empty()),
             preview_rendered: false,
             preview_room: Cell::new(false),
+            change: RefCell::new(None),
+            todo_closed: BTreeSet::new(),
             preview: RefCell::new(None),
             notes: RefCell::new(None),
             wanted: VecDeque::new(),
@@ -584,6 +632,8 @@ impl App {
         let workspace = &self.session.workspace;
         let declared: BTreeSet<String> = workspace.config.packages.keys().cloned().collect();
         let mut files: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+        // A package that can't be read is reported by the deploy preview.
+        let deployed = deploy::collect(workspace, &self.session.selection.packages);
         match deploy::collect(workspace, &declared) {
             Ok(entries) => {
                 for entry in entries.into_values() {
@@ -596,6 +646,7 @@ impl App {
             entries.sort_by(|left, right| left.relative.cmp(&right.relative));
         }
         self.package_files = files;
+        self.deployed_files = deployed.unwrap_or_default();
     }
 
     fn clamp_lists(&mut self) {
@@ -637,6 +688,9 @@ impl App {
                 self.dotfiles.items = Some(items);
                 self.dotfiles.edited = edited;
                 self.dotfiles.problems = problems;
+                // A change drawn from what was listed before is out of date
+                // even when no file it read has changed since.
+                *self.change.get_mut() = None;
                 self.restore_tool_anchor(tool);
                 self.select_dot(dot.as_deref());
                 let len = self.dot_rows().len();
@@ -1095,11 +1149,90 @@ impl App {
         row.update_waiting().map(|_| row)
     }
 
+    /// The file change the cursor's line stands for, on the To do and
+    /// Dotfiles tabs. A target a deploy fails on has nothing to compare.
+    fn change_line(&self) -> Option<ChangeLine> {
+        let line = match self.tab {
+            Tab::Todo => match self.current_todo()? {
+                TodoRow::Change(place) => ChangeLine::Deploy(place),
+                TodoRow::EditedFile(place) => ChangeLine::Edited(place),
+                _ => return None,
+            },
+            Tab::Dotfiles => match self.current_dot()? {
+                DotRow::Change(place) => ChangeLine::Deploy(place),
+                DotRow::Edited(place) => ChangeLine::Edited(place),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let failed = matches!(line, ChangeLine::Deploy(place)
+            if self.dotfiles.items.as_ref()?.get(place)?.change == Change::Error);
+        (!failed).then_some(line)
+    }
+
     /// What goes under the detail for the line the cursor is on.
     pub fn lower(&self) -> Option<Lower<'_>> {
         self.preview_entry()
             .map(Lower::File)
             .or_else(|| self.notes_tool().map(Lower::Notes))
+            .or_else(|| self.change_line().map(Lower::Change))
+    }
+
+    /// What the change on `line` does to its file: the lines that change,
+    /// or the reason there are none to show. The files behind it are read
+    /// again only when one of them changes on disk, or a variable does.
+    pub fn change_preview(&self, line: ChangeLine) -> RefMut<'_, Preview> {
+        let workspace = &self.session.workspace;
+        let item = match line {
+            ChangeLine::Deploy(place) => self
+                .dotfiles
+                .items
+                .as_ref()
+                .and_then(|items| items.get(place)),
+            ChangeLine::Edited(_) => None,
+        };
+        let edit = match line {
+            ChangeLine::Edited(place) => self.dotfiles.edited.get(place),
+            ChangeLine::Deploy(_) => None,
+        };
+        // The package file this host deploys at the target.
+        let entry = item.and_then(|item| self.deployed_files.get(&item.target));
+        let source = ChangeSource {
+            line,
+            target: match (item, edit) {
+                (Some(item), _) => item.target.clone(),
+                (None, Some(edit)) => edit.target.clone(),
+                (None, None) => PathBuf::new(),
+            },
+            change: item.map(|item| item.change),
+            stamps: match (entry, edit) {
+                (_, Some(edit)) => [stamp(&edit.output), stamp(&edit.template), None],
+                (entry, None) => [
+                    item.and_then(|item| stamp(&item.target)),
+                    entry.and_then(|entry| stamp(&entry.source)),
+                    stamp(&workspace.paths.deploy_state),
+                ],
+            },
+            vars: self.masked_vars(),
+        };
+        let mut cached = self.change.borrow_mut();
+        if cached.as_ref().is_none_or(|cached| cached.source != source) {
+            let preview = match (item, edit) {
+                (Some(item), _) => {
+                    // A state file that can't be read says nothing, and
+                    // nothing is then taken to be free of secrets.
+                    let state = crate::state::load(&workspace.paths.deploy_state);
+                    let state = state.unwrap_or_default();
+                    preview::load_change(workspace, &state, item, entry, &source.vars)
+                }
+                (None, Some(edit)) => preview::load_capture(workspace, edit),
+                (None, None) => Preview::note("This change is no longer waiting."),
+            };
+            *cached = Some(CachedChange { source, preview });
+        }
+        RefMut::map(cached, |cached| {
+            &mut cached.as_mut().expect("filled in above").preview
+        })
     }
 
     /// The release notes of the update waiting for `row`'s tool, wrapped
@@ -1461,8 +1594,30 @@ impl App {
 
     // ----- to do ----------------------------------------------------------
 
-    /// What is waiting, one line per kind, each with its count.
+    /// The lines of the To do tab: what is waiting, one line per kind, and
+    /// under the kinds that count files, when open, a line for each file.
     pub fn todo_rows(&self) -> Vec<TodoRow> {
+        let mut rows = Vec::new();
+        for row in self.todo_summary() {
+            rows.push(row);
+            match row
+                .group()
+                .filter(|group| !self.todo_closed.contains(group))
+            {
+                Some(TodoGroup::Deploy) => {
+                    rows.extend(self.dotfiles.pending_places().map(TodoRow::Change));
+                }
+                Some(TodoGroup::Edited) => {
+                    rows.extend((0..self.dotfiles.edited.len()).map(TodoRow::EditedFile));
+                }
+                None => {}
+            }
+        }
+        rows
+    }
+
+    /// What is waiting, one line per kind, each with its count.
+    pub fn todo_summary(&self) -> Vec<TodoRow> {
         let tools = self
             .tools
             .plan
@@ -1482,7 +1637,7 @@ impl App {
     /// The number a tab shows beside its name: the To do tab's lines, or
     /// what is waiting in an area.
     pub fn tab_count(&self, tab: Tab) -> usize {
-        let rows = self.todo_rows();
+        let rows = self.todo_summary();
         match tab.panel() {
             None if tab == Tab::Todo => rows.len(),
             None => 0,
@@ -1504,8 +1659,25 @@ impl App {
     }
 
     fn todo_key(&mut self, key: KeyEvent) -> Effect {
+        let row = self.current_todo();
         match key.code {
-            KeyCode::Right | KeyCode::Char('l') => self.show_todo(),
+            // Right opens a closed line, and otherwise shows the line in
+            // its own tab.
+            KeyCode::Right | KeyCode::Char('l') => match row.and_then(TodoRow::group) {
+                Some(group) if self.todo_closed.remove(&group) => {}
+                _ => self.show_todo(),
+            },
+            // Left closes an open line, and on a file's goes to the line
+            // it is under.
+            KeyCode::Left | KeyCode::Char('h') => {
+                if let Some(group) = row.and_then(TodoRow::group) {
+                    self.todo_closed.insert(group);
+                } else if let Some(parent) = row.and_then(TodoRow::parent) {
+                    let rows = self.todo_rows();
+                    let above = rows.iter().position(|row| row.group() == Some(parent));
+                    self.todo.cursor = above.unwrap_or(self.todo.cursor);
+                }
+            }
             KeyCode::Char('o') => self.toggle_start_tab(),
             KeyCode::Char('d' | 'c') => return self.dotfiles_key(key),
             KeyCode::Char('s') => return self.repos_key(key),
@@ -1544,6 +1716,14 @@ impl App {
                 .dot_rows()
                 .iter()
                 .position(|row| matches!(row, DotRow::Edited(_))),
+            TodoRow::Change(place) => self
+                .dot_rows()
+                .iter()
+                .position(|row| *row == DotRow::Change(place)),
+            TodoRow::EditedFile(place) => self
+                .dot_rows()
+                .iter()
+                .position(|row| *row == DotRow::Edited(place)),
             TodoRow::Incoming(_) => self.repo_rows().iter().position(|row| {
                 matches!(row, RepoRow::Root(index) if self
                     .repos
@@ -2041,14 +2221,17 @@ impl App {
                     ToolItem::Header { .. } | ToolItem::Group { .. } | ToolItem::Package { .. } => {
                         false
                     }
-                    ToolItem::Tool(tool) => self.tool_state(*tool).is_none(),
+                    // One the filter holds open doesn't close on a click.
+                    ToolItem::Tool(_) => self.tool_node(item).is_none(),
                     ToolItem::File { .. } | ToolItem::Binary { .. } | ToolItem::Requires { .. } => {
                         true
                     }
                 }),
-            Hit::Preset(_) | Hit::DotRow(_) | Hit::VarRow(_) | Hit::RepoRow(_) | Hit::Todo(_) => {
-                true
-            }
+            Hit::Todo(index) => self
+                .todo_rows()
+                .get(*index)
+                .is_some_and(|row| row.group().is_none()),
+            Hit::Preset(_) | Hit::DotRow(_) | Hit::VarRow(_) | Hit::RepoRow(_) => true,
             _ => false,
         }
     }
@@ -2132,8 +2315,15 @@ impl App {
             Hit::StartTab => self.toggle_start_tab(),
             Hit::Key(code) => return self.press(code),
             Hit::Palette => return self.cycle_palette(),
+            Hit::Todo(_) => {
+                // A line that holds files opens and closes on a click.
+                if let Some(group) = self.current_todo().and_then(TodoRow::group)
+                    && !self.todo_closed.remove(&group)
+                {
+                    self.todo_closed.insert(group);
+                }
+            }
             Hit::Tree
-            | Hit::Todo(_)
             | Hit::Preset(_)
             | Hit::DotRow(_)
             | Hit::VarRow(_)
@@ -2380,8 +2570,10 @@ impl App {
                 KeyCode::Char('a'),
                 format!("Apply {count} change(s)"),
             )],
-            TodoRow::Deploy(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
-            TodoRow::Edited(_) => vec![primary(
+            TodoRow::Deploy(_) | TodoRow::Change(_) => {
+                vec![primary("d", KeyCode::Char('d'), "Deploy")]
+            }
+            TodoRow::Edited(_) | TodoRow::EditedFile(_) => vec![primary(
                 "c",
                 KeyCode::Char('c'),
                 "Capture into the templates",
@@ -2391,11 +2583,21 @@ impl App {
                 button("U", KeyCode::Char('U'), "Sync and apply"),
             ],
         };
-        actions.push(button(
-            "→",
-            KeyCode::Right,
-            format!("Show in the {} tab", row.panel().title()),
-        ));
+        match row.group() {
+            Some(group) if self.todo_closed.contains(&group) => {
+                actions.push(button("→", KeyCode::Right, "Open"));
+            }
+            group => {
+                actions.push(button(
+                    "→",
+                    KeyCode::Right,
+                    format!("Show in the {} tab", row.panel().title()),
+                ));
+                if group.is_some() {
+                    actions.push(button("←", KeyCode::Left, "Close"));
+                }
+            }
+        }
         actions
     }
 

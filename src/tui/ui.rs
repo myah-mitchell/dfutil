@@ -2,7 +2,7 @@
 //! lands on whatever the last frame showed at that cell.
 
 use super::app::{
-    App, Button, Confirm, Lower, Menu, Modal, Tone, capture_preview, change_verb, plan_lines,
+    App, Button, ChangeLine, Confirm, Lower, Menu, Modal, Tone, change_verb, plan_lines,
 };
 use super::input::{FieldKind, Form, Input};
 use super::mouse::{Hit, Scroll};
@@ -768,7 +768,28 @@ fn tool_tree_line(app: &App, lists: &Lists, index: usize, row: Rect) -> Line<'st
 
 // ----- to do ------------------------------------------------------------------
 
-fn todo_line(row: TodoRow) -> Line<'static> {
+/// One line of the To do tab: a count of what is waiting, or under one
+/// that counts files, a file's line as the Dotfiles tab draws it.
+fn todo_line(app: &App, rows: &[TodoRow], index: usize, width: usize) -> Line<'static> {
+    let row = rows[index];
+    let file = match row {
+        TodoRow::Change(place) => Some(DotRow::Change(place)),
+        TodoRow::EditedFile(place) => Some(DotRow::Edited(place)),
+        _ => None,
+    };
+    if let Some(file) = file {
+        let depths: Vec<usize> = rows.iter().map(|row| row.depth()).collect();
+        let guide = tree_guide(&depths, index);
+        let room = width.saturating_sub(guide.chars().count());
+        let mut spans = vec![Span::styled(guide, dim())];
+        spans.extend(dot_line(app, &file, "", room).spans);
+        return Line::from(spans);
+    }
+    let arrow = match row.group() {
+        Some(group) if app.todo_closed.contains(&group) => " ▸",
+        Some(_) => " ▾",
+        None => "",
+    };
     let (glyph, color, text) = match row {
         TodoRow::Tools(count) => (
             "↑",
@@ -782,10 +803,12 @@ fn todo_line(row: TodoRow) -> Line<'static> {
             format!("{count} file(s) edited in place"),
         ),
         TodoRow::Incoming(count) => ("↓", Color::Blue, format!("{count} incoming commit(s)")),
+        TodoRow::Change(_) | TodoRow::EditedFile(_) => unreachable!("drawn above"),
     };
     Line::from(vec![
         Span::styled(format!("{glyph} "), fg(color)),
         Span::raw(text),
+        Span::styled(arrow, dim()),
     ])
 }
 
@@ -810,7 +833,10 @@ fn draw_todo(frame: &mut Frame, area: Rect, app: &App) {
         };
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), list);
     } else {
-        let lines = rows.into_iter().map(todo_line).collect();
+        let width = list.width as usize;
+        let lines = (0..rows.len())
+            .map(|index| todo_line(app, &rows, index, width))
+            .collect();
         draw_rows(
             frame,
             list,
@@ -1263,6 +1289,10 @@ const PREVIEW_PANE_MIN_HEIGHT: u16 = PREVIEW_MIN_HEIGHT + 8;
 /// the file or the update's release notes fills the rest.
 fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
     let width = area.width.saturating_sub(4) as usize;
+    // Set before the detail and its buttons are read: a template has a
+    // button for its preview, and an edited file lists its changes itself
+    // when no pane under it does.
+    app.preview_room.set(area.height >= PREVIEW_PANE_MIN_HEIGHT);
     let detail = if app.tab == Tab::Todo {
         todo_detail(app, width)
     } else {
@@ -1283,8 +1313,6 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
         title.push(pill(text, *color));
         title.push(Span::raw(" "));
     }
-    // Set before the buttons are read: a template's has one for its preview.
-    app.preview_room.set(area.height >= PREVIEW_PANE_MIN_HEIGHT);
     let actions = app.detail_actions();
     let button_rows = if actions.is_empty() { 0 } else { 2 };
     let preview = app.lower().filter(|_| app.preview_room.get());
@@ -1361,7 +1389,8 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 /// Draws what goes under a detail, highlighted by its syntax: a file's
-/// text behind line numbers, or the release notes of a tool's update.
+/// text behind line numbers, what a change does to a file, or the release
+/// notes of a tool's update.
 /// Whatever scrolls the detail pane scrolls this, once it has scrolled
 /// through the `above` lines the detail over it had no room for.
 fn draw_preview(frame: &mut Frame, area: Rect, app: &App, lower: Lower, above: usize) {
@@ -1370,6 +1399,7 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, lower: Lower, above: u
     let mut preview = match lower {
         Lower::File(entry) => app.preview(entry),
         Lower::Notes(row) => app.release_notes(row, width),
+        Lower::Change(line) => app.change_preview(line),
     };
     let len = preview.len();
     let mut title = vec![Span::raw(" ")];
@@ -1388,6 +1418,18 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, lower: Lower, above: u
                 };
                 title.push(pill(shown, ACCENT));
                 title.push(Span::raw(" "));
+            }
+        }
+        Lower::Change(_) => {
+            // A file that isn't there yet is shown whole.
+            let new = len > 0 && !preview.changes;
+            title.push(Span::styled(
+                if new { "New file" } else { "Changes" },
+                bold(),
+            ));
+            title.push(Span::raw(" "));
+            if new {
+                title.push(Span::styled(format!("{} ", clean(&preview.syntax)), dim()));
             }
         }
         Lower::Notes(row) => {
@@ -1445,10 +1487,12 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &App, lower: Lower, above: u
         return;
     }
     // A file's lines are numbered. Notes are wrapped to the pane, so a
-    // number would count the pane's lines, not the notes'.
+    // number would count the pane's lines, not the notes', and the lines
+    // of a change say themselves where in the file they are.
     let digits = match lower {
         Lower::File(_) => Some(len.to_string().len()),
-        Lower::Notes(_) => None,
+        Lower::Change(_) if !preview.changes => Some(len.to_string().len()),
+        Lower::Notes(_) | Lower::Change(_) => None,
     };
     let lines: Vec<Line> = preview
         .lines(scroll..scroll + height)
@@ -1564,6 +1608,8 @@ fn todo_detail(app: &App, width: usize) -> Detail {
             }
             detail
         }
+        TodoRow::Change(place) => change_detail(app, place, width),
+        TodoRow::EditedFile(place) => edited_detail(app, place, width),
         TodoRow::Incoming(count) => {
             let mut detail = Detail::new("Repos").pill(format!("{count} incoming"), Color::Blue);
             for repo in app.repos.data.iter().flat_map(|(incoming, _)| incoming) {
@@ -1919,6 +1965,91 @@ fn package_detail(app: &App, name: &str, about: &str, width: usize) -> Detail {
     detail
 }
 
+/// The detail of a rendered file edited in place. Without room for the
+/// pane that shows what capturing changes, the changes are listed here.
+fn edited_detail(app: &App, index: usize, width: usize) -> Detail {
+    let state = &app.dotfiles;
+    let home = &app.session.workspace.paths.home;
+    let edit = &state.edited[index];
+    let mut detail = Detail::new(tilde(home, &edit.target)).pill("edited in place", Color::Yellow);
+    detail.prose(
+        "This rendered file changed after it was deployed. Deploy leaves it alone until the edit is captured into its template (c).",
+        width,
+        dim(),
+    );
+    detail.blank();
+    detail.field(
+        "Template",
+        tilde(home, &edit.template),
+        width,
+        Style::default(),
+    );
+    if !edit.restored_lines.is_empty() {
+        detail.blank();
+        detail.prose(
+            &format!(
+                "Check lines {:?} of the template: variables were put back there by matching their values.",
+                edit.restored_lines
+            ),
+            width,
+            fg(Color::Yellow),
+        );
+    }
+    if !app.preview_room.get() {
+        // No pane under this one shows what capturing changes, so it is
+        // listed here, from the same text.
+        let mut preview = app.change_preview(ChangeLine::Edited(index));
+        detail.blank();
+        if let Some(note) = preview.note.clone() {
+            detail.prose(&note, width, dim());
+        }
+        let len = preview.len();
+        detail.lines.extend(preview.lines(0..len).iter().cloned());
+    }
+    detail
+}
+
+/// The detail of a target a deploy would change.
+fn change_detail(app: &App, index: usize, width: usize) -> Detail {
+    let state = &app.dotfiles;
+    let home = &app.session.workspace.paths.home;
+    let item = &state.items.as_ref().expect("rows come from items")[index];
+    let color = match item.change {
+        Change::Error => Color::Red,
+        Change::BackedUp | Change::Pruned => Color::Yellow,
+        _ => Color::Blue,
+    };
+    let mut detail = Detail::new(tilde(home, &item.target)).pill(change_verb(item.change), color);
+    detail.field(
+        "Target",
+        item.target.display().to_string(),
+        width,
+        Style::default(),
+    );
+    if !item.detail.is_empty() {
+        detail.field("Detail", item.detail.clone(), width, Style::default());
+    }
+    detail.blank();
+    detail.prose(
+        match item.change {
+            Change::BackedUp => {
+                "A real file is in the way. Deploy moves it aside with a timestamped .bak suffix, then links."
+            }
+            Change::Pruned => {
+                "Nothing in the repos uses this any more. Deploy removes it."
+            }
+            Change::Rerendered => {
+                "The template or a variable changed. Deploy renders it again."
+            }
+            Change::Error => "Deploy can't handle this target; see the detail above.",
+            _ => "Deploy links this file from the repo.",
+        },
+        width,
+        dim(),
+    );
+    detail
+}
+
 fn dotfiles_detail(app: &App, width: usize) -> Detail {
     let state = &app.dotfiles;
     let workspace = &app.session.workspace;
@@ -1942,60 +2073,8 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
             detail.prose(&state.problems[index], width, fg(Color::Red));
             detail
         }
-        DotRow::Edited(index) => {
-            let edit = &state.edited[index];
-            let mut detail =
-                Detail::new(tilde(home, &edit.target)).pill("edited in place", Color::Yellow);
-            detail.prose(
-                "This rendered file changed after it was deployed. Deploy leaves it alone until the edit is captured into its template (c).",
-                width,
-                dim(),
-            );
-            detail.blank();
-            for line in capture_preview(edit).into_iter().skip(1) {
-                let style = diff_style(&line);
-                detail.lines.push(Line::styled(line, style));
-            }
-            detail
-        }
-        DotRow::Change(index) => {
-            let item = &state.items.as_ref().expect("rows come from items")[index];
-            let color = match item.change {
-                Change::Error => Color::Red,
-                Change::BackedUp | Change::Pruned => Color::Yellow,
-                _ => Color::Blue,
-            };
-            let mut detail =
-                Detail::new(tilde(home, &item.target)).pill(change_verb(item.change), color);
-            detail.field(
-                "Target",
-                item.target.display().to_string(),
-                width,
-                Style::default(),
-            );
-            if !item.detail.is_empty() {
-                detail.field("Detail", item.detail.clone(), width, Style::default());
-            }
-            detail.blank();
-            detail.prose(
-                match item.change {
-                    Change::BackedUp => {
-                        "A real file is in the way. Deploy moves it aside with a timestamped .bak suffix, then links."
-                    }
-                    Change::Pruned => {
-                        "Nothing in the repos uses this any more. Deploy removes it."
-                    }
-                    Change::Rerendered => {
-                        "The template or a variable changed. Deploy renders it again."
-                    }
-                    Change::Error => "Deploy can't handle this target; see the detail above.",
-                    _ => "Deploy links this file from the repo.",
-                },
-                width,
-                dim(),
-            );
-            detail
-        }
+        DotRow::Edited(index) => edited_detail(app, index, width),
+        DotRow::Change(index) => change_detail(app, index, width),
         DotRow::Current(count) => {
             let mut detail =
                 Detail::new("Deployed files").pill(format!("{count} current"), Color::Green);
@@ -2554,7 +2633,8 @@ const HELP: &[(&str, &str)] = &[
     ("Repos", ""),
     ("s, R", "sync now, check again"),
     ("To do", ""),
-    ("right, l", "show the line in its own tab"),
+    ("right, l", "open a line, or show it in its own tab"),
+    ("left, h", "close a line, or go to the line a file is under"),
     ("d, c, s", "deploy, capture edits, sync"),
     ("o", "open dfutil on this tab, or not"),
     ("Mouse", ""),

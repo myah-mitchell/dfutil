@@ -79,6 +79,11 @@ pub struct RenderRecord {
     /// SHA-256 of the output as dfutil last wrote it; a different hash on disk
     /// means it was edited in place and has something to capture.
     pub sha256: String,
+    /// Whether a secret variable's value went into the output. Unknown for
+    /// a record written before this was kept, which is read as "it may
+    /// have": the output's text is then not for a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<bool>,
 }
 
 /// One symlink dfutil created in `$HOME`.

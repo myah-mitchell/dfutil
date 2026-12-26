@@ -123,6 +123,17 @@ pub enum TodoRow {
     Edited(usize),
     /// Commits the repos haven't pulled.
     Incoming(usize),
+    /// One target a deploy would change, by its place in the last preview.
+    Change(usize),
+    /// One rendered file edited in place, by its place among them.
+    EditedFile(usize),
+}
+
+/// The To do lines that open to a line for each file they count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TodoGroup {
+    Deploy,
+    Edited,
 }
 
 impl TodoRow {
@@ -132,6 +143,7 @@ impl TodoRow {
             | TodoRow::Deploy(count)
             | TodoRow::Edited(count)
             | TodoRow::Incoming(count) => count,
+            TodoRow::Change(_) | TodoRow::EditedFile(_) => 1,
         }
     }
 
@@ -139,9 +151,35 @@ impl TodoRow {
     pub fn panel(self) -> Panel {
         match self {
             TodoRow::Tools(_) => Panel::Tools,
-            TodoRow::Deploy(_) | TodoRow::Edited(_) => Panel::Dotfiles,
+            TodoRow::Deploy(_)
+            | TodoRow::Edited(_)
+            | TodoRow::Change(_)
+            | TodoRow::EditedFile(_) => Panel::Dotfiles,
             TodoRow::Incoming(_) => Panel::Repos,
         }
+    }
+
+    /// The files this line opens to, for a line that holds some.
+    pub fn group(self) -> Option<TodoGroup> {
+        match self {
+            TodoRow::Deploy(_) => Some(TodoGroup::Deploy),
+            TodoRow::Edited(_) => Some(TodoGroup::Edited),
+            _ => None,
+        }
+    }
+
+    /// The line a file's line is under.
+    pub fn parent(self) -> Option<TodoGroup> {
+        match self {
+            TodoRow::Change(_) => Some(TodoGroup::Deploy),
+            TodoRow::EditedFile(_) => Some(TodoGroup::Edited),
+            _ => None,
+        }
+    }
+
+    /// How far in the line sits: a file's is one step under its group's.
+    pub fn depth(self) -> usize {
+        usize::from(self.parent().is_some())
     }
 }
 
@@ -1112,11 +1150,15 @@ impl DotfilesState {
 
     /// How many targets a deploy would change.
     pub fn pending(&self) -> usize {
-        self.items
-            .iter()
-            .flatten()
-            .filter(|item| !matches!(item.change, Change::Unchanged | Change::Skipped))
-            .count()
+        self.pending_places().count()
+    }
+
+    /// Where in `items` the targets a deploy would change are.
+    pub fn pending_places(&self) -> impl Iterator<Item = usize> + '_ {
+        let items = self.items.iter().flatten().enumerate();
+        items
+            .filter(|(_, item)| !matches!(item.change, Change::Unchanged | Change::Skipped))
+            .map(|(place, _)| place)
     }
 
     /// Targets a deploy would leave alone.

@@ -5,7 +5,7 @@
 use super::app::{App, Effect, Modal, Tone};
 use super::job::{self, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, Scroll};
-use super::preview::{self, Preview};
+use super::preview::{self, Hide, Preview};
 use super::state::{
     DotRow, Grouping, Panel, PresetItem, RepoRow, Scroller, Tab, TodoRow, ToolItem, ToolPart,
     scroll_position, tree_guide,
@@ -662,6 +662,19 @@ fn a_click_on_a_tool_line_opens_and_closes_it() {
     assert_eq!(fixture.app.current_tool().unwrap().name, "extra");
     assert!(fixture.app.modal.is_none());
     fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 6, row);
+    assert!(fixture.app.modal.is_some(), "the action menu opens");
+
+    // A tool the filter holds open has nothing for a click to close, so a
+    // double click on it is Enter too.
+    fixture.press(KeyCode::Esc);
+    fixture.ch('/');
+    fixture.type_text("zshrc");
+    fixture.press(KeyCode::Enter);
+    let (column, row) = position_of(&fixture.screen(), "+ hello");
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 2, row);
+    assert!(fixture.screen().contains(".zshrc"));
+    assert!(fixture.app.modal.is_none());
+    fixture.mouse(MouseEventKind::Down(MouseButton::Left), column + 2, row);
     assert!(fixture.app.modal.is_some(), "the action menu opens");
 }
 
@@ -2570,7 +2583,7 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
     );
     fixture.settle();
     assert_eq!(
-        fixture.app.todo_rows(),
+        fixture.app.todo_summary(),
         [TodoRow::Tools(1), TodoRow::Deploy(2)]
     );
     let screen = fixture.screen();
@@ -2587,7 +2600,7 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
     assert!(matches!(fixture.press(KeyCode::Enter), Effect::None));
     assert_eq!(
         fixture.menu_labels(),
-        ["Deploy", "Show in the Dotfiles tab"]
+        ["Deploy", "Show in the Dotfiles tab", "Close"]
     );
     fixture.press(KeyCode::Esc);
 
@@ -2622,7 +2635,11 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
     assert_eq!(
         fixture.app.todo_rows(),
-        [TodoRow::Edited(1), TodoRow::Incoming(1)]
+        [
+            TodoRow::Edited(1),
+            TodoRow::EditedFile(0),
+            TodoRow::Incoming(1)
+        ]
     );
     assert!(matches!(fixture.ch('c'), Effect::None));
     assert!(matches!(
@@ -2630,6 +2647,7 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
         Some(JobRequest::Capture)
     ));
     fixture.press(KeyCode::Esc);
+    fixture.press(KeyCode::Down);
     fixture.press(KeyCode::Down);
     assert!(fixture.screen().contains("abc1234 fix the thing"));
     assert!(matches!(fixture.ch('s'), Effect::Start(JobRequest::Sync)));
@@ -2643,6 +2661,541 @@ fn the_to_do_tab_lists_what_is_waiting_and_leads_to_it() {
     fixture.press(KeyCode::Enter);
     assert_eq!(fixture.app.filter.text(), "he");
     assert_eq!(fixture.app.current_tool().unwrap().name, "hello");
+}
+
+/// Puts the To do cursor on `row`.
+fn select_todo(fixture: &mut Fixture, row: TodoRow) {
+    fixture.ch('1');
+    let rows = fixture.app.todo_rows();
+    let index = rows.iter().position(|other| *other == row);
+    fixture.app.todo.cursor = index.unwrap_or_else(|| panic!("no {row:?} in {rows:?}"));
+}
+
+/// Puts the To do cursor on the line of the file a deploy would change at
+/// `target`, a path under the home directory.
+fn select_change(fixture: &mut Fixture, target: &str) {
+    let target = fixture.home.path().join(target);
+    let items = fixture.app.dotfiles.items.clone().unwrap_or_default();
+    let place = items.iter().position(|item| item.target == target);
+    let place = place.unwrap_or_else(|| panic!("no change at {}", target.display()));
+    select_todo(fixture, TodoRow::Change(place));
+}
+
+/// Deploys for real, inside the fixture's home, and looks again.
+fn deploy(fixture: &mut Fixture) {
+    fixture.ch('1');
+    let request = start_request(fixture.ch('d'));
+    fixture.run(request);
+    fixture.settle();
+    assert_eq!(fixture.app.dotfiles.pending(), 0, "{}", fixture.screen());
+}
+
+#[test]
+fn the_to_do_lines_that_count_files_open_to_a_line_for_each() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('1');
+    assert_eq!(
+        fixture.app.todo_rows(),
+        [
+            TodoRow::Tools(1),
+            TodoRow::Deploy(2),
+            TodoRow::Change(0),
+            TodoRow::Change(1)
+        ]
+    );
+    let screen = fixture.screen();
+    // The tab still counts its kinds of thing, not its lines.
+    assert!(screen.contains(" 1 To do 2 "), "{screen}");
+    assert!(screen.contains("↻ 2 dotfile(s) to deploy ▾"), "{screen}");
+    assert!(screen.contains("├─ ↻ ~/.config/zsh/theme.zsh"), "{screen}");
+    assert!(screen.contains("└─ ↻ ~/.zshrc"), "{screen}");
+    assert!(screen.contains("will link"), "{screen}");
+
+    // Left closes the line and Right opens it again.
+    fixture.press(KeyCode::Down);
+    assert!(fixture.screen().contains("← Close"));
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.todo_rows().len(), 2);
+    let screen = fixture.screen();
+    assert!(screen.contains("↻ 2 dotfile(s) to deploy ▸"), "{screen}");
+    assert!(screen.contains("→ Open"), "{screen}");
+    fixture.press(KeyCode::Right);
+    assert_eq!(fixture.app.tab, Tab::Todo);
+    assert_eq!(fixture.app.todo_rows().len(), 4);
+    // A click does the same, and two of them are not Enter.
+    fixture.click_text("dotfile(s) to deploy");
+    assert_eq!(fixture.app.todo_rows().len(), 2);
+    fixture.click_text("dotfile(s) to deploy");
+    assert_eq!(fixture.app.todo_rows().len(), 4);
+    assert!(fixture.app.modal.is_none());
+
+    // Left on a file's line goes to the line it is under.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    assert_eq!(fixture.app.current_todo(), Some(TodoRow::Change(1)));
+    assert!(fixture.screen().contains("d Deploy"));
+    fixture.press(KeyCode::Left);
+    assert_eq!(fixture.app.current_todo(), Some(TodoRow::Deploy(2)));
+    // Right on one shows that file on the Dotfiles tab.
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Right);
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
+    assert_eq!(fixture.app.current_dot(), Some(DotRow::Change(1)));
+    // Which shows the same pane under its detail.
+    let screen = fixture.screen();
+    assert!(screen.contains("New file"), "{screen}");
+    assert!(screen.contains("1 plain"), "{screen}");
+}
+
+#[test]
+fn a_file_that_is_not_there_yet_is_shown_whole() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("~/.zshrc"), "{screen}");
+    assert!(screen.contains("New file"), "{screen}");
+    assert!(screen.contains("1 plain"), "{screen}");
+    // A template is shown as it renders.
+    select_change(&mut fixture, ".config/zsh/theme.zsh");
+    let screen = fixture.screen();
+    assert!(screen.contains("1 export EDITOR=nvim"), "{screen}");
+    assert!(screen.contains("2 plain line"), "{screen}");
+    // A pane too short for it keeps the detail alone.
+    let short = buffer_text(&draw(&fixture.app, WIDTH, 18));
+    assert!(!short.contains("New file"), "{short}");
+}
+
+#[test]
+fn a_file_in_the_way_is_compared_with_the_one_that_replaces_it() {
+    let mut fixture = Fixture::new();
+    let mut theirs = String::from("first\n\u{1b}[31mmine\n");
+    let mut ours = String::from("first\nplain\n");
+    for line in 0..20 {
+        theirs.push_str(&format!("same {line}\n"));
+        ours.push_str(&format!("same {line}\n"));
+    }
+    theirs.push_str("last of mine\n");
+    ours.push_str("last of the repo\n");
+    std::fs::write(fixture.home.path().join(".zshrc"), theirs).unwrap();
+    fixture.write_package_file(".zshrc", &ours);
+    fixture.settle();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("real file in the way"), "{screen}");
+    assert!(screen.contains("Changes"), "{screen}");
+    // Only the changed lines, each with three around it.
+    for shown in [
+        "@@ -1,5 +1,5 @@",
+        " first",
+        "+plain",
+        " same 2",
+        " same 17",
+        "-last of mine",
+        "+last of the repo",
+    ] {
+        assert!(screen.contains(shown), "{shown}: {screen}");
+    }
+    assert!(!screen.contains("same 3 "), "{screen}");
+    assert!(!screen.contains("same 16"), "{screen}");
+    // Nothing in the file reaches the terminal as an escape sequence.
+    assert!(!screen.contains('\u{1b}'), "{screen}");
+    assert!(screen.contains("mine"), "{screen}");
+    // A removed line is red and an added one green.
+    assert_eq!(color_of(&fixture.app, "-last of mine"), Some(Color::Red));
+    assert_eq!(
+        color_of(&fixture.app, "+last of the repo"),
+        Some(Color::Green)
+    );
+    assert!(!screen.contains("J/K scrolls"), "{screen}");
+
+    // What is there is read again when it changes, and a list longer than
+    // the pane scrolls as a preview does.
+    let longer: String = (0..60).map(|line| format!("other {line}\n")).collect();
+    std::fs::write(fixture.home.path().join(".zshrc"), longer).unwrap();
+    let screen = fixture.screen();
+    assert!(screen.contains("-other 0 "), "{screen}");
+    assert!(!screen.contains("-other 40"), "{screen}");
+    assert!(screen.contains("J/K scrolls"), "{screen}");
+    for _ in 0..30 {
+        fixture.ch('J');
+    }
+    let screen = fixture.screen();
+    assert!(!screen.contains("-other 0 "), "{screen}");
+    assert!(screen.contains("-other 40"), "{screen}");
+}
+
+#[test]
+fn a_link_to_somewhere_else_in_the_way_is_not_followed() {
+    let mut fixture = Fixture::new();
+    let private = fixture.home.path().join("private.txt");
+    std::fs::write(&private, "TOPSECRET\n").unwrap();
+    std::os::unix::fs::symlink(&private, fixture.home.path().join(".zshrc")).unwrap();
+    fixture.settle();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("A link to somewhere outside"), "{screen}");
+    assert!(!screen.contains("TOPSECRET"), "{screen}");
+}
+
+#[test]
+fn a_template_to_render_again_is_compared_with_its_copy() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    deploy(&mut fixture);
+    fixture.write_package_file(
+        ".config/zsh/theme.zsh.tmpl",
+        "export EDITOR={{ editor }}\nanother line\n",
+    );
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".config/zsh/theme.zsh");
+    let screen = fixture.screen();
+    assert!(screen.contains("will re-render"), "{screen}");
+    for shown in [" export EDITOR=nvim", "-plain line", "+another line"] {
+        assert!(screen.contains(shown), "{shown}: {screen}");
+    }
+
+    // A copy the state doesn't vouch for keeps its lines off the screen.
+    let state = fixture.home.path().join(".local/state/dfutil/deploy.json");
+    let text = std::fs::read_to_string(&state).unwrap();
+    assert!(text.contains("\"secret\": false"), "{text}");
+    std::fs::write(
+        &state,
+        text.replace("\"secret\": false", "\"secret\": null"),
+    )
+    .unwrap();
+    let screen = fixture.screen();
+    assert!(!screen.contains("-plain line"), "{screen}");
+    assert!(screen.contains("-1 line(s) not shown"), "{screen}");
+    assert!(screen.contains("+another line"), "{screen}");
+}
+
+#[test]
+fn a_change_never_shows_a_secret() {
+    let files = [("zsh/.netrc.tmpl", "login me\npassword {{ token }}\n")];
+    let mut fixture = Fixture::with_config(REPO, &files);
+    fixture.settle();
+    // The file to come has the secret's place taken.
+    select_change(&mut fixture, ".netrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("2 password ********"), "{screen}");
+    assert!(!screen.contains("s3cretvalue"), "{screen}");
+
+    // A real file where the template deploys may hold the secret already,
+    // under any value: its lines stay off the screen.
+    let target = fixture.home.path().join(".netrc");
+    std::fs::write(&target, "login me\npassword an-older-value\n").unwrap();
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".netrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("-1 line(s) not shown"), "{screen}");
+    assert!(screen.contains("+password ********"), "{screen}");
+    assert!(!screen.contains("an-older-value"), "{screen}");
+    std::fs::remove_file(&target).unwrap();
+    fixture.refresh_dotfiles();
+
+    // Nor do the lines of the copy the secret went into.
+    deploy(&mut fixture);
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "login me\npassword s3cretvalue\n"
+    );
+    fixture.write_package_file(".netrc.tmpl", "login you\npassword {{ token }}\n");
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".netrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("-1 line(s) not shown"), "{screen}");
+    assert!(screen.contains("+login you"), "{screen}");
+    assert!(screen.contains(" password ********"), "{screen}");
+    assert!(!screen.contains("login me"), "{screen}");
+    assert!(!screen.contains("s3cretvalue"), "{screen}");
+    // The Dotfiles tab shows the same pane, under the same rules.
+    fixture.press(KeyCode::Right);
+    assert_eq!(fixture.app.tab, Tab::Dotfiles);
+    let screen = fixture.screen();
+    assert!(screen.contains("-1 line(s) not shown"), "{screen}");
+    assert!(!screen.contains("s3cretvalue"), "{screen}");
+}
+
+#[test]
+fn text_that_may_hold_an_older_secret_stays_off_the_screen() {
+    let files = [("zsh/.netrc.tmpl", "login me\npassword {{ token }}\n")];
+    let mut fixture = Fixture::with_config(REPO, &files);
+    fixture.settle();
+    deploy(&mut fixture);
+    let home = fixture.home.path().to_path_buf();
+
+    // A copy in the rendered directory that no record vouches for, which
+    // a deploy removes: it is named itself, with no link to it.
+    let rendered = fixture.app.session.workspace.paths.rendered_dir.clone();
+    let stray = rendered.join("main/zsh/stray");
+    std::fs::write(&stray, "password an-older-value\n").unwrap();
+    fixture.refresh_dotfiles();
+    select_change(
+        &mut fixture,
+        stray.strip_prefix(&home).unwrap().to_str().unwrap(),
+    );
+    let screen = fixture.screen();
+    assert!(screen.contains("-1 line(s) not shown"), "{screen}");
+    assert!(!screen.contains("an-older-value"), "{screen}");
+    std::fs::remove_file(&stray).unwrap();
+
+    // A real file where the link to a copy with a secret was, after the
+    // template stopped using the secret.
+    let target = home.join(".netrc");
+    std::fs::remove_file(&target).unwrap();
+    std::fs::write(&target, "login me\npassword an-older-value\n").unwrap();
+    fixture.write_package_file(".netrc.tmpl", "login {{ editor }}\n");
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".netrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("real file in the way"), "{screen}");
+    assert!(screen.contains("-2 line(s) not shown"), "{screen}");
+    assert!(screen.contains("+login nvim"), "{screen}");
+    assert!(!screen.contains("an-older-value"), "{screen}");
+
+    // The secret's value written out in a package file is replaced on
+    // both sides, so it isn't listed as a line that changes.
+    std::fs::remove_file(&target).unwrap();
+    std::fs::remove_file(home.join("dotfiles/zsh/.netrc.tmpl")).unwrap();
+    fixture.write_package_file(".npmrc", "token=s3cretvalue\nnew=1\n");
+    std::fs::write(home.join(".npmrc"), "token=s3cretvalue\n").unwrap();
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".npmrc");
+    let screen = fixture.screen();
+    assert!(screen.contains(" token=********"), "{screen}");
+    assert!(screen.contains("+new=1"), "{screen}");
+    assert!(!screen.contains("s3cretvalue"), "{screen}");
+}
+
+#[test]
+fn a_file_that_is_no_longer_dfutils_is_not_shown_going() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    deploy(&mut fixture);
+    // Something replaced the link with a file of its own, and the package
+    // no longer has the file: the deploy leaves what is there alone.
+    let target = fixture.home.path().join(".zshrc");
+    std::fs::remove_file(&target).unwrap();
+    std::fs::write(&target, "export TOKEN=refreshed\n").unwrap();
+    std::fs::remove_file(fixture.home.path().join("dotfiles/zsh/.zshrc")).unwrap();
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("Deploy leaves it alone"), "{screen}");
+    assert!(!screen.contains("refreshed"), "{screen}");
+}
+
+#[test]
+fn a_secret_edited_in_place_is_not_shown() {
+    let files = [(
+        "zsh/.netrc.tmpl",
+        "login me\nmachine example.com\npassword {{ token }}\n",
+    )];
+    let mut fixture = Fixture::with_config(REPO, &files);
+    fixture.settle();
+    deploy(&mut fixture);
+    // The password is changed where it is deployed: its next value, which
+    // nothing knows to replace. What is added in its line's place is
+    // counted, and a change that touches no secret is listed.
+    let rendered = std::fs::canonicalize(fixture.home.path().join(".netrc")).unwrap();
+    std::fs::write(
+        &rendered,
+        "login you\nmachine example.com\npassword brand-new\n",
+    )
+    .unwrap();
+    fixture.refresh_dotfiles();
+    select_todo(&mut fixture, TodoRow::EditedFile(0));
+    let screen = fixture.screen();
+    for shown in [
+        "-login me",
+        "+login you",
+        "-password {{ token }}",
+        "+1 line(s) not shown",
+    ] {
+        assert!(screen.contains(shown), "{shown}: {screen}");
+    }
+    assert!(!screen.contains("brand-new"), "{screen}");
+    // Nor where the detail lists the changes itself.
+    let short = buffer_text(&draw(&fixture.app, WIDTH, 18));
+    assert!(!short.contains("Changes"), "{short}");
+    assert!(short.contains("+login you"), "{short}");
+    assert!(!short.contains("brand-new"), "{short}");
+}
+
+#[test]
+fn a_change_is_read_again_when_the_dotfiles_are() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    deploy(&mut fixture);
+    let rendered = fixture.home.path().join(".config/zsh/theme.zsh");
+    std::fs::write(&rendered, "export EDITOR=nvim\nfirst edit\n").unwrap();
+    fixture.refresh_dotfiles();
+    select_todo(&mut fixture, TodoRow::EditedFile(0));
+    assert!(fixture.screen().contains("+first edit"));
+    // A frame drawn between the next edit and the refresh that reads it
+    // doesn't leave the pane on what capturing would have written before.
+    std::fs::write(&rendered, "export EDITOR=nvim\nsecond edit\n").unwrap();
+    fixture.screen();
+    fixture.refresh_dotfiles();
+    let screen = fixture.screen();
+    assert!(screen.contains("+second edit"), "{screen}");
+    assert!(!screen.contains("first edit"), "{screen}");
+}
+
+#[test]
+fn a_change_compares_the_file_this_host_deploys() {
+    // Two packages hold a file for the same target, and this host takes
+    // the one named first.
+    let config = REPO.replace("zsh = {}", "zsh = {}\nzsh-other = {}");
+    let files = [("zsh-other/.zshrc", "from the other package\n")];
+    let mut fixture = Fixture::with_config(&config, &files);
+    fixture.settle();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("New file"), "{screen}");
+    assert!(screen.contains("1 plain"), "{screen}");
+    assert!(!screen.contains("from the other package"), "{screen}");
+}
+
+#[test]
+fn a_target_a_deploy_fails_on_has_nothing_to_compare() {
+    let mut fixture = Fixture::new();
+    fixture.write_package_file(
+        ".config/zsh/theme.zsh.tmpl",
+        "export EDITOR={{ missing }}\n",
+    );
+    fixture.settle();
+    select_change(&mut fixture, ".config/zsh/theme.zsh");
+    let screen = fixture.screen();
+    assert!(screen.contains("unknown variable"), "{screen}");
+    assert!(!screen.contains("╭ Changes"), "{screen}");
+    assert!(!screen.contains("╭ New file"), "{screen}");
+    // The file beside it still has its pane.
+    select_change(&mut fixture, ".zshrc");
+    assert!(fixture.screen().contains("╭ New file"));
+}
+
+#[test]
+fn a_file_a_deploy_removes_is_shown_going() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    deploy(&mut fixture);
+    let source = fixture.home.path().join("dotfiles/zsh/.zshrc");
+    std::fs::remove_file(&source).unwrap();
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".zshrc");
+    let screen = fixture.screen();
+    assert!(screen.contains("will remove"), "{screen}");
+    assert!(screen.contains("This link leads nowhere"), "{screen}");
+
+    // A template's copy is still there to show.
+    let source = fixture
+        .home
+        .path()
+        .join("dotfiles/zsh/.config/zsh/theme.zsh.tmpl");
+    std::fs::remove_file(&source).unwrap();
+    fixture.refresh_dotfiles();
+    select_change(&mut fixture, ".config/zsh/theme.zsh");
+    let screen = fixture.screen();
+    assert!(screen.contains("-export EDITOR=nvim"), "{screen}");
+    assert!(screen.contains("-plain line"), "{screen}");
+}
+
+#[test]
+fn an_edited_file_is_shown_as_what_capturing_changes() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    deploy(&mut fixture);
+    let rendered = fixture.home.path().join(".config/zsh/theme.zsh");
+    std::fs::write(&rendered, "export EDITOR=nvim\nedited by hand\n").unwrap();
+    fixture.refresh_dotfiles();
+    select_todo(&mut fixture, TodoRow::EditedFile(0));
+    let screen = fixture.screen();
+    assert!(screen.contains("✎ 1 file(s) edited in place ▾"), "{screen}");
+    assert!(screen.contains("└─ ✎ ~/.config/zsh/theme.zsh"), "{screen}");
+    assert!(screen.contains("Changes"), "{screen}");
+    assert!(screen.contains("Template"), "{screen}");
+    // The template's own text, with its variable in place.
+    for shown in [
+        " export EDITOR={{ editor }}",
+        "-plain line",
+        "+edited by hand",
+        "c Capture into the templates",
+    ] {
+        assert!(screen.contains(shown), "{shown}: {screen}");
+    }
+    // Without room for the pane, the detail lists the changes itself.
+    let short = buffer_text(&draw(&fixture.app, WIDTH, 18));
+    assert!(!short.contains("Changes"), "{short}");
+    assert!(short.contains("+edited by hand"), "{short}");
+}
+
+#[test]
+fn a_change_lists_only_what_changes() {
+    let numbered = |changed: &str| {
+        let lines = (1..=30).map(|line| match line {
+            15 => changed.to_string(),
+            _ => format!("line {line}"),
+        });
+        lines.collect::<Vec<_>>().join("\n") + "\n"
+    };
+    let (before, after) = (numbered("old"), numbered("new"));
+    let lines = |mut preview: Preview| -> Vec<String> {
+        let len = preview.len();
+        let lines = preview.lines(0..len).iter();
+        lines.map(|line| line.to_string()).collect()
+    };
+    let preview = Preview::change("notes.txt", Some(&before), Some(&after), Hide::default());
+    assert!(preview.changes);
+    assert_eq!(
+        lines(preview),
+        [
+            "@@ -12,7 +12,7 @@",
+            " line 12",
+            " line 13",
+            " line 14",
+            "-old",
+            "+new",
+            " line 16",
+            " line 17",
+            " line 18",
+        ]
+    );
+    // Removed lines can be counted in place of shown.
+    let removed = Hide {
+        removed: true,
+        ..Hide::default()
+    };
+    let hidden = lines(Preview::change("", Some(&before), Some(&after), removed));
+    assert_eq!(
+        hidden[4],
+        format!("-1 line(s) {}", preview::HIDDEN),
+        "{hidden:?}"
+    );
+    assert_eq!(hidden[5], "+new");
+    assert!(
+        !hidden.iter().any(|line| line.contains("old")),
+        "{hidden:?}"
+    );
+    // A document with nothing before it is shown whole, as itself.
+    let new = Preview::change("notes.md", None, Some("# title\n"), removed);
+    assert!(!new.changes);
+    assert_eq!(new.syntax, "Markdown");
+    // One that goes is all removed lines.
+    let gone = lines(Preview::change(
+        "",
+        Some("one\ntwo\n"),
+        None,
+        Hide::default(),
+    ));
+    assert_eq!(gone, ["@@ -1,2 +0,0 @@", "-one", "-two"]);
+    // The same text on both sides has nothing to list.
+    let same = Preview::change("", Some("one\n"), Some("one\n"), Hide::default());
+    assert_eq!(same.len(), 0);
+    assert!(same.note.unwrap().contains("Only the link changes"));
 }
 
 #[test]
