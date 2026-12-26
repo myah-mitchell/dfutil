@@ -2152,6 +2152,8 @@ impl App {
                     KeyCode::Up => picker.list.up(1),
                     KeyCode::PageDown => picker.list.down(PAGE, len),
                     KeyCode::PageUp => picker.list.up(PAGE),
+                    KeyCode::Home => picker.list.home(),
+                    KeyCode::End => picker.list.end(len),
                     _ => {
                         let before = picker.filter.text().to_string();
                         picker.filter.handle(key);
@@ -2178,6 +2180,8 @@ impl App {
                     KeyCode::Up => menu.list.up(1),
                     KeyCode::PageDown => menu.list.down(PAGE, len),
                     KeyCode::PageUp => menu.list.up(PAGE),
+                    KeyCode::Home => menu.list.home(),
+                    KeyCode::End => menu.list.end(len),
                     _ => match &mut menu.filter {
                         Some(filter) => {
                             let before = filter.text().to_string();

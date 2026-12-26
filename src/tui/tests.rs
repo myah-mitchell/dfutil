@@ -5484,3 +5484,21 @@ fn rollback_lists_the_versions_a_tool_kept() {
         Some(JobRequest::Rollback(_, Some(version))) if version == "1.0.0"
     ));
 }
+
+#[test]
+fn home_and_end_reach_the_ends_of_a_menu() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_var("token");
+    fixture.press(KeyCode::Enter);
+    let last = fixture.menu_labels().len() - 1;
+    assert!(last > 0);
+    let cursor = |fixture: &Fixture| match &fixture.app.modal {
+        Some(Modal::Menu(menu)) => menu.list.cursor,
+        other => panic!("{other:?}"),
+    };
+    fixture.press(KeyCode::End);
+    assert_eq!(cursor(&fixture), last);
+    fixture.press(KeyCode::Home);
+    assert_eq!(cursor(&fixture), 0);
+}
