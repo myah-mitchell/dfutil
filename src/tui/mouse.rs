@@ -42,9 +42,9 @@ pub enum Hit {
     /// The arrow before a preset: opens or closes it.
     PresetOpen(usize),
     DotRow(usize),
-    /// A line of the Variables tab (row index): selects it.
-    VarRow(usize),
-    RepoRow(usize),
+    /// A line of the Settings tab (row index): selects it, and opens or
+    /// closes a section.
+    SettingsRow(usize),
     /// The detail pane: a click gives it the arrow keys, the wheel scrolls it.
     Detail,
     /// A scrollbar's track: a click or a drag moves what it scrolls there.

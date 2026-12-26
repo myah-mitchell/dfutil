@@ -168,12 +168,27 @@ impl Field {
     }
 }
 
+/// Where the fields of the new-variable form sit.
+pub const NEW_VAR_NAME: usize = 0;
+pub const NEW_VAR_DESCRIPTION: usize = 1;
+pub const NEW_VAR_SECRET: usize = 2;
+pub const NEW_VAR_VALUE: usize = 3;
+/// The hint under a new variable's value while it isn't a secret.
+pub const NEW_VAR_DEFAULT_HINT: &str =
+    "the default for every host; leave it empty for each host to set its own";
+/// The hint under a new variable's value while it is a secret.
+pub const NEW_VAR_SECRET_HINT: &str = "this host's value, saved to host.toml only";
+
 /// What a form is for, so the app knows what to do on submit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormKind {
     AddTool,
     CreatePreset,
     EditVar(String),
+    /// Declare a template variable in the main repo.
+    NewVar,
+    /// Type a number for a setting.
+    Setting(super::state::Setting),
     /// Declare a dotfile package in the main repo.
     NewPackage,
     /// Create an empty file in a package and open it.
@@ -218,6 +233,21 @@ impl Form {
         self.fields[index].checked()
     }
 
+    /// Brings a field that follows another into step with it: a new
+    /// variable's value is masked while the variable is marked secret.
+    pub fn settle(&mut self) {
+        if self.kind != FormKind::NewVar {
+            return;
+        }
+        let secret = self.fields[NEW_VAR_SECRET].checked();
+        let value = &mut self.fields[NEW_VAR_VALUE];
+        (value.kind, value.hint) = if secret {
+            (FieldKind::Secret, NEW_VAR_SECRET_HINT.into())
+        } else {
+            (FieldKind::Text, NEW_VAR_DEFAULT_HINT.into())
+        };
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> FormEvent {
         match key.code {
             KeyCode::Esc => return FormEvent::Cancel,
@@ -257,6 +287,7 @@ impl Form {
         if edited {
             self.error = None;
         }
+        self.settle();
         FormEvent::Pending
     }
 }

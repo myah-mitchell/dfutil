@@ -5,7 +5,7 @@ dfutil installs command-line tools and deploys dotfiles from a content repo you 
 ## What it does
 
 - Installs tools from GitHub release assets (with checksum verification when the release publishes one), crates.io through `cargo install`, npm, `uv tool install`, or a script, into versioned directories with symlinks into `~/.local/bin` (or `/usr/local/bin` for a system-wide install).
-- Updates only the tools whose pinned version moved, or reinstalls all or some of them, and keeps the previous version for `dfutil rollback`.
+- Updates only the tools whose pinned version moved, or reinstalls all or some of them, and keeps the versions it replaces for `dfutil rollback`: one for each tool, or as many as the host asks for.
 - Pins a tool to a major, minor, or exact version, an exact tag, a tag prefix, or the latest release.
 - Symlinks dotfile packages into `$HOME`, taking over links that already point into the repo, such as ones another installer made. Files ending `.tmpl` are rendered with template variables, the active color palette, and the chosen font first, and `dfutil capture` maps edits made to a rendered file back into its template.
 - Installs the [Nerd Font](docs/config.md#nerd-fonts) each host picks, and gives templates its family name.
@@ -66,7 +66,7 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | `plan`, `apply` | Shows or makes the changes: installs, upgrades, removals, dotfile links. `--reinstall [names]` and `--only <names>` narrow it |
 | `install`, `uninstall <tools>` | One-off changes on this host, saved to `host.toml` |
 | `reinstall [tools]` | Reinstalls the named tools, or every selected tool |
-| `rollback <tool>` | Switches back to the version before the last install. Updates then skip the version rolled back from until a newer one is out, or until you reinstall the tool |
+| `rollback <tool> [version]` | Switches back to the version before the last install, or to the kept version you name. Updates then skip the version rolled back from until a newer one is out, or until you reinstall the tool |
 | `deploy [--dry-run] [--force]` | Links and renders dotfiles |
 | `capture [--dry-run]` | Copies edits made to rendered files back into their templates |
 | `diff incoming`, `diff outgoing` | Shows upstream changes, or local changes not yet pushed |
@@ -92,10 +92,9 @@ Running `dfutil` with no arguments on a terminal opens the UI.
 | Tools | Every tool, with its config files, its linked binaries, and the tools it requires |
 | Presets | Each preset and what it holds |
 | Dotfiles | Every dotfile package and its files, the changes a deploy would make, the palette, and the font |
-| Variables | The template variables, each with its value on this host |
-| Repos | The content repos, the update schedule, and this host's config |
+| Settings | The content repos and the update schedule, this host's options, and the template variables |
 
-The UI opens on the Tools tab. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. Each tab keeps its own cursor, so a tab is as you left it when you come back to it.
+The UI opens on the Tools tab, or on the tab the *start tab* option names. A number beside a tab's name counts what is waiting there. Press `Tab` or a tab's digit, or click the tab, to show it. Each tab keeps its own cursor, so a tab is as you left it when you come back to it.
 
 The lines of a tab form a tree. `Right` opens a line, and `Left` closes it or moves to its parent.
 
@@ -128,7 +127,7 @@ A grouped tree ends with an *Other dotfiles* group, which holds every package th
 
 Press `:` to search every action by name, whatever the cursor is on. Type to narrow the list, then press `Enter` to run the first match.
 
-Press `/` to filter the tree by name. The filter covers every tab: tools, presets and what they hold, packages and their files, pending changes, variables, and repos. `Enter` keeps the filter and `Esc` clears it. A tool is found by the names of its packages and the paths of their files as well as by its own name. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
+Press `/` to filter the tree by name. The filter covers every tab: tools, presets and what they hold, packages and their files, pending changes, repos, options, and variables. `Enter` keeps the filter and `Esc` clears it. A tool is found by the names of its packages and the paths of their files as well as by its own name. While a filter is on, whatever holds a match stays open, and clearing the filter leaves the cursor on the line it found.
 
 ### Preview a file
 
@@ -180,7 +179,7 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 
 | Keys | Where | Does |
 | --- | --- | --- |
-| `1` to `6`, `Tab`, `Shift+Tab` | Anywhere | Shows a tab |
+| `1` to `5`, `Tab`, `Shift+Tab` | Anywhere | Shows a tab |
 | `j`, `k`, `G`, arrows, `PgUp`, `PgDn`, `Home`, `End` | The tree | Moves the cursor |
 | `h`, `l`, `Left`, `Right` | The tree | Closes or opens a line; `Right` on a line with nothing to open focuses the detail pane |
 | `Enter` | The tree | Opens or closes a line, or opens its menu |
@@ -190,15 +189,17 @@ Everything works with the mouse as well as the keyboard: click a tab, a line, a 
 | `a`, `U` | Anywhere | Applies every planned change, syncs then applies |
 | `L`, `?`, `q` | Anywhere | Opens the log, opens help, quits |
 | `Space`, `m`, `g` | Tools | Marks the tool or opens a group, marks every tool shown, changes the grouping |
-| `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back |
+| `u`, `r`, `x`, `b` | Tools | Installs or updates, reinstalls, uninstalls, rolls back. When the tool kept more than one version, `b` lists them to pick from |
 | `e` | Tools, on a config file | Opens the file's source in the editor |
 | `Enter`, `Right` | Tools, on a required tool | Moves the cursor to that tool |
 | `n` | Tools | Adds a tool to `dfutil.toml` |
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
 | `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
 | `e`, `n`, `A`, `P` | Dotfiles | Edits a file, creates a file, adopts a file, creates a package |
-| `e` | Variables | Sets the variable's value on this host |
-| `s`, `R` | Repos | Syncs, checks again |
+| `s`, `R` | Settings | Syncs, checks again |
+| `e`, `Enter` | Settings, on an option | Changes the option |
+| `e`, `x` | Settings, on a variable | Sets the variable's value on this host, removes the variable |
+| `n` | Settings | Declares a variable |
 | `Left`, `Right` | To do | Closes or opens a line that counts files; `Right` on any other line goes to the tab that lists its work |
 | `o` | To do | Chooses whether dfutil opens on To do |
 
@@ -222,11 +223,39 @@ The `:` search runs the other three from any tab. Their forms offer every packag
 > [!WARNING]
 > An adopted file is committed and pushed with the rest of the repo. Don't adopt files that hold keys, tokens, or passwords.
 
-### Set a template variable
+### Change settings
 
-The Variables tab lists every variable declared under `[vars]`, with its value on this host and where the value comes from: this host's `host.toml`, or the default in `dfutil.toml`. A secret variable's value shows as `********`.
+The Settings tab holds three sections, *Repos*, *Options*, and *Variables*, and each closes and opens like any line that holds others. *Repos* lists the content repos with the commits waiting in each, and the update schedule.
 
-Press `e` to set the value for this host. It is stored in `host.toml`, and a deploy renders the templates with it.
+*Options* lists the settings below, each with its value and where the value comes from. Press `e` or `Enter` on one to change it: a list of choices opens, or a field for a number.
+
+| Option | Sets | Saved to |
+| --- | --- | --- |
+| start tab | The tab dfutil opens on | `start_tab` in `host.toml` |
+| tools grouping | How the Tools tab groups tools when dfutil opens: by status, preset, category, or name | `tools_group` in `host.toml` |
+| old versions kept | How many older versions of each tool stay installed for a rollback | `keep_versions` in `host.toml` |
+| palette, font | The active palette and Nerd Font, as `p` and `f` do on the Dotfiles tab | `palette`, `font` in `host.toml` |
+| scope, build | Where tools are installed, and whether tools with a crate are built from source | `scope`, `build` in `host.toml` |
+| pull, cache time | How a sync pulls, and how many seconds a version lookup stays cached | `pull`, `cache_ttl` under `[settings]` in `dfutil.toml` |
+
+The choices for scope and build include *not set here*, which removes the key from `host.toml` so the repo's value applies. Pull and cache time are saved in the main content repo, uncommitted, and apply to every host once you push them. A new cache time applies from the next time dfutil starts.
+
+> [!WARNING]
+> Tools installed under the scope you leave stay where they are, and dfutil stops tracking them. dfutil asks before it changes the scope.
+
+### Add and set template variables
+
+The *Variables* section of the Settings tab lists every variable declared under `[vars]`, with its value on this host and where the value comes from: this host's `host.toml`, or the default in `dfutil.toml`. A secret variable's value shows as `********`.
+
+| Key | Does |
+| --- | --- |
+| `e` on a variable | Sets the value for this host. It is stored in `host.toml`, and a deploy renders the templates with it |
+| `n` | Declares a variable under `[vars]` in the main content repo's `dfutil.toml`, with an optional description and default. For a secret, the value you type is saved to this host's `host.toml` only |
+| `x` on a variable | Removes the variable from `dfutil.toml`, and its value from this host's `host.toml` |
+
+`x` refuses while a template still names the variable, and lists those templates. It also refuses a variable that a secondary source declares, and names that source's `dfutil.toml` as the file to remove it from.
+
+Another host that set a value for a removed variable fails to deploy until the value is deleted from its `host.toml`. The error names the file and the variable.
 
 ## Use from ansible
 

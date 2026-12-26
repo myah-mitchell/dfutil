@@ -462,34 +462,40 @@ fn area_summary(app: &App, panel: Panel) -> Vec<Span<'static>> {
                 }
             }
         },
-        Panel::Variables => {
-            let workspace = &app.session.workspace;
-            let vars = &workspace.config.vars;
-            spans.push(Span::styled(format!("{} variable(s)", vars.len()), dim()));
-            let unset = vars
-                .iter()
-                .filter(|(name, definition)| {
-                    !workspace.host.vars.contains_key(*name) && definition.default_value().is_none()
-                })
-                .count();
+        Panel::Settings => {
+            match &app.repos.data {
+                None => spans.push(Span::styled("checking the repos...", dim())),
+                Some(_) => {
+                    let down = app.repos.incoming_commits();
+                    if down > 0 {
+                        spans.push(Span::styled(format!("↓{down} incoming"), fg(Color::Blue)));
+                    }
+                }
+            }
+            let unset = unset_vars(app);
             if unset > 0 {
                 spans.push(Span::styled(
-                    format!("  {unset} need a value"),
+                    format!("  {unset} variable(s) need a value"),
                     fg(Color::Yellow),
                 ));
             }
         }
-        Panel::Repos => match &app.repos.data {
-            None => spans.push(Span::styled("checking...", dim())),
-            Some(_) => {
-                let down = app.repos.incoming_commits();
-                if down > 0 {
-                    spans.push(Span::styled(format!("↓{down} incoming"), fg(Color::Blue)));
-                }
-            }
-        },
     }
     spans
+}
+
+/// How many template variables have neither a value on this host nor a
+/// default.
+fn unset_vars(app: &App) -> usize {
+    let workspace = &app.session.workspace;
+    workspace
+        .config
+        .vars
+        .iter()
+        .filter(|(name, definition)| {
+            !workspace.host.vars.contains_key(*name) && definition.default_value().is_none()
+        })
+        .count()
 }
 
 /// The row above the tree: how the tools are grouped, on their tab, and
@@ -548,9 +554,7 @@ fn empty_message(app: &App, panel: Panel) -> Line<'static> {
         (Panel::Presets, false) => "No preset matches the filter. Esc clears it.",
         (Panel::Dotfiles, true) => "Nothing to show.",
         (Panel::Dotfiles, false) => "No dotfile matches the filter. Esc clears it.",
-        (Panel::Variables, true) => "This config declares no template variables.",
-        (Panel::Variables, false) => "No variable matches the filter. Esc clears it.",
-        (Panel::Repos, _) => "No repo matches the filter. Esc clears it.",
+        (Panel::Settings, _) => "No setting matches the filter. Esc clears it.",
     };
     Line::styled(text, dim())
 }
@@ -563,8 +567,8 @@ struct Lists {
     preset_depths: Vec<usize>,
     dots: Vec<DotRow>,
     dot_depths: Vec<usize>,
-    vars: Vec<String>,
-    repos: Vec<RepoRow>,
+    settings: Vec<SettingsRow>,
+    settings_depths: Vec<usize>,
     active: BTreeSet<String>,
 }
 
@@ -573,6 +577,7 @@ impl Lists {
         let tools = app.tool_items();
         let presets = app.preset_items();
         let dots = app.dot_rows();
+        let settings = app.settings_rows();
         let lift = app.tools.grouping.lift();
         Self {
             tool_depths: tools.iter().map(|item| item.depth() - lift).collect(),
@@ -581,8 +586,8 @@ impl Lists {
             tools,
             presets,
             dots,
-            vars: app.var_rows(),
-            repos: app.repo_rows(),
+            settings_depths: settings.iter().map(SettingsRow::depth).collect(),
+            settings,
             active: app.active_presets(),
         }
     }
@@ -650,15 +655,54 @@ fn tree_line(app: &App, lists: &Lists, panel: Panel, index: usize, row: Rect) ->
             let guide = tree_guide(&lists.dot_depths, index);
             dot_line(app, &lists.dots[index], &guide, row.width as usize)
         }
-        Panel::Variables => {
-            app.hits.add(row, Hit::VarRow(index));
-            var_line(app, &lists.vars[index], row.width as usize)
-        }
-        Panel::Repos => {
-            app.hits.add(row, Hit::RepoRow(index));
-            repo_line(app, &lists.repos[index])
+        Panel::Settings => {
+            app.hits.add(row, Hit::SettingsRow(index));
+            let guide = tree_guide(&lists.settings_depths, index);
+            settings_line(app, &lists.settings[index], guide, row.width as usize)
         }
     }
+}
+
+/// A line of the Settings tab: a section, or under its guide a repo, an
+/// option, or a template variable.
+fn settings_line(app: &App, row: &SettingsRow, guide: String, width: usize) -> Line<'static> {
+    let room = width.saturating_sub(guide.chars().count());
+    let line = match row {
+        SettingsRow::Section {
+            section,
+            count,
+            open,
+            ..
+        } => {
+            return Line::from(vec![
+                Span::styled(if *open { "▾ " } else { "▸ " }, dim()),
+                Span::styled(section.title(), bold()),
+                Span::styled(format!("  {count}"), dim()),
+            ]);
+        }
+        SettingsRow::Repo(row) => repo_line(app, row),
+        SettingsRow::Option(setting) => option_line(app, *setting, room),
+        SettingsRow::Variable(name) => var_line(app, name, room),
+    };
+    let mut spans = vec![Span::styled(guide, dim())];
+    spans.extend(line.spans);
+    Line::from(spans)
+}
+
+/// An option, the value in force, and the file the value comes from.
+fn option_line(app: &App, setting: Setting, width: usize) -> Line<'static> {
+    const LABEL: usize = 19;
+    let (value, source) = app.setting_value(setting);
+    let value = clean(&value);
+    let source = format!("  {source}");
+    Line::from(vec![
+        Span::raw(format!("{:<LABEL$}", setting.label())),
+        Span::styled(
+            fit(&value, width.saturating_sub(LABEL + source.len())),
+            bold(),
+        ),
+        Span::styled(source, dim()),
+    ])
 }
 
 /// A line of the tools tree, drawn on `row`.
@@ -1300,8 +1344,7 @@ fn draw_detail(frame: &mut Frame, area: Rect, app: &App) {
             Panel::Tools => tools_detail(app, width),
             Panel::Presets => preset_detail(app, width),
             Panel::Dotfiles => dotfiles_detail(app, width),
-            Panel::Variables => variables_detail(app, width),
-            Panel::Repos => repos_detail(app, width),
+            Panel::Settings => settings_detail(app, width),
         }
     };
     let mut title = vec![
@@ -1805,13 +1848,8 @@ fn tool_detail(app: &App, row: &ToolRow, width: usize) -> Detail {
             Style::default(),
         );
     }
-    if row.has_previous {
-        detail.field(
-            "Rollback",
-            "a previous version is kept",
-            width,
-            Style::default(),
-        );
+    if !row.kept.is_empty() {
+        detail.field("Kept", row.kept.join(", "), width, Style::default());
     }
     for note in &row.notes {
         detail.field("Note", note.clone(), width, dim());
@@ -2136,18 +2174,91 @@ fn dotfiles_detail(app: &App, width: usize) -> Detail {
 
 /// A template variable: what it is for, its value (a secret's stays
 /// hidden), and where the value comes from.
-fn variables_detail(app: &App, width: usize) -> Detail {
-    let workspace = &app.session.workspace;
-    let Some(name) = app.current_var() else {
-        let mut detail = Detail::new("Variables");
-        detail.prose(
-            "The values the dotfile templates are rendered with. A config declares them under [vars].",
-            width,
-            dim(),
-        );
-        return detail;
+/// The detail of the line under the cursor on the Settings tab.
+fn settings_detail(app: &App, width: usize) -> Detail {
+    match app.current_settings_row() {
+        Some(SettingsRow::Section { section, .. }) => section_detail(app, section, width),
+        Some(SettingsRow::Repo(RepoRow::Root(index))) => root_detail(app, index, width),
+        Some(SettingsRow::Repo(RepoRow::Schedule)) => schedule_detail(app, width),
+        Some(SettingsRow::Option(setting)) => option_detail(app, setting, width),
+        Some(SettingsRow::Variable(name)) => variable_detail(app, &name, width),
+        None => Detail::new("Settings"),
+    }
+}
+
+fn section_detail(app: &App, section: Section, width: usize) -> Detail {
+    let mut detail = Detail::new(section.title());
+    let text = match section {
+        Section::Repos => {
+            "The dotfiles repo and the other repos this config draws from, with the commits waiting in each, and the schedule that syncs them. s syncs, R checks again."
+        }
+        Section::Options => {
+            "How dfutil behaves on this host. Most are saved to this host's host.toml; pull and cache time are saved to the dotfiles repo's dfutil.toml, so they change for every host. e or Enter on an option changes it."
+        }
+        Section::Variables => {
+            "The values the dotfile templates are rendered with, declared under [vars] in dfutil.toml. e or Enter edits this host's value, n declares a new variable, and x removes one no template names."
+        }
     };
-    let definition = &workspace.config.vars[&name];
+    detail.prose(text, width, dim());
+    if section == Section::Variables {
+        let unset = unset_vars(app);
+        if unset > 0 {
+            detail.blank();
+            detail.prose(
+                &format!("{unset} variable(s) need a value on this host."),
+                width,
+                fg(Color::Yellow),
+            );
+        }
+    }
+    detail
+}
+
+fn option_detail(app: &App, setting: Setting, width: usize) -> Detail {
+    let (value, source) = app.setting_value(setting);
+    let mut detail = Detail::new(setting.label()).pill(
+        match source {
+            "default" => "default".to_string(),
+            "every host" => "for every host".to_string(),
+            source => format!("from {source}"),
+        },
+        Color::Gray,
+    );
+    detail.prose(setting.describe(), width, Style::default());
+    detail.blank();
+    detail.field("Value", value, width, bold());
+    let choices: Vec<String> = app
+        .setting_choices(setting)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    if !choices.is_empty() {
+        detail.field("Choices", choices.join(", "), width, dim());
+    }
+    detail.field(
+        "Saved to",
+        if setting.shared() {
+            format!(
+                "[settings] {} in dfutil.toml, for every host",
+                setting.key()
+            )
+        } else {
+            format!("{} in host.toml, for this host", setting.key())
+        },
+        width,
+        dim(),
+    );
+    detail.blank();
+    detail.prose("e or Enter changes it.", width, dim());
+    detail
+}
+
+fn variable_detail(app: &App, name: &str, width: usize) -> Detail {
+    let workspace = &app.session.workspace;
+    let Some(definition) = workspace.config.vars.get(name) else {
+        return Detail::new("Variables");
+    };
+    let name = name.to_string();
     let (value, source) = var_display(definition, workspace.host.vars.get(&name));
     let mut detail = Detail::new(format!("${name}"));
     detail = if source == "needs a value" {
@@ -2172,18 +2283,11 @@ fn variables_detail(app: &App, width: usize) -> Detail {
     }
     detail.blank();
     detail.prose(
-        "The value is stored in this host's host.toml. e or Enter edits it; deploy afterwards to re-render.",
+        "The value is stored in this host's host.toml. e or Enter edits it; deploy afterwards to re-render. x removes the variable once no template names it.",
         width,
         dim(),
     );
     detail
-}
-
-fn repos_detail(app: &App, width: usize) -> Detail {
-    match app.current_repo() {
-        Some(RepoRow::Root(index)) => root_detail(app, index, width),
-        _ => schedule_detail(app, width),
-    }
 }
 
 fn root_detail(app: &App, index: usize, width: usize) -> Detail {
@@ -2580,11 +2684,11 @@ fn button(keys: &'static str, code: KeyCode, label: &str, primary: bool) -> Butt
 
 const HELP: &[(&str, &str)] = &[
     ("Tabs", ""),
-    ("1-6, Tab, Shift-Tab", "show a tab (or click it)"),
+    ("1-5, Tab, Shift-Tab", "show a tab (or click it)"),
     ("To do", "what is waiting: changes, deploys, edits, commits"),
     ("Tools", "each tool with its config files and binaries"),
     ("Presets, Dotfiles", "sets of tools; every package of files"),
-    ("Variables, Repos", "template values; the config's repos"),
+    ("Settings", "the repos, the options, the template variables"),
     ("The tree", ""),
     ("j/k, arrows, wheel", "move the cursor"),
     ("PgUp, PgDn, Home, End", "move a page, or to an end"),
@@ -2616,7 +2720,8 @@ const HELP: &[(&str, &str)] = &[
     ("m", "mark or clear every shown tool"),
     ("g", "group by status, preset, or category, or list by name"),
     ("u", "install or update the marked or highlighted tools"),
-    ("r, b, x", "reinstall, roll back, uninstall"),
+    ("r, x", "reinstall, uninstall"),
+    ("b", "roll back to a version the tool kept"),
     ("e", "edit a config file"),
     ("n, R", "add a tool, look versions up again"),
     ("Presets", ""),
@@ -2628,10 +2733,14 @@ const HELP: &[(&str, &str)] = &[
     ("f", "pick a Nerd Font, install it, and redeploy"),
     ("e", "edit a file in $VISUAL or $EDITOR"),
     ("n, A, P", "new file, adopt a file from home, new package"),
-    ("Variables", ""),
-    ("e", "set the variable's value on this host"),
-    ("Repos", ""),
-    ("s, R", "sync now, check again"),
+    ("Settings", ""),
+    ("space", "open or close a section"),
+    ("s, R", "sync the repos now, check them again"),
+    (
+        "e, Enter",
+        "change an option; set a variable's value on this host",
+    ),
+    ("n, x", "declare a variable; remove one no template names"),
     ("To do", ""),
     ("right, l", "open a line, or show it in its own tab"),
     ("left, h", "close a line, or go to the line a file is under"),
@@ -2725,7 +2834,7 @@ fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, confirm: &Confirm) {
         .iter()
         .map(|line| Line::styled(clean(line), diff_style(line)))
         .collect();
-    let buttons = if confirm.request.is_some() {
+    let buttons = if confirm.asks() {
         vec![
             button("y", KeyCode::Char('y'), "Confirm", confirm.yes),
             button("n", KeyCode::Char('n'), "Cancel", !confirm.yes),

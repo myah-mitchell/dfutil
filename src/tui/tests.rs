@@ -7,8 +7,8 @@ use super::job::{self, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, Scroll};
 use super::preview::{self, Hide, Preview};
 use super::state::{
-    DotRow, Grouping, Panel, PresetItem, RepoRow, Scroller, Tab, TodoRow, ToolItem, ToolPart,
-    scroll_position, tree_guide,
+    DotRow, Grouping, Panel, PresetItem, RepoRow, Scroller, Section, Setting, SettingsRow, Tab,
+    TodoRow, ToolItem, ToolPart, scroll_position, tree_guide,
 };
 use super::ui;
 use crate::gitops::{Incoming, Outgoing};
@@ -301,16 +301,30 @@ impl Fixture {
             .collect()
     }
 
-    /// Shows the Variables tab with the cursor on `name`.
-    fn select_var(&mut self, name: &str) {
-        self.area(Panel::Variables);
+    /// Shows the Settings tab with the cursor on `row`.
+    fn select_setting(&mut self, row: SettingsRow) {
+        self.area(Panel::Settings);
         let index = self
             .app
-            .var_rows()
+            .settings_rows()
             .iter()
-            .position(|row| row == name)
-            .unwrap_or_else(|| panic!("no variable {name}"));
-        self.app.variables.cursor = index;
+            .position(|other| *other == row)
+            .unwrap_or_else(|| panic!("no settings line {row:?}"));
+        self.app.settings.list.cursor = index;
+    }
+
+    /// Shows the Settings tab with the cursor on the variable `name`.
+    fn select_var(&mut self, name: &str) {
+        self.select_setting(SettingsRow::Variable(name.into()));
+    }
+
+    /// The lines of the Settings tab that aren't a section's own.
+    fn settings_lines(&self) -> Vec<SettingsRow> {
+        self.app
+            .settings_rows()
+            .into_iter()
+            .filter(|row| !matches!(row, SettingsRow::Section { .. }))
+            .collect()
     }
 
     /// The lines under the tools of the tree: groups, files, and the rest.
@@ -399,8 +413,7 @@ fn every_tab_renders_with_a_detail_pane() {
         "2 Tools",
         "3 Presets",
         "4 Dotfiles",
-        "5 Variables",
-        "6 Repos",
+        "5 Settings",
         "╭ Tools",
         "Needs attention",
         "Not selected",
@@ -427,11 +440,11 @@ fn every_tab_renders_with_a_detail_pane() {
 
     fixture.ch('5');
     let screen = fixture.screen();
-    assert!(screen.contains("╭ Variables 2 variable(s)"), "{screen}");
+    assert!(screen.contains("╭ Settings"), "{screen}");
+    assert!(screen.contains("▾ Variables  2"), "{screen}");
     assert!(screen.contains("editor = nvim"), "{screen}");
 
-    fixture.ch('6');
-    fixture.ch('G');
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Schedule));
     let screen = fixture.screen();
     assert!(screen.contains("Schedule and host"), "{screen}");
     assert!(screen.contains("valid: 2 tools"), "{screen}");
@@ -1173,8 +1186,7 @@ fn editing_a_plain_variable_saves_it() {
     fixture.ch('4');
     fixture.ch('e');
     assert!(fixture.app.modal.is_none());
-    fixture.ch('5');
-    assert_eq!(fixture.app.current_var().as_deref(), Some("editor"));
+    fixture.select_var("editor");
     fixture.ch('e');
     assert!(matches!(fixture.app.modal, Some(Modal::Form(_))));
     fixture.type_text("x");
@@ -1278,7 +1290,7 @@ fn sync_data() -> JobOutput {
 #[test]
 fn the_repos_panel_counts_changes_and_the_detail_shows_the_diffs() {
     let mut fixture = Fixture::new();
-    fixture.ch('6');
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Root(0)));
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
 
     let screen = fixture.screen();
@@ -1302,7 +1314,7 @@ fn the_repos_panel_counts_changes_and_the_detail_shows_the_diffs() {
 fn sync_starts_a_job_and_update_asks_first() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('6');
+    fixture.ch('5');
     assert!(matches!(fixture.ch('U'), Effect::None));
     assert!(fixture.screen().contains("Update everything now?"));
     assert!(matches!(
@@ -1317,12 +1329,7 @@ fn sync_starts_a_job_and_update_asks_first() {
 #[test]
 fn the_schedule_row_shows_the_scheduled_update() {
     let mut fixture = Fixture::new();
-    fixture.ch('6');
-    fixture.ch('G');
-    assert!(matches!(
-        fixture.app.current_repo(),
-        Some(RepoRow::Schedule)
-    ));
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Schedule));
     fixture
         .app
         .on_event(JobEvent::Done(Ok(JobOutput::Schedule(schedule::Status {
@@ -1379,10 +1386,10 @@ fn tab_keys_and_digits_show_a_tab() {
     fixture.press(KeyCode::BackTab);
     assert_eq!(fixture.app.tab, Tab::Todo);
     fixture.press(KeyCode::BackTab);
-    assert_eq!(fixture.app.tab, Tab::Repos, "the tabs wrap around");
+    assert_eq!(fixture.app.tab, Tab::Settings, "the tabs wrap around");
     fixture.press(KeyCode::Tab);
     assert_eq!(fixture.app.tab, Tab::Todo);
-    for (digit, tab) in ('1'..='6').zip(Tab::ALL) {
+    for (digit, tab) in ('1'..='5').zip(Tab::ALL) {
         fixture.ch(digit);
         assert_eq!(fixture.app.tab, tab);
         // An area's tab puts the cursor in that area.
@@ -1431,13 +1438,13 @@ fn clicking_a_tab_shows_it() {
     fixture.click_text("4 Dotfiles");
     assert_eq!(fixture.app.tab, Tab::Dotfiles);
     assert_eq!(fixture.app.focus, Panel::Dotfiles);
-    fixture.click_text("6 Repos");
-    assert_eq!(fixture.app.tab, Tab::Repos);
+    fixture.click_text("5 Settings");
+    assert_eq!(fixture.app.tab, Tab::Settings);
     fixture.click_text("3 Presets");
     assert_eq!(fixture.app.tab, Tab::Presets);
-    fixture.click_hit(Hit::Tab(Tab::Variables));
-    assert_eq!(fixture.app.tab, Tab::Variables);
-    assert_eq!(fixture.app.focus, Panel::Variables);
+    fixture.click_hit(Hit::Tab(Tab::Settings));
+    assert_eq!(fixture.app.tab, Tab::Settings);
+    assert_eq!(fixture.app.focus, Panel::Settings);
 }
 
 #[test]
@@ -1838,13 +1845,13 @@ fn the_wheel_moves_the_list_under_the_pointer_and_scrolls_the_detail() {
     fixture.mouse(MouseEventKind::ScrollUp, column, row);
     assert_eq!(fixture.app.dotfiles.list.cursor, 0);
 
-    fixture.ch('6');
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Root(0)));
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
     fixture.wheel_at("abc1234 fix the thing", true);
     assert!(fixture.app.detail_scroll > 0);
     assert_eq!(
         fixture.app.focus,
-        Panel::Repos,
+        Panel::Settings,
         "the detail doesn't take focus"
     );
 }
@@ -2188,10 +2195,10 @@ fn right_opens_a_line_then_moves_to_the_detail_pane() {
 fn arrows_scroll_a_focused_detail_pane() {
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('6');
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Root(0)));
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
     fixture.screen();
-    let row = fixture.app.repos.list.cursor;
+    let row = fixture.app.settings.list.cursor;
     fixture.press(KeyCode::Right);
     assert!(fixture.app.detail_focus);
 
@@ -2205,8 +2212,8 @@ fn arrows_scroll_a_focused_detail_pane() {
     assert_eq!(fixture.app.detail_scroll, 0);
     fixture.press(KeyCode::End);
     assert_eq!(fixture.app.detail_scroll, fixture.app.detail_max.get());
-    assert_eq!(fixture.app.repos.list.cursor, row, "the list stays put");
-    assert_eq!(fixture.app.focus, Panel::Repos);
+    assert_eq!(fixture.app.settings.list.cursor, row, "the list stays put");
+    assert_eq!(fixture.app.focus, Panel::Settings);
 }
 
 #[test]
@@ -2297,7 +2304,8 @@ fn a_scrollbar_click_or_drag_moves_what_it_scrolls() {
 
     let mut fixture = Fixture::new();
     fixture.settle();
-    fixture.ch('6');
+    fixture.select_setting(SettingsRow::Repo(RepoRow::Root(0)));
+    fixture.screen();
     assert!(
         fixture
             .app
@@ -2391,22 +2399,20 @@ fn the_tab_bar_counts_what_is_waiting() {
     assert_eq!(fixture.app.tab_count(Tab::Tools), 1);
     assert_eq!(fixture.app.tab_count(Tab::Presets), 0);
     assert_eq!(fixture.app.tab_count(Tab::Dotfiles), 2);
-    assert_eq!(fixture.app.tab_count(Tab::Variables), 0);
-    assert_eq!(fixture.app.tab_count(Tab::Repos), 0);
+    assert_eq!(fixture.app.tab_count(Tab::Settings), 0);
     let screen = fixture.screen();
     for text in [
         " 1 To do 2 ",
         " 2 Tools 1 ",
         " 3 Presets ",
         " 4 Dotfiles 2 ",
-        " 5 Variables ",
-        " 6 Repos ",
+        " 5 Settings ",
     ] {
         assert!(screen.contains(text), "{text:?} missing:\n{screen}");
     }
 
     fixture.app.on_event(JobEvent::Done(Ok(sync_data())));
-    assert!(fixture.screen().contains(" 6 Repos 1 "));
+    assert!(fixture.screen().contains(" 5 Settings 1 "));
 
     // The tabs are the screen's first line. What room they leave holds
     // the palette switch and the help key, and nothing lists the presets.
@@ -2425,28 +2431,28 @@ fn the_tab_bar_counts_what_is_waiting() {
     assert!(!screen.contains("presets base"), "{screen}");
     assert!(screen.lines().nth(1).unwrap().starts_with('╭'), "{screen}");
     // The tabs come first: the palette goes, then the help key.
-    let snug = buffer_text(&draw(&fixture.app, 90, 20));
+    let snug = buffer_text(&draw(&fixture.app, 80, 20));
     let first = snug.lines().next().unwrap();
-    assert!(first.starts_with(" dfutil ") && first.contains(" 6 Repos 1 "));
+    assert!(first.starts_with(" dfutil ") && first.contains(" 5 Settings 1 "));
     assert!(
         !first.contains("palette") && !first.contains("help"),
         "{snug}"
     );
     // The digits go before the program's name does.
-    let tight = buffer_text(&draw(&fixture.app, 80, 20));
+    let tight = buffer_text(&draw(&fixture.app, 70, 20));
     let first = tight.lines().next().unwrap();
     assert!(first.starts_with(" dfutil   To do 3   Tools 1 "), "{tight}");
-    assert!(first.contains(" Repos 1 ") && !first.contains("help"));
+    assert!(first.contains(" Settings 1 ") && !first.contains("help"));
 
     // A terminal too narrow for the digits still shows every tab, and a
     // narrower one closes the gaps between them.
-    let narrow = buffer_text(&draw(&fixture.app, 70, 20));
-    assert!(narrow.contains(" To do 3   Tools 1 ") && narrow.contains(" Repos 1 "));
+    let narrow = buffer_text(&draw(&fixture.app, 60, 20));
+    assert!(narrow.contains(" To do 3   Tools 1 ") && narrow.contains(" Settings 1 "));
     assert!(!narrow.contains("1 To do"), "{narrow}");
     assert!(!narrow.contains("dfutil"), "the name goes next:\n{narrow}");
-    let narrower = buffer_text(&draw(&fixture.app, 60, 20));
+    let narrower = buffer_text(&draw(&fixture.app, 52, 20));
     assert!(
-        narrower.contains(" To do 3  Tools 1 ") && narrower.contains(" Repos 1 "),
+        narrower.contains(" To do 3  Tools 1 ") && narrower.contains(" Settings 1 "),
         "{narrower}"
     );
 }
@@ -2472,9 +2478,7 @@ fn each_tab_shows_one_area_and_keeps_its_own_cursor() {
     assert_eq!(fixture.app.focus, Panel::Presets);
     fixture.press(KeyCode::Down);
     assert_eq!(fixture.app.current_preset().as_deref(), Some("more"));
-    fixture.ch('5');
-    fixture.press(KeyCode::Down);
-    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
+    fixture.select_var("token");
 
     // Each tab is as it was left, whatever the others were moved to.
     fixture.ch('2');
@@ -2529,8 +2533,7 @@ fn the_filter_narrows_every_tab_at_once() {
     assert_eq!(presets, ["base", "base/package/zsh"]);
     let dots: Vec<String> = fixture.app.dot_rows().iter().map(DotRow::key).collect();
     assert!(dots.contains(&"package:zsh".to_string()), "{dots:?}");
-    assert!(fixture.app.var_rows().is_empty());
-    assert!(fixture.app.repo_rows().is_empty());
+    assert!(fixture.app.settings_rows().is_empty());
     // The cursor is on the first match.
     assert_eq!(fixture.app.tab, Tab::Tools);
     assert_eq!(
@@ -2547,29 +2550,38 @@ fn the_filter_narrows_every_tab_at_once() {
     assert!(
         fixture
             .screen()
-            .contains("No variable matches the filter. Esc clears it.")
-    );
-    fixture.ch('6');
-    assert!(
-        fixture
-            .screen()
-            .contains("No repo matches the filter. Esc clears it.")
+            .contains("No setting matches the filter. Esc clears it.")
     );
     assert!(matches!(fixture.press(KeyCode::Esc), Effect::None));
     assert!(fixture.app.filter.is_empty());
     assert_eq!(fixture.tool_lines(), ["hello"]);
 
-    // A variable is found by name, a repo line by its own.
+    // A variable is found by name, a repo line by its own, and an option
+    // by what it is called. Each is under its section's line.
     fixture.ch('5');
     fixture.ch('/');
     fixture.type_text("editor");
-    assert_eq!(fixture.app.var_rows(), ["editor"]);
+    assert_eq!(
+        fixture.settings_lines(),
+        [SettingsRow::Variable("editor".into())]
+    );
+    assert_eq!(fixture.app.settings_rows().len(), 2);
     assert_eq!(fixture.app.current_var().as_deref(), Some("editor"));
     fixture.press(KeyCode::Esc);
     assert!(!fixture.app.filtering && fixture.app.filter.is_empty());
     fixture.ch('/');
     fixture.type_text("sched");
-    assert_eq!(fixture.app.repo_rows(), [RepoRow::Schedule]);
+    assert_eq!(
+        fixture.settings_lines(),
+        [SettingsRow::Repo(RepoRow::Schedule)]
+    );
+    fixture.press(KeyCode::Esc);
+    fixture.ch('/');
+    fixture.type_text("cache");
+    assert_eq!(
+        fixture.settings_lines(),
+        [SettingsRow::Option(Setting::CacheTime)]
+    );
 }
 
 #[test]
@@ -3330,10 +3342,11 @@ fn the_action_search_finds_and_runs_any_action() {
         "extra: Install on this host",
         "Tools: New tool",
         "Dotfiles: Deploy",
-        "Repos: Sync now",
+        "Settings: Sync now",
+        "Settings: New variable",
         "Apply every planned tool change",
         "Go to the To do tab",
-        "Go to the Repos tab",
+        "Go to the Settings tab",
     ] {
         assert!(all.iter().any(|have| have == label), "{label:?} in {all:?}");
     }
@@ -3343,7 +3356,10 @@ fn the_action_search_finds_and_runs_any_action() {
     fixture.type_text("sync");
     assert_eq!(
         fixture.menu_labels(),
-        ["Repos: Sync now", "Update everything: sync, deploy, apply"]
+        [
+            "Settings: Sync now",
+            "Update everything: sync, deploy, apply"
+        ]
     );
     assert!(matches!(
         fixture.press(KeyCode::Enter),
@@ -3366,7 +3382,7 @@ fn the_action_search_finds_and_runs_any_action() {
     assert!(fixture.app.modal.is_none());
 
     // An area's command runs from any tab.
-    fixture.ch('6');
+    fixture.ch('5');
     fixture.ch(':');
     fixture.type_text("new tool");
     fixture.press(KeyCode::Enter);
@@ -3614,14 +3630,13 @@ fn clearing_the_filter_keeps_the_cursor_on_the_line_it_found() {
     );
 
     // A line found while typing, here the last of the repos.
-    fixture.ch('6');
+    fixture.ch('5');
     fixture.ch('/');
     fixture.type_text("sched");
     fixture.press(KeyCode::Esc);
-    assert_eq!(fixture.app.tab, Tab::Repos);
-    let rows = fixture.app.repo_rows();
-    assert!(rows.len() > 1);
-    assert_eq!(rows[fixture.app.repos.list.cursor], RepoRow::Schedule);
+    assert_eq!(fixture.app.tab, Tab::Settings);
+    assert!(fixture.app.settings_rows().len() > 2);
+    assert_eq!(fixture.app.current_repo(), Some(RepoRow::Schedule));
 }
 
 #[test]
@@ -4771,4 +4786,701 @@ fn a_detail_too_long_for_its_half_scrolls_before_the_notes() {
     let screen = fixture.screen();
     assert!(screen.contains("remark 12") && screen.contains("# v1.2.0"));
     assert!(!screen.contains("arrows scrolls"), "{screen}");
+}
+
+// ----- settings -----------------------------------------------------------
+
+/// The sections of the Settings tab: which, how many lines, and whether
+/// each is open.
+fn sections(fixture: &Fixture) -> Vec<(Section, usize, bool)> {
+    fixture
+        .app
+        .settings_rows()
+        .iter()
+        .filter_map(|row| match row {
+            SettingsRow::Section {
+                section,
+                count,
+                open,
+                ..
+            } => Some((*section, *count, *open)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_settings_tab_holds_repos_options_and_variables_in_sections() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('5');
+    assert_eq!(
+        sections(&fixture),
+        [
+            (Section::Repos, 2, true),
+            (Section::Options, 9, true),
+            (Section::Variables, 2, true)
+        ]
+    );
+    let screen = fixture.screen();
+    for text in [
+        "╭ Settings",
+        "▾ Repos  2",
+        "└─ ◷ schedule",
+        "▾ Options  9",
+        "├─ start tab          Tools  default",
+        "├─ old versions kept  1  default",
+        "├─ palette            mocha  dfutil.toml",
+        "├─ pull               rebase  every host",
+        "▾ Variables  2",
+        "├─ $ editor = nvim  default",
+        "└─ $ token = ********",
+    ] {
+        assert!(screen.contains(text), "{text:?} missing:\n{screen}");
+    }
+    assert!(!screen.contains("s3cretvalue"), "{screen}");
+
+    // Space and the arrows close and open a section, and Left on a line
+    // under one goes to the section.
+    assert!(matches!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Section {
+            section: Section::Repos,
+            ..
+        })
+    ));
+    fixture.ch(' ');
+    assert_eq!(sections(&fixture)[0], (Section::Repos, 2, false));
+    assert!(fixture.screen().contains("▸ Repos  2"));
+    assert_eq!(fixture.app.settings_rows().len(), 14);
+    fixture.press(KeyCode::Right);
+    assert_eq!(sections(&fixture)[0], (Section::Repos, 2, true));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(sections(&fixture)[0], (Section::Repos, 2, false));
+    fixture.press(KeyCode::Enter);
+
+    fixture.select_var("token");
+    fixture.press(KeyCode::Left);
+    assert!(matches!(
+        fixture.app.current_settings_row(),
+        Some(SettingsRow::Section {
+            section: Section::Variables,
+            ..
+        })
+    ));
+    fixture.press(KeyCode::Left);
+    assert_eq!(sections(&fixture)[2], (Section::Variables, 2, false));
+    // A click on a section's line opens it again.
+    fixture.click_text("▸ Variables");
+    assert_eq!(sections(&fixture)[2], (Section::Variables, 2, true));
+
+    // A filter holds the sections it finds something in open, and a line
+    // it found stays under the cursor when it is cleared.
+    fixture.ch(' ');
+    fixture.ch('/');
+    fixture.type_text("tok");
+    assert_eq!(sections(&fixture), [(Section::Variables, 1, true)]);
+    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
+    fixture.press(KeyCode::Esc);
+    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
+    assert_eq!(sections(&fixture)[2], (Section::Variables, 2, true));
+
+    // Each section says what it is for.
+    fixture.select_setting(SettingsRow::Option(Setting::KeepVersions));
+    let screen = fixture.screen();
+    assert!(
+        screen.contains("stay installed to roll back to"),
+        "{screen}"
+    );
+    assert!(screen.contains("keep_versions in host.toml"), "{screen}");
+}
+
+#[test]
+fn options_are_changed_from_a_list_and_saved_for_this_host() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+
+    // The tab dfutil opens on.
+    fixture.select_setting(SettingsRow::Option(Setting::StartTab));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(
+        fixture.menu_labels(),
+        ["To do", "Tools", "Presets", "Dotfiles", "Settings"]
+    );
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.host_text().contains("start_tab = \"dotfiles\""));
+    assert!(
+        fixture
+            .screen()
+            .contains("start tab          Dotfiles  host.toml")
+    );
+    assert!(fixture.status().contains("start tab: Dotfiles"));
+    // The one already set is left alone.
+    fixture.ch('e');
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.status().contains("already Dotfiles"));
+
+    // How the Tools tab groups its tools, at once and from the next start.
+    assert_eq!(fixture.app.tools.grouping, Grouping::Status);
+    fixture.select_setting(SettingsRow::Option(Setting::ToolsGroup));
+    fixture.ch('e');
+    assert_eq!(
+        fixture.menu_labels(),
+        ["status", "preset", "category", "name"]
+    );
+    for _ in 0..3 {
+        fixture.press(KeyCode::Down);
+    }
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.host_text().contains("tools_group = \"name\""));
+    assert_eq!(fixture.app.tools.grouping, Grouping::Name);
+
+    let host = fixture.home.path().join(".config/dfutil/host.toml");
+    let session = Session::load(&host, Some(fixture.home.path()), true).unwrap();
+    let again = App::new(session);
+    assert_eq!(again.tab, Tab::Dotfiles);
+    assert_eq!(again.focus, Panel::Dotfiles);
+    assert_eq!(again.tools.grouping, Grouping::Name);
+
+    // The build mode, and back to what the repo says.
+    fixture.select_setting(SettingsRow::Option(Setting::Build));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(
+        fixture.menu_labels(),
+        ["prebuilt", "source", "not set here"]
+    );
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.host_text().contains("build = \"source\""));
+    assert!(
+        fixture
+            .screen()
+            .contains("build              source  host.toml")
+    );
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(!fixture.host_text().contains("build ="));
+    assert!(
+        fixture
+            .screen()
+            .contains("build              prebuilt  default")
+    );
+
+    // Leaving what the repo says alone writes nothing.
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.status().contains("build is not set in host.toml"));
+
+    // Pinning the scope in force writes it without a question.
+    fixture.select_setting(SettingsRow::Option(Setting::Scope));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.menu_labels(), ["user", "system", "not set here"]);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.host_text().contains("scope = \"user\""));
+    // A change of scope asks first, and Enter is on No.
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    let screen = fixture.screen();
+    assert!(
+        screen.contains("Change where tools are installed?"),
+        "{screen}"
+    );
+    assert!(screen.contains("scope      user -> system"), "{screen}");
+    assert!(
+        screen.contains("y Confirm") && screen.contains("n Cancel"),
+        "{screen}"
+    );
+    assert!(screen.contains("stops tracking them"), "{screen}");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.host_text().contains("scope = \"user\""));
+    // Yes saves it: here, back to what the repo says, which is the same
+    // scope.
+    fixture.press(KeyCode::Enter);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.screen().contains("scope      user -> not set here"));
+    fixture.ch('y');
+    assert!(fixture.app.modal.is_none());
+    assert!(!fixture.host_text().contains("scope"));
+
+    // The palette and the font go the way they do on the Dotfiles tab.
+    fixture.select_setting(SettingsRow::Option(Setting::Palette));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.menu_labels(), ["latte", "mocha"]);
+    fixture.press(KeyCode::Up);
+    assert!(matches!(
+        fixture.press(KeyCode::Enter),
+        Effect::Start(JobRequest::SetPalette(name)) if name == "latte"
+    ));
+    fixture.app.on_event(JobEvent::Done(Err("stop".into())));
+    fixture.select_setting(SettingsRow::Option(Setting::Font));
+    fixture.press(KeyCode::Enter);
+    assert!(matches!(fixture.app.modal, Some(Modal::Fonts(_))));
+}
+
+#[test]
+fn numbers_and_the_repos_own_settings_are_saved_where_they_live() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+
+    // How many old versions of a tool stay installed.
+    fixture.select_setting(SettingsRow::Option(Setting::KeepVersions));
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.screen().contains("a whole number; 0 keeps none"));
+    fixture.press(KeyCode::Backspace);
+    fixture.type_text("lots");
+    fixture.press(KeyCode::Enter);
+    assert!(matches!(fixture.app.modal, Some(Modal::Form(_))));
+    assert!(fixture.screen().contains("type a whole number, 0 or more"));
+    for _ in 0..4 {
+        fixture.press(KeyCode::Backspace);
+    }
+    fixture.type_text("3");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.host_text().contains("keep_versions = 3"));
+    assert_eq!(fixture.app.session.workspace.keep_versions(), 3);
+    assert!(fixture.screen().contains("old versions kept  3  host.toml"));
+    assert!(!fixture.config_text().contains("keep_versions"));
+
+    // Pull and the cache time belong to the repo, for every host.
+    fixture.select_setting(SettingsRow::Option(Setting::Pull));
+    let screen = fixture.screen();
+    assert!(
+        screen.contains("[settings] pull in dfutil.toml, for every host"),
+        "{screen}"
+    );
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.menu_labels(), ["rebase", "ff-only"]);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.config_text().contains("pull = \"ff-only\""));
+    assert!(!fixture.host_text().contains("pull"));
+    assert!(
+        fixture
+            .screen()
+            .contains("pull               ff-only  every host")
+    );
+
+    fixture.select_setting(SettingsRow::Option(Setting::CacheTime));
+    fixture.ch('e');
+    for _ in 0..4 {
+        fixture.press(KeyCode::Backspace);
+    }
+    fixture.type_text("120");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.config_text().contains("cache_ttl = 120"));
+    // A time past what four bytes hold is a number all the same.
+    fixture.ch('e');
+    for _ in 0..3 {
+        fixture.press(KeyCode::Backspace);
+    }
+    fixture.type_text("5000000000");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.config_text().contains("cache_ttl = 5000000000"));
+    fixture.ch('e');
+    for _ in 0..10 {
+        fixture.press(KeyCode::Backspace);
+    }
+    fixture.type_text("120");
+    fixture.press(KeyCode::Enter);
+    let config = fixture.config_text();
+    assert!(config.contains("cache_ttl = 120"), "{config}");
+    // The rest of the file is as it was.
+    assert!(config.contains("palette = \"mocha\"") && config.contains("[tools.hello]"));
+    assert_eq!(
+        fixture.app.session.workspace.config.settings.cache_ttl,
+        Some(120)
+    );
+    assert!(fixture.screen().contains("cache time         120 s"));
+}
+
+#[test]
+fn a_variable_is_declared_from_the_settings_tab() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('5');
+    fixture.ch('n');
+    assert!(fixture.screen().contains("New variable"));
+
+    // A name a template can't write is refused, and the form stays.
+    fixture.type_text("my-name");
+    fixture.press(KeyCode::Enter);
+    assert!(matches!(fixture.app.modal, Some(Modal::Form(_))));
+    assert!(!fixture.config_text().contains("my-name"));
+    for _ in 0..7 {
+        fixture.press(KeyCode::Backspace);
+    }
+    fixture.type_text("editor");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.screen().contains("editor is already declared"));
+    for _ in 0..6 {
+        fixture.press(KeyCode::Backspace);
+    }
+
+    fixture.type_text("work_domain");
+    fixture.press(KeyCode::Tab);
+    fixture.type_text("where work mail goes");
+    fixture.press(KeyCode::Tab);
+    fixture.press(KeyCode::Tab);
+    fixture.type_text("example.com");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+    let config = fixture.config_text();
+    assert!(
+        config.contains(
+            "work_domain = { value = \"example.com\", description = \"where work mail goes\" }"
+        ),
+        "{config}"
+    );
+    assert!(!fixture.host_text().contains("work_domain"));
+    // The cursor is on the new line.
+    assert_eq!(fixture.app.current_var().as_deref(), Some("work_domain"));
+    let screen = fixture.screen();
+    assert!(
+        screen.contains("$ work_domain = example.com  default"),
+        "{screen}"
+    );
+    assert!(screen.contains("where work mail goes"), "{screen}");
+    assert!(screen.contains("▾ Variables  3"), "{screen}");
+
+    // One with only a name waits for each host to give it a value.
+    fixture.ch('n');
+    fixture.type_text("nickname");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.config_text().contains("nickname = {}"));
+    assert!(
+        fixture
+            .screen()
+            .contains("$ nickname = (unset)  needs a value")
+    );
+    assert!(fixture.screen().contains("1 variable(s) need a value"));
+}
+
+#[test]
+fn a_new_secrets_value_stays_off_the_screen_and_out_of_the_repo() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('5');
+    fixture.ch(':');
+    fixture.type_text("new variable");
+    fixture.press(KeyCode::Enter);
+    fixture.type_text("api_key");
+    fixture.press(KeyCode::Tab);
+    fixture.press(KeyCode::Tab);
+    fixture.ch(' ');
+    assert!(
+        fixture
+            .screen()
+            .contains("this host's value, saved to host.toml only")
+            || {
+                fixture.press(KeyCode::Tab);
+                fixture
+                    .screen()
+                    .contains("this host's value, saved to host.toml only")
+            }
+    );
+    fixture.type_text("hunter2secret");
+    let screen = fixture.screen();
+    assert!(!screen.contains("hunter2secret"), "{screen}");
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.app.modal.is_none());
+
+    assert!(
+        fixture
+            .config_text()
+            .contains("api_key = { secret = true }")
+    );
+    assert!(!fixture.config_text().contains("hunter2secret"));
+    assert!(fixture.host_text().contains("api_key = \"hunter2secret\""));
+    let screen = fixture.screen();
+    assert!(screen.contains("$ api_key = ********  host"), "{screen}");
+    assert!(!screen.contains("hunter2secret"), "{screen}");
+    assert!(
+        fixture
+            .app
+            .log
+            .iter()
+            .all(|line| !line.text.contains("hunter2secret"))
+    );
+}
+
+#[test]
+fn a_variable_is_removed_only_when_no_template_names_it() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    crate::config_edit::host_var(
+        &fixture.home.path().join(".config/dfutil/host.toml"),
+        "token",
+        "hostvalue",
+    )
+    .unwrap();
+    fixture.app.session.reload().unwrap();
+
+    // A template names editor, so it stays, and the dialog says which.
+    fixture.select_var("editor");
+    fixture.ch('x');
+    let screen = fixture.screen();
+    assert!(screen.contains("editor is still in use"), "{screen}");
+    assert!(
+        screen.contains("zsh/.config/zsh/theme.zsh.tmpl"),
+        "{screen}"
+    );
+    // There is nothing to say yes to.
+    assert!(
+        screen.contains("esc Close") && !screen.contains("y Confirm"),
+        "{screen}"
+    );
+    fixture.ch('y');
+    assert!(matches!(fixture.app.modal, Some(Modal::Confirm(_))));
+    fixture.press(KeyCode::Esc);
+    assert!(fixture.config_text().contains("editor = \"nvim\""));
+
+    // Nothing names token: it goes from the repo's config and this host's.
+    fixture.select_var("token");
+    fixture.ch('x');
+    let screen = fixture.screen();
+    assert!(screen.contains("Remove variable token?"), "{screen}");
+    assert!(
+        screen.contains("y Confirm") && screen.contains("n Cancel"),
+        "{screen}"
+    );
+    assert!(!screen.contains("hostvalue") && !screen.contains("s3cretvalue"));
+    fixture.press(KeyCode::Enter);
+    assert!(fixture.config_text().contains("token"), "Enter is on No");
+    fixture.ch('x');
+    fixture.ch('y');
+    assert!(fixture.app.modal.is_none());
+    assert!(!fixture.config_text().contains("token"));
+    assert!(!fixture.host_text().contains("token"));
+    assert!(
+        !fixture
+            .app
+            .session
+            .workspace
+            .config
+            .vars
+            .contains_key("token")
+    );
+    assert!(fixture.screen().contains("▾ Variables  1"));
+    assert!(fixture.status().contains("removed token"));
+    // The config still loads from disk.
+    fixture.app.session.reload().unwrap();
+}
+
+#[test]
+fn a_variable_another_repo_declares_is_not_removed_here() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    // As a second repo's config would add it.
+    fixture
+        .app
+        .session
+        .workspace
+        .config
+        .vars
+        .insert("elsewhere".into(), crate::config::VarDef::Value("x".into()));
+    fixture.select_var("elsewhere");
+    fixture.ch('x');
+    assert!(fixture.app.modal.is_none());
+    assert!(
+        fixture
+            .status()
+            .contains("declared in another repo's dfutil.toml")
+    );
+}
+
+#[test]
+fn a_variable_two_repos_declare_is_not_removed_here() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    // A second repo that declares a variable the main one declares too.
+    let work = fixture.home.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("dfutil.toml"), "[vars]\nshared = \"theirs\"\n").unwrap();
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    let ours = crate::config::VarDef::Value("ours".into());
+    crate::config_edit::add_var(&main, "shared", &ours).unwrap();
+    let host = fixture.home.path().join(".config/dfutil/host.toml");
+    let sources = "\n[sources.work]\nurl = \"https://example.com/work.git\"\npath = \"~/work\"\n";
+    std::fs::write(&host, fixture.host_text() + sources).unwrap();
+    crate::config_edit::host_var(&host, "shared", "mine").unwrap();
+    fixture.app.session.reload().unwrap();
+
+    fixture.select_var("shared");
+    fixture.ch('x');
+    assert!(fixture.app.modal.is_none());
+    let status = fixture.status();
+    assert!(status.contains("shared is also declared in"), "{status}");
+    assert!(
+        status.contains("work/dfutil.toml; remove it there"),
+        "{status}"
+    );
+    assert!(fixture.config_text().contains("shared = \"ours\""));
+    assert!(fixture.host_text().contains("shared = \"mine\""));
+}
+
+#[test]
+fn the_settings_cursor_stays_on_its_line_when_the_config_is_read_again() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.select_var("token");
+    // A variable that sorts ahead of it arrives from outside, as a pull
+    // or an editor would bring it.
+    let main = fixture.home.path().join("dotfiles/dfutil.toml");
+    let early = crate::config::VarDef::Value("first".into());
+    crate::config_edit::add_var(&main, "alpha", &early).unwrap();
+    fixture.area(Panel::Presets);
+    fixture.app.presets.list.cursor = 0;
+    fixture.ch(' ');
+    assert!(
+        fixture
+            .app
+            .session
+            .workspace
+            .config
+            .vars
+            .contains_key("alpha")
+    );
+    assert_eq!(fixture.app.current_var().as_deref(), Some("token"));
+
+    // A list of choices opened while a job runs closes when the job
+    // ends and the config is read again: the list may have changed.
+    fixture.ch(' ');
+    fixture.settle();
+    fixture.ch('2');
+    fixture.ch('a');
+    let request = start_request(fixture.ch('y'));
+    fixture.select_setting(SettingsRow::Option(Setting::Palette));
+    fixture.press(KeyCode::Enter);
+    assert_eq!(fixture.menu_labels(), ["latte", "mocha"]);
+    fixture.run(request);
+    assert!(fixture.app.modal.is_none());
+}
+
+#[test]
+fn a_section_the_filter_holds_open_offers_no_key_to_close_it() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    let hints = |fixture: &Fixture| -> Vec<String> {
+        let hints = fixture.app.hints();
+        hints.iter().map(|hint| hint.label.clone()).collect()
+    };
+    let on_section = |fixture: &mut Fixture, section: Section| {
+        fixture.area(Panel::Settings);
+        let rows = fixture.app.settings_rows();
+        let is_section = |row: &SettingsRow| matches!(row, SettingsRow::Section { section: own, .. } if *own == section);
+        fixture.app.settings.list.cursor = rows.iter().position(is_section).unwrap();
+    };
+    on_section(&mut fixture, Section::Options);
+    assert_eq!(hints(&fixture)[..2], ["actions", "open/close"]);
+    on_section(&mut fixture, Section::Variables);
+    assert_eq!(
+        hints(&fixture)[..3],
+        ["actions", "open/close", "new variable"]
+    );
+
+    fixture.ch('/');
+    fixture.type_text("e");
+    fixture.press(KeyCode::Enter);
+    on_section(&mut fixture, Section::Options);
+    let shown = hints(&fixture);
+    assert!(!shown.contains(&"open/close".to_string()), "{shown:?}");
+    assert!(!shown.contains(&"actions".to_string()), "{shown:?}");
+    on_section(&mut fixture, Section::Variables);
+    assert_eq!(hints(&fixture)[..2], ["actions", "new variable"]);
+}
+
+#[test]
+fn rollback_lists_the_versions_a_tool_kept() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('a');
+    let request = start_request(fixture.ch('y'));
+    fixture.run(request);
+    fixture.settle();
+
+    // A tool run from a script has no directory of its own to go back to.
+    fixture.ch('2');
+    fixture.select_tool("hello");
+    fixture.ch('b');
+    assert!(fixture.app.modal.is_none());
+    assert!(fixture.status().contains("no previous version"));
+
+    // As a tool that unpacks into a directory for each version leaves it:
+    // 3.0.0 in use, and the two before it kept.
+    let paths = fixture.app.session.workspace.paths.clone();
+    let tool_directory = paths.tools_dir.join("hello");
+    let link = paths.bin_dir.join("hello");
+    let installed = |version: &str| {
+        let directory = tool_directory.join(version);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("hello"), version).unwrap();
+        crate::state::InstalledVersion {
+            version: version.into(),
+            install_dir: Some(directory),
+            links: vec![link.clone()],
+        }
+    };
+    let mut state = fixture.app.session.tool_state().unwrap();
+    let record = state.tools.get_mut("hello").unwrap();
+    record.current = installed("1.0.0");
+    record.set_kept(vec![installed("0.9.0"), installed("0.8.0")]);
+    std::fs::remove_file(&link).ok();
+    std::os::unix::fs::symlink(tool_directory.join("1.0.0/hello"), &link).unwrap();
+    crate::state::save(&paths.tool_state, &state).unwrap();
+    fixture.run(JobRequest::LoadPlan);
+    fixture.select_tool("hello");
+    let screen = fixture.screen();
+    assert!(screen.contains("Kept         0.9.0, 0.8.0"), "{screen}");
+
+    // With more than one to go back to, b lists them.
+    fixture.ch('b');
+    assert_eq!(fixture.menu_labels(), ["0.9.0", "0.8.0"]);
+    fixture.press(KeyCode::Down);
+    fixture.press(KeyCode::Enter);
+    let screen = fixture.screen();
+    assert!(screen.contains("Roll back hello?"), "{screen}");
+    assert!(screen.contains("1.0.0 -> 0.8.0"), "{screen}");
+    match confirm_request(&fixture.app) {
+        Some(JobRequest::Rollback(name, version)) => {
+            assert_eq!(name, "hello");
+            assert_eq!(version.as_deref(), Some("0.8.0"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let request = start_request(fixture.ch('y'));
+    fixture.run(request);
+    fixture.settle();
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), "0.8.0");
+    fixture.select_tool("hello");
+    let row = fixture.app.current_tool().unwrap();
+    assert_eq!(row.installed.as_deref(), Some("0.8.0"));
+    assert_eq!(row.kept, ["1.0.0", "0.9.0"]);
+
+    // With one, b asks at once, as it does without a list.
+    let mut state = fixture.app.session.tool_state().unwrap();
+    let record = state.tools.get_mut("hello").unwrap();
+    record.older.clear();
+    crate::state::save(&paths.tool_state, &state).unwrap();
+    fixture.run(JobRequest::LoadPlan);
+    fixture.select_tool("hello");
+    fixture.ch('b');
+    assert!(fixture.screen().contains("0.8.0 -> 1.0.0"));
+    assert!(matches!(
+        confirm_request(&fixture.app),
+        Some(JobRequest::Rollback(_, Some(version))) if version == "1.0.0"
+    ));
 }

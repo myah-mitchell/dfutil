@@ -31,6 +31,22 @@ pub enum StartTab {
     Tools,
     /// The list of what is waiting to be applied.
     Todo,
+    Presets,
+    Dotfiles,
+    Settings,
+}
+
+/// How the terminal UI's Tools tab groups its tools when it opens.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolsGroup {
+    /// By what each tool needs, the default.
+    #[default]
+    Status,
+    Preset,
+    Category,
+    /// One list by name, with no groups.
+    Name,
 }
 
 /// Where a tool with a `repo` finds its versions.
@@ -371,6 +387,10 @@ pub struct HostConfig {
     /// The tab the terminal UI opens on; Tools when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_tab: Option<StartTab>,
+    /// How the terminal UI's Tools tab is grouped when it opens; by status
+    /// when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools_group: Option<ToolsGroup>,
     /// How many older versions of each tool stay installed for
     /// `dfutil rollback`; one when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -656,6 +676,21 @@ impl Workspace {
 
     pub fn main_root(&self) -> &SourceRoot {
         &self.roots[0]
+    }
+
+    /// The config files, the main repo's and each cloned source's, that
+    /// declare the variable `name`. A file that can't be read is counted,
+    /// since it may.
+    pub fn files_declaring_var(&self, name: &str) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .filter(|root| root.present)
+            .map(|root| root.path.join(REPO_CONFIG_FILE))
+            .filter(|file| file.exists())
+            .filter(|file| {
+                RepoConfig::load(file).map_or(true, |config| config.vars.contains_key(name))
+            })
+            .collect()
     }
 
     pub fn main_config_file(&self) -> PathBuf {
@@ -1319,7 +1354,7 @@ tools = ["ccstatusline"]
     }
 
     #[test]
-    fn start_tab_names_one_of_two_tabs() {
+    fn start_tab_names_a_tab() {
         let host = |text: &str| toml::from_str::<HostConfig>(&format!("repo = \"~/d\"\n{text}"));
         assert_eq!(host("").unwrap().start_tab, None);
         assert_eq!(
@@ -1330,13 +1365,23 @@ tools = ["ccstatusline"]
             host("start_tab = \"tools\"\n").unwrap().start_tab,
             Some(StartTab::Tools)
         );
+        assert_eq!(
+            host("start_tab = \"settings\"\n").unwrap().start_tab,
+            Some(StartTab::Settings)
+        );
         assert!(host("start_tab = \"everything\"\n").is_err());
     }
 
     #[test]
-    fn the_versions_to_keep_are_a_host_key() {
+    fn the_tools_group_and_the_versions_to_keep_are_host_keys() {
         let host = |text: &str| toml::from_str::<HostConfig>(&format!("repo = \"~/d\"\n{text}"));
-        assert_eq!(host("").unwrap().keep_versions, None);
+        let unset = host("").unwrap();
+        assert_eq!((unset.tools_group, unset.keep_versions), (None, None));
+        assert_eq!(
+            host("tools_group = \"name\"\n").unwrap().tools_group,
+            Some(ToolsGroup::Name)
+        );
+        assert!(host("tools_group = \"size\"\n").is_err());
         assert_eq!(host("keep_versions = 3\n").unwrap().keep_versions, Some(3));
         assert_eq!(host("keep_versions = 0\n").unwrap().keep_versions, Some(0));
         assert!(host("keep_versions = -1\n").is_err());

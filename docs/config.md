@@ -41,7 +41,9 @@ scope = "user"              # or "system"
 build = "prebuilt"          # or "source"
 palette = "latte"
 font = "FiraCode"
-start_tab = "todo"          # or "tools"
+start_tab = "todo"          # or "tools", "presets", "dotfiles", "settings"
+tools_group = "status"      # or "preset", "category", "name"
+keep_versions = 1           # older versions of each tool to keep
 
 [vars]
 git_email = "you@example.com"
@@ -60,7 +62,9 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 | `build` | `source` builds tools that have a `crate` with `cargo install`; `prebuilt` downloads release assets |
 | `palette` | Active palette name |
 | `font` | [Nerd Font](#nerd-fonts) this host uses |
-| `start_tab` | Tab the terminal UI opens on: `tools` (the default) or `todo`. Pressing `o` on the To do tab sets or removes it |
+| `start_tab` | Tab the terminal UI opens on: `tools` (the default), `todo`, `presets`, `dotfiles`, or `settings`. Pressing `o` on the To do tab sets it to `todo` or removes it |
+| `tools_group` | How the Tools tab groups tools when the terminal UI opens: `status` (the default), `preset`, `category`, or `name` |
+| `keep_versions` | How many older versions of each tool stay installed for `dfutil rollback`. The default is `1`, and `0` keeps none. A tool drops the versions over this number the next time it is installed or upgraded |
 | `vars` | Template variable values for this host |
 | `sources` | Secondary sources for this host only, in the same form as the repo's `[sources]` |
 
@@ -80,6 +84,8 @@ build_requires = ["rustup"]  # tools every source build needs
 ```
 
 Shell names are `zsh`, `bash`, and `nushell`. Presets can add more shells.
+
+`pull` and `cache_ttl` have no host override. The Settings tab of the terminal UI edits both in place and keeps the file's comments.
 
 `build_requires` names tools that source builds need, such as a Rust toolchain. They're selected, with the reason *needed for source builds*, only when a selected tool builds from source: a `kind = "cargo"` tool, or a tool with a `crate` under `build = "source"`. They install before those builds, and a failed one skips them. A host that excludes one, say to use a system toolchain, doesn't get it. A prebuilt host never gets them.
 
@@ -245,7 +251,9 @@ git_email = { description = "Email for git commits" }
 api_token = { description = "Token for the API", secret = true }
 ```
 
-A variable can't reuse a built-in name, or start with `palette.` or `font.`.
+A variable can't reuse a built-in name, or start with `palette.` or `font.`. A host value for a name that `[vars]` doesn't declare fails the deploy with the file and the name.
+
+The Settings tab of the terminal UI declares and removes variables as well. See [Add and set template variables](../README.md#add-and-set-template-variables).
 
 ### Editing rendered files
 
@@ -330,7 +338,7 @@ Source names use letters, digits, `.`, `_`, and `-`, and can't start with `.`.
 | Path | Holds |
 | --- | --- |
 | `~/.config/dfutil/host.toml` | This host's choices |
-| `~/.local/share/dfutil/tools/<tool>/<version>/` | Installed tools, current and previous version |
+| `~/.local/share/dfutil/tools/<tool>/<version>/` | Installed tools: the version in use and the older ones kept for a rollback |
 | `~/.local/bin/` | Links to tool binaries |
 | `~/.local/share/dfutil/rendered/` | Rendered templates |
 | `~/.local/share/dfutil/init/` | Shell init scripts; source `init.zsh`, `init.bash`, or `init.nu` |

@@ -3,13 +3,14 @@
 //! [`App::on_event`] are plain state transitions, and the event loop in
 //! `mod.rs` carries out the [`Effect`]s they return.
 
-use super::input::Input;
-use super::input::{Field, FieldKind, Form, FormEvent, FormKind};
+use super::input::{self, Field, FieldKind, Form, FormEvent, FormKind, Input};
 use super::job::{JobContext, JobEvent, JobOutput, JobRequest};
 use super::mouse::{Hit, HitMap, Scroll};
 use super::preview::{self, Preview};
 use super::state::*;
-use crate::config::{PresetDef, StartTab, ToolDef, ToolKind, is_valid_name};
+use crate::config::{
+    BuildMode, PresetDef, PullMode, StartTab, ToolDef, ToolKind, VarDef, VarDetail, is_valid_name,
+};
 use crate::deploy::template::{self, Vars};
 use crate::deploy::{self, Change, Edited, Entry, Item};
 use crate::fonts::Font;
@@ -71,6 +72,24 @@ pub struct Confirm {
     /// runs anything.
     pub yes: bool,
     pub request: Option<JobRequest>,
+    /// What Yes does when it isn't a job.
+    pub then: Option<Then>,
+}
+
+impl Confirm {
+    /// Whether the dialog asks something, so it has a Yes and a No.
+    pub fn asks(&self) -> bool {
+        self.request.is_some() || self.then.is_some()
+    }
+}
+
+/// What a confirmed dialog does at once, without a job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// Takes a variable out of the main repo's config and this host's.
+    RemoveVar(String),
+    /// Saves a choice for a setting, by its place among the choices.
+    Choose(Setting, usize),
 }
 
 #[derive(Debug)]
@@ -97,6 +116,11 @@ pub enum Run {
     Area(Panel, KeyCode),
     /// Show this tab.
     Tab(Tab),
+    /// Save a choice for a setting, by its place among the choices.
+    Choose(Setting, usize),
+    /// Roll the tool under the cursor back to one of the versions it
+    /// kept, by its place among them.
+    RollBack(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,10 +250,10 @@ pub fn area_commands(panel: Panel) -> Vec<Button> {
             button("f", KeyCode::Char('f'), "Pick a font"),
             button("R", KeyCode::Char('R'), "Check again"),
         ],
-        Panel::Variables => Vec::new(),
-        Panel::Repos => vec![
+        Panel::Settings => vec![
             button("s", KeyCode::Char('s'), "Sync now"),
             button("R", KeyCode::Char('R'), "Check again"),
+            button("n", KeyCode::Char('n'), "New variable"),
         ],
     }
 }
@@ -315,8 +339,7 @@ pub struct App {
     pub tools: ToolsState,
     pub presets: PresetsState,
     pub dotfiles: DotfilesState,
-    /// The Variables tab's cursor.
-    pub variables: Scroller,
+    pub settings: SettingsState,
     pub repos: ReposState,
     pub modal: Option<Modal>,
     pub log: VecDeque<LogLine>,
@@ -373,22 +396,24 @@ pub struct App {
 
 impl App {
     pub fn new(session: Session) -> Self {
-        let tab = match session.workspace.host.start_tab {
-            Some(StartTab::Todo) => Tab::Todo,
-            Some(StartTab::Tools) | None => Tab::Tools,
-        };
+        let host = &session.workspace.host;
+        let tab = Tab::starting(host.start_tab.unwrap_or_default());
+        let grouping = Grouping::starting(host.tools_group.unwrap_or_default());
         let mut app = Self {
             session,
             tab,
-            focus: Panel::Tools,
+            focus: tab.panel().unwrap_or(Panel::Tools),
             tree: Scroller::default(),
             todo: Scroller::default(),
             filter: Input::default(),
             filtering: false,
-            tools: ToolsState::default(),
+            tools: ToolsState {
+                grouping,
+                ..ToolsState::default()
+            },
             presets: PresetsState::default(),
             dotfiles: DotfilesState::default(),
-            variables: Scroller::default(),
+            settings: SettingsState::default(),
             repos: ReposState::default(),
             modal: None,
             log: VecDeque::new(),
@@ -577,15 +602,19 @@ impl App {
     }
 
     fn reload_session(&mut self) {
-        match self.session.reload() {
-            Ok(()) => self.after_reload(),
-            Err(error) => self.fail(format!("reloading the config failed: {error:#}")),
+        if let Err(error) = self.reload_config() {
+            self.fail(format!("reloading the config failed: {error}"));
         }
     }
 
-    /// Brings the trees in line with a freshly loaded session.
-    fn after_reload(&mut self) {
-        self.keeping_cursors(|app| app.refresh_package_files());
+    /// Closes a menu that lists choices by their place in a list that has
+    /// since been read again, so a choice can't land on its neighbor.
+    fn close_menu_of(&mut self, stale: impl Fn(&Run) -> bool) {
+        if let Some(Modal::Menu(menu)) = &self.modal
+            && menu.items.iter().any(|item| stale(&item.run))
+        {
+            self.modal = None;
+        }
     }
 
     /// Makes a change that moves lines around, keeping each area's cursor
@@ -594,8 +623,7 @@ impl App {
         let tool = self.tool_anchor();
         let preset = self.current_preset_item();
         let dot = self.current_dot();
-        let variable = self.current_var();
-        let repo = self.repo_rows().get(self.repos.list.cursor).cloned();
+        let setting = self.current_settings_row();
         change(self);
         self.restore_tool_anchor(tool);
         // A line that went away with its parent closed leaves the cursor
@@ -614,15 +642,8 @@ impl App {
                 self.presets.list.cursor = index;
             }
         }
-        if let Some(name) = variable
-            && let Some(index) = self.var_rows().iter().position(|other| *other == name)
-        {
-            self.variables.cursor = index;
-        }
-        if let Some(row) = repo
-            && let Some(index) = self.repo_rows().iter().position(|other| *other == row)
-        {
-            self.repos.list.cursor = index;
+        if let Some(row) = setting {
+            self.select_settings_row(&row);
         }
         self.clamp_lists();
     }
@@ -698,8 +719,8 @@ impl App {
             }
             JobOutput::Sync { incoming, outgoing } => {
                 self.repos.data = Some((incoming, outgoing));
-                let len = self.repo_rows().len();
-                self.repos.list.clamp(len);
+                let len = self.settings_rows().len();
+                self.settings.list.clamp(len);
             }
             JobOutput::Schedule(status) => self.repos.schedule = Some(status),
             JobOutput::Report(report) => self.show_report(&report, label.unwrap_or("job")),
@@ -973,6 +994,7 @@ impl App {
             .marked
             .retain(|marked| plan.rows.iter().any(|row| &row.name == marked));
         self.tools.plan = Some(plan);
+        self.close_menu_of(|run| matches!(run, Run::RollBack(_)));
         self.tools.notes = notes;
         *self.notes.borrow_mut() = None;
         self.tools.error = None;
@@ -1057,16 +1079,83 @@ impl App {
         )
     }
 
-    /// The template variables the Variables tab lists, by name.
-    pub fn var_rows(&self) -> Vec<String> {
+    /// The lines of the Settings tab: each section, and under an open one
+    /// its repos, options, or template variables. A filter leaves the
+    /// lines it matches, under sections it holds open.
+    pub fn settings_rows(&self) -> Vec<SettingsRow> {
         let needle = self.needle();
-        let mut names = self.var_names();
-        names.retain(|name| name.to_lowercase().contains(&needle));
-        names
+        let filtering = !needle.is_empty();
+        let named = |name: &str| name.to_lowercase().contains(&needle);
+        let roots = &self.session.workspace.roots;
+        let mut rows = Vec::new();
+        for section in Section::ALL {
+            let lines: Vec<SettingsRow> = match section {
+                Section::Repos => (0..roots.len())
+                    .filter(|index| named(&roots[*index].name))
+                    .map(RepoRow::Root)
+                    .chain("schedule".contains(&needle).then_some(RepoRow::Schedule))
+                    .map(SettingsRow::Repo)
+                    .collect(),
+                Section::Options => Setting::ALL
+                    .into_iter()
+                    .filter(|setting| named(setting.label()))
+                    .map(SettingsRow::Option)
+                    .collect(),
+                Section::Variables => self
+                    .var_names()
+                    .into_iter()
+                    .filter(|name| named(name))
+                    .map(SettingsRow::Variable)
+                    .collect(),
+            };
+            if filtering && lines.is_empty() {
+                continue;
+            }
+            let open = filtering || !self.settings.closed.contains(&section);
+            rows.push(SettingsRow::Section {
+                section,
+                count: lines.len(),
+                open,
+                pinned: filtering,
+            });
+            if open {
+                rows.extend(lines);
+            }
+        }
+        rows
     }
 
+    pub fn current_settings_row(&self) -> Option<SettingsRow> {
+        self.settings_rows().get(self.settings.list.cursor).cloned()
+    }
+
+    /// The template variable the cursor is on, by name.
     pub fn current_var(&self) -> Option<String> {
-        self.var_rows().get(self.variables.cursor).cloned()
+        match self.current_settings_row()? {
+            SettingsRow::Variable(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    pub fn current_setting(&self) -> Option<Setting> {
+        match self.current_settings_row()? {
+            SettingsRow::Option(setting) => Some(setting),
+            _ => None,
+        }
+    }
+
+    /// Puts the Settings cursor on `row`, or when its section is closed,
+    /// on the section's line.
+    fn select_settings_row(&mut self, row: &SettingsRow) {
+        let section = row.section();
+        let rows = self.settings_rows();
+        let is_section = |other: &SettingsRow| matches!(other, SettingsRow::Section { section: own, .. } if *own == section);
+        let same = rows
+            .iter()
+            .position(|other| other == row && !matches!(row, SettingsRow::Section { .. }));
+        if let Some(index) = same.or_else(|| rows.iter().position(is_section)) {
+            self.settings.list.cursor = index;
+        }
     }
 
     /// Puts the Tools cursor where the tools tree has a package's files,
@@ -1132,7 +1221,7 @@ impl App {
                 DotRow::File { package, index } => self.package_file(&package, index),
                 _ => None,
             },
-            Panel::Presets | Panel::Variables | Panel::Repos => None,
+            Panel::Presets | Panel::Settings => None,
         }
     }
 
@@ -1319,21 +1408,11 @@ impl App {
         self.dot_rows().get(self.dotfiles.list.cursor).cloned()
     }
 
-    pub fn repo_rows(&self) -> Vec<RepoRow> {
-        let needle = self.needle();
-        let roots = &self.session.workspace.roots;
-        let mut rows: Vec<RepoRow> = (0..roots.len())
-            .filter(|index| roots[*index].name.to_lowercase().contains(&needle))
-            .map(RepoRow::Root)
-            .collect();
-        if "schedule".contains(&needle) {
-            rows.push(RepoRow::Schedule);
-        }
-        rows
-    }
-
     pub fn current_repo(&self) -> Option<RepoRow> {
-        self.repo_rows().get(self.repos.list.cursor).cloned()
+        match self.current_settings_row()? {
+            SettingsRow::Repo(row) => Some(row),
+            _ => None,
+        }
     }
 
     /// Identifies what the detail pane shows, so a new selection scrolls it
@@ -1346,8 +1425,7 @@ impl App {
             Panel::Tools => format!("{:?}", self.tool_anchor()),
             Panel::Presets => format!("{:?}", self.current_preset_item()),
             Panel::Dotfiles => format!("{:?}", self.current_dot()),
-            Panel::Variables => format!("{:?}", self.current_var()),
-            Panel::Repos => format!("{:?}", self.current_repo()),
+            Panel::Settings => format!("{:?}", self.current_settings_row()),
         };
         format!("{:?}/{which}", self.focus)
     }
@@ -1418,7 +1496,7 @@ impl App {
             }
             KeyCode::Tab => self.show_tab(self.tab.next()),
             KeyCode::BackTab => self.show_tab(self.tab.prev()),
-            KeyCode::Char(digit @ '1'..='6') => {
+            KeyCode::Char(digit @ '1'..='5') => {
                 self.show_tab(Tab::ALL[digit as usize - '1' as usize]);
             }
             KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
@@ -1466,8 +1544,7 @@ impl App {
             Panel::Tools => self.tool_items().len(),
             Panel::Presets => self.preset_items().len(),
             Panel::Dotfiles => self.dot_rows().len(),
-            Panel::Variables => self.var_rows().len(),
-            Panel::Repos => self.repo_rows().len(),
+            Panel::Settings => self.settings_rows().len(),
         }
     }
 
@@ -1476,8 +1553,7 @@ impl App {
             Panel::Tools => &mut self.tools.list,
             Panel::Presets => &mut self.presets.list,
             Panel::Dotfiles => &mut self.dotfiles.list,
-            Panel::Variables => &mut self.variables,
-            Panel::Repos => &mut self.repos.list,
+            Panel::Settings => &mut self.settings.list,
         }
     }
 
@@ -1486,8 +1562,7 @@ impl App {
             Panel::Tools => self.tools.list.cursor,
             Panel::Presets => self.presets.list.cursor,
             Panel::Dotfiles => self.dotfiles.list.cursor,
-            Panel::Variables => self.variables.cursor,
-            Panel::Repos => self.repos.list.cursor,
+            Panel::Settings => self.settings.list.cursor,
         }
     }
 
@@ -1541,7 +1616,14 @@ impl App {
                 }) => Some(open),
                 _ => None,
             },
-            Panel::Variables | Panel::Repos => None,
+            Panel::Settings => match self.current_settings_row() {
+                Some(SettingsRow::Section {
+                    open,
+                    pinned: false,
+                    ..
+                }) => Some(open),
+                _ => None,
+            },
         }
     }
 
@@ -1551,8 +1633,7 @@ impl App {
             Panel::Tools => self.tools_key(key),
             Panel::Presets => self.presets_key(key),
             Panel::Dotfiles => self.dotfiles_key(key),
-            Panel::Variables => self.variables_key(key),
-            Panel::Repos => self.repos_key(key),
+            Panel::Settings => self.settings_key(key),
         }
     }
 
@@ -1577,6 +1658,13 @@ impl App {
     /// Enter opens or closes a line that does nothing else first, and
     /// otherwise lists what can be done with it. It never starts a job.
     fn enter(&mut self) -> Effect {
+        // An option has one thing to do: change it.
+        if self.tab == Tab::Settings
+            && let Some(setting) = self.current_setting()
+        {
+            self.open_setting(setting);
+            return Effect::None;
+        }
         match self.menu_actions().first() {
             None => Effect::None,
             Some(first)
@@ -1680,7 +1768,7 @@ impl App {
             }
             KeyCode::Char('o') => self.toggle_start_tab(),
             KeyCode::Char('d' | 'c') => return self.dotfiles_key(key),
-            KeyCode::Char('s') => return self.repos_key(key),
+            KeyCode::Char('s') => return self.settings_key(key),
             KeyCode::Char('R') => {
                 self.want(JobRequest::LoadPlan);
                 self.want(JobRequest::LoadDotfiles);
@@ -1724,12 +1812,15 @@ impl App {
                 .dot_rows()
                 .iter()
                 .position(|row| *row == DotRow::Edited(place)),
-            TodoRow::Incoming(_) => self.repo_rows().iter().position(|row| {
-                matches!(row, RepoRow::Root(index) if self
-                    .repos
-                    .incoming(&self.session.workspace.roots[*index].name)
-                    .is_some_and(|repo| !repo.commits.is_empty()))
-            }),
+            TodoRow::Incoming(_) => {
+                self.settings.closed.remove(&Section::Repos);
+                self.settings_rows().iter().position(|row| {
+                    matches!(row, SettingsRow::Repo(RepoRow::Root(index)) if self
+                        .repos
+                        .incoming(&self.session.workspace.roots[*index].name)
+                        .is_some_and(|repo| !repo.commits.is_empty()))
+                })
+            }
         };
         self.panel_list(row.panel()).cursor = index.unwrap_or(0);
     }
@@ -1772,8 +1863,7 @@ impl App {
             Panel::Tools => Hit::ToolItem(index),
             Panel::Presets => Hit::Preset(index),
             Panel::Dotfiles => Hit::DotRow(index),
-            Panel::Variables => Hit::VarRow(index),
-            Panel::Repos => Hit::RepoRow(index),
+            Panel::Settings => Hit::SettingsRow(index),
         }
     }
 
@@ -1810,12 +1900,14 @@ impl App {
                 Some(DotRow::Edited(_)) => Some("Edited file".into()),
                 Some(DotRow::Change(_) | DotRow::Current(_) | DotRow::Problem(_)) | None => None,
             },
-            Panel::Variables => self.current_var(),
-            Panel::Repos => match self.current_repo() {
-                Some(RepoRow::Root(index)) => {
+            Panel::Settings => match self.current_settings_row() {
+                Some(SettingsRow::Section { section, .. }) => Some(section.title().into()),
+                Some(SettingsRow::Repo(RepoRow::Root(index))) => {
                     Some(self.session.workspace.roots[index].name.clone())
                 }
-                Some(RepoRow::Schedule) => Some("Schedule".into()),
+                Some(SettingsRow::Repo(RepoRow::Schedule)) => Some("Schedule".into()),
+                Some(SettingsRow::Option(setting)) => Some(setting.label().into()),
+                Some(SettingsRow::Variable(name)) => Some(name),
                 None => None,
             },
         };
@@ -1858,7 +1950,7 @@ impl App {
                     actions.push(open_button(open, ""));
                 }
             }
-            Panel::Dotfiles | Panel::Variables | Panel::Repos => {}
+            Panel::Dotfiles | Panel::Settings => {}
         }
         actions
     }
@@ -1941,6 +2033,11 @@ impl App {
                 self.show_tab(tab);
                 Effect::None
             }
+            Run::Choose(setting, index) => self.choose_setting(setting, index),
+            Run::RollBack(index) => {
+                self.confirm_rollback(index);
+                Effect::None
+            }
         }
     }
 
@@ -2001,14 +2098,16 @@ impl App {
                     | KeyCode::Tab
                     | KeyCode::BackTab
                     | KeyCode::Char('h' | 'l')
-                        if confirm.request.is_some() =>
+                        if confirm.asks() =>
                     {
                         confirm.yes = !confirm.yes;
                     }
                     KeyCode::Char('y' | 'Y') | KeyCode::Enter
-                        if confirm.request.is_some()
-                            && (confirm.yes || key.code != KeyCode::Enter) =>
+                        if confirm.asks() && (confirm.yes || key.code != KeyCode::Enter) =>
                     {
+                        if let Some(then) = confirm.then.take() {
+                            return self.confirmed(then);
+                        }
                         if let Some(job) = &self.job {
                             // Keep the dialog so the choice isn't lost.
                             let label = job.label.clone();
@@ -2097,6 +2196,7 @@ impl App {
                                     Run::Tab(tab) => {
                                         KeyCode::Char((b'1' + tab.index() as u8) as char) == code
                                     }
+                                    Run::Choose(..) | Run::RollBack(_) => false,
                                 });
                                 if let Some(item) = chosen {
                                     return self.run(item.run);
@@ -2231,7 +2331,11 @@ impl App {
                 .todo_rows()
                 .get(*index)
                 .is_some_and(|row| row.group().is_none()),
-            Hit::Preset(_) | Hit::DotRow(_) | Hit::VarRow(_) | Hit::RepoRow(_) => true,
+            Hit::SettingsRow(index) => self
+                .settings_rows()
+                .get(*index)
+                .is_some_and(|row| !matches!(row, SettingsRow::Section { .. })),
+            Hit::Preset(_) | Hit::DotRow(_) => true,
             _ => false,
         }
     }
@@ -2268,8 +2372,7 @@ impl App {
                 (Panel::Presets, index)
             }
             Hit::DotRow(index) => (Panel::Dotfiles, index),
-            Hit::VarRow(index) => (Panel::Variables, index),
-            Hit::RepoRow(index) => (Panel::Repos, index),
+            Hit::SettingsRow(index) => (Panel::Settings, index),
             _ => return false,
         };
         self.panel_list(panel).cursor = index;
@@ -2323,11 +2426,21 @@ impl App {
                     self.todo_closed.insert(group);
                 }
             }
+            Hit::SettingsRow(_) => {
+                // A section opens and closes on a click.
+                if let Some(SettingsRow::Section {
+                    section,
+                    open,
+                    pinned: false,
+                    ..
+                }) = self.current_settings_row()
+                {
+                    self.open_section(section, !open);
+                }
+            }
             Hit::Tree
             | Hit::Preset(_)
             | Hit::DotRow(_)
-            | Hit::VarRow(_)
-            | Hit::RepoRow(_)
             | Hit::Detail
             | Hit::Scrollbar(_)
             | Hit::Backdrop
@@ -2389,6 +2502,7 @@ impl App {
                         FieldKind::Check(value) => *value = !*value,
                         _ => {}
                     }
+                    form.settle();
                 }
                 Effect::None
             }
@@ -2448,8 +2562,7 @@ impl App {
             | Hit::PresetToggle(_)
             | Hit::PresetOpen(_)
             | Hit::DotRow(_)
-            | Hit::VarRow(_)
-            | Hit::RepoRow(_)
+            | Hit::SettingsRow(_)
             | Hit::Scrollbar(Scroll::Tree) => {}
             _ => return Effect::None,
         }
@@ -2490,7 +2603,11 @@ impl App {
                 button("o", KeyCode::Char('o'), "open on this tab"),
             ]
         } else {
-            let mut hints = vec![button("enter", KeyCode::Enter, "actions")];
+            // Enter has nothing to list on a line with no actions.
+            let mut hints = Vec::new();
+            if !self.menu_actions().is_empty() {
+                hints.push(button("enter", KeyCode::Enter, "actions"));
+            }
             hints.extend(match self.focus {
                 Panel::Tools => {
                     // The line's own key first, then its tool's, if it
@@ -2529,11 +2646,40 @@ impl App {
                     button("e", KeyCode::Char('e'), "edit"),
                     button("n", KeyCode::Char('n'), "new file"),
                 ],
-                Panel::Variables => vec![button("e", KeyCode::Char('e'), "edit value")],
-                Panel::Repos => vec![
-                    button("s", KeyCode::Char('s'), "sync"),
-                    button("R", KeyCode::Char('R'), "check again"),
-                ],
+                Panel::Settings => match self.current_settings_row() {
+                    Some(SettingsRow::Option(_)) => {
+                        vec![button("e", KeyCode::Char('e'), "change")]
+                    }
+                    Some(SettingsRow::Variable(_)) => vec![
+                        button("e", KeyCode::Char('e'), "edit value"),
+                        button("n", KeyCode::Char('n'), "new variable"),
+                        button("x", KeyCode::Char('x'), "remove"),
+                    ],
+                    Some(SettingsRow::Section {
+                        section, pinned, ..
+                    }) => {
+                        // A section the filter holds open can't be closed.
+                        let mut hints = Vec::new();
+                        if !pinned {
+                            hints.push(button("space", KeyCode::Char(' '), "open/close"));
+                        }
+                        match section {
+                            Section::Repos => {
+                                hints.push(button("s", KeyCode::Char('s'), "sync"));
+                                hints.push(button("R", KeyCode::Char('R'), "check again"));
+                            }
+                            Section::Options => {}
+                            Section::Variables => {
+                                hints.push(button("n", KeyCode::Char('n'), "new variable"));
+                            }
+                        }
+                        hints
+                    }
+                    _ => vec![
+                        button("s", KeyCode::Char('s'), "sync"),
+                        button("R", KeyCode::Char('R'), "check again"),
+                    ],
+                },
             });
             hints
         };
@@ -2688,7 +2834,7 @@ impl App {
                 if row.installed.is_some() && Status::of(row) != Status::Held {
                     buttons.push(button("r", KeyCode::Char('r'), "Reinstall"));
                 }
-                if row.has_previous {
+                if !row.kept.is_empty() {
                     buttons.push(button("b", KeyCode::Char('b'), "Roll back"));
                 }
                 if (row.selected || row.installed.is_some()) && Status::of(row) != Status::Remove {
@@ -2739,17 +2885,43 @@ impl App {
                 Some(_) => vec![primary("d", KeyCode::Char('d'), "Deploy")],
                 None => Vec::new(),
             },
-            Panel::Variables => match self.current_var() {
-                Some(_) => vec![primary("e", KeyCode::Char('e'), "Edit value")],
-                None => Vec::new(),
-            },
-            Panel::Repos => match self.current_repo() {
-                Some(RepoRow::Root(_)) => vec![
+            Panel::Settings => match self.current_settings_row() {
+                Some(SettingsRow::Section {
+                    section,
+                    open,
+                    pinned,
+                    ..
+                }) => {
+                    let mut actions = Vec::new();
+                    if !pinned {
+                        actions.push(open_button(open, ""));
+                    }
+                    match section {
+                        Section::Repos => {
+                            actions.push(button("s", KeyCode::Char('s'), "Sync now"));
+                            actions.push(button("R", KeyCode::Char('R'), "Check again"));
+                        }
+                        Section::Variables => {
+                            actions.push(button("n", KeyCode::Char('n'), "New variable"));
+                        }
+                        Section::Options => {}
+                    }
+                    actions
+                }
+                Some(SettingsRow::Repo(RepoRow::Root(_))) => vec![
                     primary("s", KeyCode::Char('s'), "Sync now"),
                     button("U", KeyCode::Char('U'), "Sync and apply"),
                     button("R", KeyCode::Char('R'), "Check again"),
                 ],
-                Some(RepoRow::Schedule) => vec![button("R", KeyCode::Char('R'), "Check again")],
+                Some(SettingsRow::Repo(RepoRow::Schedule)) => {
+                    vec![button("R", KeyCode::Char('R'), "Check again")]
+                }
+                Some(SettingsRow::Option(_)) => vec![primary("e", KeyCode::Char('e'), "Change")],
+                Some(SettingsRow::Variable(_)) => vec![
+                    primary("e", KeyCode::Char('e'), "Edit value"),
+                    button("n", KeyCode::Char('n'), "New variable"),
+                    button("x", KeyCode::Char('x'), "Remove"),
+                ],
                 None => Vec::new(),
             },
         }
@@ -2830,7 +3002,13 @@ impl App {
                         self.dotfiles.open.insert(package);
                     }
                 }
-                Panel::Variables | Panel::Repos => {}
+                Panel::Settings => {
+                    if let Some(row) = self.current_settings_row()
+                        && row.depth() > 0
+                    {
+                        self.settings.closed.remove(&row.section());
+                    }
+                }
             }
         }
         self.keeping_cursors(|app| app.filter.clear());
@@ -2847,6 +3025,11 @@ impl App {
             .iter()
             .position(|item| !matches!(item, ToolItem::Header { .. }));
         self.tools.list.cursor = first.unwrap_or(0);
+        let first = self
+            .settings_rows()
+            .iter()
+            .position(|row| !matches!(row, SettingsRow::Section { .. }));
+        self.settings.list.cursor = first.unwrap_or(0);
     }
 
     fn toggle_mark(&mut self) {
@@ -2982,6 +3165,7 @@ impl App {
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Apply(plan)),
+            then: None,
         }));
     }
 
@@ -3038,6 +3222,7 @@ impl App {
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Install(names)),
+            then: None,
         }));
     }
 
@@ -3069,6 +3254,7 @@ impl App {
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Reinstall(names)),
+            then: None,
         }));
     }
 
@@ -3109,6 +3295,7 @@ impl App {
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Uninstall(names)),
+            then: None,
         }));
     }
 
@@ -3120,22 +3307,55 @@ impl App {
             self.info("highlight a tool to roll back");
             return;
         };
-        if !row.has_previous {
-            let name = row.name.clone();
-            self.fail(format!("{name} has no previous version to roll back to"));
-            return;
+        match row.kept.len() {
+            0 => {
+                let name = row.name.clone();
+                self.fail(format!("{name} has no previous version to roll back to"));
+            }
+            1 => self.confirm_rollback(0),
+            _ => {
+                let items = row
+                    .kept
+                    .iter()
+                    .enumerate()
+                    .map(|(index, version)| MenuItem {
+                        keys: String::new(),
+                        label: version.clone(),
+                        run: Run::RollBack(index),
+                    })
+                    .collect();
+                self.modal = Some(Modal::Menu(Menu {
+                    title: format!("Roll back {} to", row.name),
+                    items,
+                    list: Scroller::default(),
+                    filter: None,
+                    at: None,
+                }));
+            }
         }
+    }
+
+    /// Asks before rolling the tool under the cursor back to one of the
+    /// versions it kept, by its place among them.
+    fn confirm_rollback(&mut self, index: usize) {
+        let Some(row) = self.current_tool() else {
+            return;
+        };
+        let Some(version) = row.kept.get(index).cloned() else {
+            return;
+        };
         let (name, installed) = (row.name.clone(), row.installed.clone().unwrap_or_default());
         self.modal = Some(Modal::Confirm(Confirm {
             title: format!("Roll back {name}?"),
             lines: vec![
-                format!("rollback   {name:<20} {installed} -> the version before its last install"),
+                format!("rollback   {name:<20} {installed} -> {version}"),
                 String::new(),
                 "Updates skip the version you roll back from until a newer one is out.".into(),
             ],
             scroll: 0,
             yes: false,
-            request: Some(JobRequest::Rollback(name)),
+            request: Some(JobRequest::Rollback(name, Some(version))),
+            then: None,
         }));
     }
 
@@ -3271,10 +3491,9 @@ impl App {
                 let file = self.session.workspace.main_config_file();
                 crate::config_edit::add_tool(&file, &name, &tool)
                     .map_err(|error| format!("{error:#}"))?;
-                self.session.reload().map_err(|error| {
-                    format!("{error:#}\nthe new definition is in {}", file.display())
+                self.reload_config().map_err(|error| {
+                    format!("{error}\nthe new definition is in {}", file.display())
                 })?;
-                self.after_reload();
                 self.log_line(format!("added tools.{name} to {}", file.display()));
                 self.say(format!("✓ added {name}"), Tone::Success);
                 self.want(JobRequest::LoadPlan);
@@ -3312,10 +3531,8 @@ impl App {
                 let file = self.session.workspace.main_config_file();
                 crate::config_edit::add_preset(&file, &name, &preset)
                     .map_err(|error| format!("{error:#}"))?;
-                self.session.reload().map_err(|error| {
-                    format!("{error:#}\nthe new preset is in {}", file.display())
-                })?;
-                self.after_reload();
+                self.reload_config()
+                    .map_err(|error| format!("{error}\nthe new preset is in {}", file.display()))?;
                 self.log_line(format!("added presets.{name} to {}", file.display()));
                 self.say(
                     format!("✓ created preset {name}; turn it on in the Presets panel"),
@@ -3366,6 +3583,8 @@ impl App {
                 self.reload_onto_package(&package)?;
                 Ok(self.start(JobRequest::Deploy))
             }
+            FormKind::NewVar => self.add_var(form),
+            FormKind::Setting(setting) => self.save_number(*setting, form.value(0)),
             FormKind::EditVar(name) => {
                 let secret = self
                     .session
@@ -3380,10 +3599,7 @@ impl App {
                 }
                 crate::config_edit::host_var(&self.session.host_path, name, &value)
                     .map_err(|error| format!("{error:#}"))?;
-                self.session
-                    .reload()
-                    .map_err(|error| format!("{error:#}"))?;
-                self.after_reload();
+                self.reload_config()?;
                 self.log_line(format!("set variable {name}"));
                 self.say(format!("✓ set {name}; press d to deploy"), Tone::Success);
                 self.want(JobRequest::LoadDotfiles);
@@ -3547,15 +3763,6 @@ impl App {
         Effect::None
     }
 
-    fn variables_key(&mut self, key: KeyEvent) -> Effect {
-        if key.code == KeyCode::Char('e')
-            && let Some(name) = self.current_var()
-        {
-            self.open_edit_var(name);
-        }
-        Effect::None
-    }
-
     /// Opens or closes a package in the Dotfiles area, keeping the cursor on it.
     fn open_package(&mut self, name: String, open: bool) {
         let key = format!("package:{name}");
@@ -3710,10 +3917,7 @@ impl App {
     /// Reloads after a form changed the repo or `host.toml`, and puts the
     /// cursor on `package`, opened.
     fn reload_onto_package(&mut self, package: &str) -> Result<(), String> {
-        self.session
-            .reload()
-            .map_err(|error| format!("{error:#}"))?;
-        self.after_reload();
+        self.reload_config()?;
         self.show_package(package);
         self.want(JobRequest::LoadDotfiles);
         Ok(())
@@ -3780,6 +3984,7 @@ impl App {
             scroll: 0,
             yes: false,
             request,
+            then: None,
         }));
     }
 
@@ -3810,19 +4015,526 @@ impl App {
         )));
     }
 
-    // ----- repos ------------------------------------------------------------
+    // ----- settings ---------------------------------------------------------
 
-    fn repos_key(&mut self, key: KeyEvent) -> Effect {
-        match key.code {
-            KeyCode::Char('R') => {
+    fn settings_key(&mut self, key: KeyEvent) -> Effect {
+        let row = self.current_settings_row();
+        match (key.code, row) {
+            (KeyCode::Char('R'), _) => {
                 self.want(JobRequest::LoadSync);
                 self.want(JobRequest::LoadSchedule);
                 self.info("checking the repos and the schedule");
             }
-            KeyCode::Char('s') => return self.start(JobRequest::Sync),
+            (KeyCode::Char('s'), _) => return self.start(JobRequest::Sync),
+            (KeyCode::Char('n'), _) => self.open_new_var(),
+            (
+                KeyCode::Right | KeyCode::Left | KeyCode::Char('l' | 'h' | ' '),
+                Some(SettingsRow::Section {
+                    section,
+                    open,
+                    pinned: false,
+                    ..
+                }),
+            ) => {
+                let wanted = match key.code {
+                    KeyCode::Right | KeyCode::Char('l') => true,
+                    KeyCode::Left | KeyCode::Char('h') => false,
+                    _ => !open,
+                };
+                self.open_section(section, wanted);
+            }
+            // Left on a line goes to the section it is under.
+            (KeyCode::Left | KeyCode::Char('h'), Some(row)) => {
+                let section = SettingsRow::Section {
+                    section: row.section(),
+                    count: 0,
+                    open: true,
+                    pinned: false,
+                };
+                self.select_settings_row(&section);
+            }
+            (KeyCode::Char('e'), Some(SettingsRow::Variable(name))) => self.open_edit_var(name),
+            (KeyCode::Char('e'), Some(SettingsRow::Option(setting))) => self.open_setting(setting),
+            (KeyCode::Char('x'), Some(SettingsRow::Variable(name))) => {
+                self.confirm_remove_var(name)
+            }
             _ => {}
         }
         Effect::None
+    }
+
+    /// Opens or closes a section of the Settings tab, keeping the cursor
+    /// on its line.
+    fn open_section(&mut self, section: Section, open: bool) {
+        if open {
+            self.settings.closed.remove(&section);
+        } else {
+            self.settings.closed.insert(section);
+        }
+    }
+
+    /// Whether a job that may be writing the config files is running, in
+    /// which case it says so.
+    fn config_is_busy(&mut self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.reload) && self.refuse_if_busy()
+    }
+
+    /// Reads every config file again and brings the trees in line, with
+    /// each area's cursor on the line it was on.
+    fn reload_config(&mut self) -> Result<(), String> {
+        let mut result = Ok(());
+        // The lines are read before the config is, to find them again.
+        self.keeping_cursors(|app| {
+            result = app.session.reload().map_err(|error| format!("{error:#}"));
+            if result.is_ok() {
+                app.refresh_package_files();
+            }
+        });
+        result?;
+        self.close_menu_of(|run| matches!(run, Run::Choose(..)));
+        Ok(())
+    }
+
+    // ----- options ----------------------------------------------------------
+
+    /// The value of a setting that is in force, and the file it comes
+    /// from: "default" when no file sets it, and "every host" for one the
+    /// dotfiles repo holds for all of them.
+    pub fn setting_value(&self, setting: Setting) -> (String, &'static str) {
+        const HOST: &str = "host.toml";
+        const REPO: &str = "dfutil.toml";
+        const DEFAULT: &str = "default";
+        const SHARED: &str = "every host";
+        let workspace = &self.session.workspace;
+        let (host, settings) = (&workspace.host, &workspace.config.settings);
+        let from = |host: bool, repo: bool| match (host, repo) {
+            (true, _) => HOST,
+            (false, true) => REPO,
+            (false, false) => DEFAULT,
+        };
+        match setting {
+            Setting::StartTab => (
+                Tab::starting(host.start_tab.unwrap_or_default())
+                    .title()
+                    .into(),
+                from(host.start_tab.is_some(), false),
+            ),
+            Setting::ToolsGroup => (
+                Grouping::starting(host.tools_group.unwrap_or_default())
+                    .label()
+                    .into(),
+                from(host.tools_group.is_some(), false),
+            ),
+            Setting::KeepVersions => (
+                workspace.keep_versions().to_string(),
+                from(host.keep_versions.is_some(), false),
+            ),
+            Setting::Palette => (
+                workspace.palette_name().unwrap_or("none").into(),
+                from(host.palette.is_some(), settings.palette.is_some()),
+            ),
+            Setting::Font => (
+                workspace.font_name().unwrap_or("none").into(),
+                from(host.font.is_some(), settings.font.is_some()),
+            ),
+            Setting::Scope => (
+                workspace.paths.scope.to_string(),
+                from(host.scope.is_some(), settings.scope.is_some()),
+            ),
+            Setting::Build => (
+                build_name(workspace.build_mode()).into(),
+                match (host.build, settings.build) {
+                    (Some(_), _) => HOST,
+                    (None, Some(build)) if build == workspace.build_mode() => REPO,
+                    (None, _) if workspace.build_mode() == BuildMode::Source => "a preset",
+                    (None, _) => DEFAULT,
+                },
+            ),
+            // The file can't say whether it sets pull or leaves the default.
+            Setting::Pull => (pull_name(settings.pull).into(), SHARED),
+            Setting::CacheTime => (
+                format!("{} s", settings.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL)),
+                SHARED,
+            ),
+        }
+    }
+
+    /// What a setting can be set to: what each choice is called, and the
+    /// text saved for it. A choice that saves nothing takes the key out
+    /// of `host.toml`, so the repo's own setting applies again.
+    pub fn setting_choices(&self, setting: Setting) -> Vec<(String, Option<String>)> {
+        let saved = |names: &[&str]| -> Vec<(String, Option<String>)> {
+            names
+                .iter()
+                .map(|name| (name.to_string(), Some(name.to_string())))
+                .collect()
+        };
+        let unset = ("not set here".to_string(), None);
+        match setting {
+            Setting::StartTab => Tab::ALL
+                .into_iter()
+                .zip(["todo", "tools", "presets", "dotfiles", "settings"])
+                .map(|(tab, saved)| (tab.title().to_string(), Some(saved.to_string())))
+                .collect(),
+            Setting::ToolsGroup => saved(&Grouping::ALL.map(Grouping::label)),
+            Setting::Palette => {
+                let names = self.palette_names();
+                saved(&names.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+            Setting::Scope => saved(&["user", "system"])
+                .into_iter()
+                .chain([unset])
+                .collect(),
+            Setting::Build => saved(&["prebuilt", "source"])
+                .into_iter()
+                .chain([unset])
+                .collect(),
+            Setting::Pull => saved(&["rebase", "ff-only"]),
+            Setting::Font | Setting::KeepVersions | Setting::CacheTime => Vec::new(),
+        }
+    }
+
+    /// Opens what changes a setting: a list of its choices, the font
+    /// picker, or a field for a number.
+    fn open_setting(&mut self, setting: Setting) {
+        if setting == Setting::Font {
+            self.open_fonts();
+            return;
+        }
+        if setting.is_number() {
+            let workspace = &self.session.workspace;
+            let (current, hint) = match setting {
+                Setting::KeepVersions => (
+                    workspace.keep_versions() as u64,
+                    "a whole number; 0 keeps none",
+                ),
+                _ => (
+                    workspace
+                        .config
+                        .settings
+                        .cache_ttl
+                        .unwrap_or(DEFAULT_CACHE_TTL),
+                    "seconds, as a whole number",
+                ),
+            };
+            self.modal = Some(Modal::Form(Form::new(
+                FormKind::Setting(setting),
+                &format!("Set {}", setting.label()),
+                vec![Field::text(setting.label(), hint, &current.to_string())],
+            )));
+            return;
+        }
+        let choices = self.setting_choices(setting);
+        if choices.is_empty() {
+            self.info("this config has no palettes to choose from");
+            return;
+        }
+        let (current, _) = self.setting_value(setting);
+        let mut list = Scroller::default();
+        list.cursor = choices
+            .iter()
+            .position(|(label, saved)| saved.is_some() && label.eq_ignore_ascii_case(&current))
+            .unwrap_or(0);
+        let items = choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (label, _))| MenuItem {
+                keys: String::new(),
+                label,
+                run: Run::Choose(setting, index),
+            })
+            .collect();
+        self.modal = Some(Modal::Menu(Menu {
+            title: format!("Set {}", setting.label()),
+            items,
+            list,
+            filter: None,
+            at: None,
+        }));
+    }
+
+    /// Saves the choice at `index` for a setting. A change of scope asks
+    /// first.
+    fn choose_setting(&mut self, setting: Setting, index: usize) -> Effect {
+        let Some((label, saved)) = self.setting_choices(setting).into_iter().nth(index) else {
+            return Effect::None;
+        };
+        let (current, source) = self.setting_value(setting);
+        let set_here = setting.shared() || source == "host.toml";
+        let same = label.eq_ignore_ascii_case(&current);
+        if saved.is_some() && set_here && same {
+            self.info(format!("{} is already {label}", setting.label()));
+            return Effect::None;
+        }
+        if saved.is_none() && !set_here {
+            self.info(format!("{} is not set in host.toml", setting.label()));
+            return Effect::None;
+        }
+        match setting {
+            Setting::Palette => self.pick_palette(label),
+            // Only a scope other than the one in force moves anything.
+            Setting::Scope if !same => {
+                self.modal = Some(Modal::Confirm(Confirm {
+                    title: "Change where tools are installed?".into(),
+                    lines: vec![
+                        format!("scope      {current} -> {label}"),
+                        String::new(),
+                        "Tools installed under the scope you leave stay where they are, and".into(),
+                        "dfutil stops tracking them. The system scope installs under /usr/local"
+                            .into(),
+                        "and needs write access there.".into(),
+                    ],
+                    scroll: 0,
+                    yes: false,
+                    request: None,
+                    then: Some(Then::Choose(setting, index)),
+                }));
+                Effect::None
+            }
+            _ => self.save_choice(setting, &label, saved.as_deref()),
+        }
+    }
+
+    /// Writes a setting's choice to the file it lives in, then reads the
+    /// config again.
+    fn save_choice(&mut self, setting: Setting, label: &str, saved: Option<&str>) -> Effect {
+        if self.config_is_busy() {
+            return Effect::None;
+        }
+        let written = match saved {
+            Some(text) if setting.shared() => crate::config_edit::setting(
+                &self.session.workspace.main_config_file(),
+                setting.key(),
+                text,
+            ),
+            saved => crate::config_edit::host_set(&self.session.host_path, setting.key(), saved),
+        };
+        if let Err(error) = written
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|()| self.reload_config())
+        {
+            self.fail(error);
+            return Effect::None;
+        }
+        self.after_setting(setting, label);
+        Effect::None
+    }
+
+    /// Saves a number typed for a setting.
+    fn save_number(&mut self, setting: Setting, text: &str) -> Result<Effect, String> {
+        let written = match setting {
+            Setting::KeepVersions => {
+                let number: u32 = text
+                    .parse()
+                    .map_err(|_| "type a whole number, 0 or more".to_string())?;
+                crate::config_edit::host_number(
+                    &self.session.host_path,
+                    setting.key(),
+                    Some(number.into()),
+                )
+            }
+            _ => {
+                // As large as the file can hold a whole number.
+                let seconds: i64 = text
+                    .parse()
+                    .ok()
+                    .filter(|seconds| *seconds >= 0)
+                    .ok_or_else(|| "type a whole number of seconds".to_string())?;
+                crate::config_edit::setting(
+                    &self.session.workspace.main_config_file(),
+                    setting.key(),
+                    seconds,
+                )
+            }
+        };
+        written.map_err(|error| format!("{error:#}"))?;
+        self.reload_config()?;
+        self.after_setting(setting, text);
+        Ok(Effect::None)
+    }
+
+    /// Says a setting was saved, and brings what shows it up to date.
+    fn after_setting(&mut self, setting: Setting, label: &str) {
+        let file = if setting.shared() {
+            "dfutil.toml"
+        } else {
+            "host.toml"
+        };
+        self.log_line(format!("set {} to {label} in {file}", setting.key()));
+        self.say(format!("✓ {}: {label}", setting.label()), Tone::Success);
+        match setting {
+            Setting::ToolsGroup => {
+                let host = &self.session.workspace.host;
+                let grouping = Grouping::starting(host.tools_group.unwrap_or_default());
+                self.change_tools(|tools| tools.grouping = grouping);
+            }
+            // What is installed, and what templates render to, follow.
+            Setting::Scope | Setting::Build => {
+                self.want(JobRequest::LoadPlan);
+                self.want(JobRequest::LoadDotfiles);
+            }
+            _ => {}
+        }
+    }
+
+    /// Carries out what a dialog asked about.
+    fn confirmed(&mut self, then: Then) -> Effect {
+        match then {
+            Then::RemoveVar(name) => self.remove_var(&name),
+            Then::Choose(setting, index) => {
+                if let Some((label, saved)) = self.setting_choices(setting).into_iter().nth(index) {
+                    return self.save_choice(setting, &label, saved.as_deref());
+                }
+            }
+        }
+        Effect::None
+    }
+
+    // ----- adding and removing variables ----------------------------------
+
+    fn open_new_var(&mut self) {
+        self.modal = Some(Modal::Form(Form::new(
+            FormKind::NewVar,
+            "New variable",
+            vec![
+                Field::text(
+                    "name",
+                    "letters, digits, and _; templates write {{ name }}",
+                    "",
+                ),
+                Field::text("description", "what it is for (optional)", ""),
+                Field::check(
+                    "secret",
+                    "a secret's value stays out of the repo, the screen, and the log",
+                    false,
+                ),
+                Field::text("value", input::NEW_VAR_DEFAULT_HINT, ""),
+            ],
+        )));
+    }
+
+    /// Declares a variable in the main repo's config. A secret's value
+    /// goes to this host's `host.toml` only.
+    fn add_var(&mut self, form: &Form) -> Result<Effect, String> {
+        let name = form.value(input::NEW_VAR_NAME).to_string();
+        let description = Some(form.value(input::NEW_VAR_DESCRIPTION).to_string())
+            .filter(|text| !text.is_empty());
+        let secret = form.checked(input::NEW_VAR_SECRET);
+        // A value keeps the spaces around it, as an edited one does.
+        let value = form.fields[input::NEW_VAR_VALUE].input.text().to_string();
+        if self.session.workspace.config.vars.contains_key(&name) {
+            return Err(format!("{name} is already declared"));
+        }
+        let default = Some(value.clone()).filter(|text| !secret && !text.is_empty());
+        let definition = match (&default, &description, secret) {
+            (Some(default), None, false) => VarDef::Value(default.clone()),
+            _ => VarDef::Detailed(VarDetail {
+                value: default,
+                description,
+                secret,
+            }),
+        };
+        let config = self.session.workspace.main_config_file();
+        crate::config_edit::add_var(&config, &name, &definition)
+            .map_err(|error| format!("{error:#}"))?;
+        if secret && !value.is_empty() {
+            crate::config_edit::host_var(&self.session.host_path, &name, &value)
+                .map_err(|error| format!("{error:#}"))?;
+        }
+        self.reload_config()?;
+        self.settings.closed.remove(&Section::Variables);
+        self.select_settings_row(&SettingsRow::Variable(name.clone()));
+        self.log_line(format!("added variable {name} to {}", config.display()));
+        self.say(format!("✓ added {name}"), Tone::Success);
+        self.want(JobRequest::LoadDotfiles);
+        Ok(Effect::None)
+    }
+
+    /// Asks before removing a variable, or says why it can't go: a
+    /// template still names it, or another repo declares it.
+    fn confirm_remove_var(&mut self, name: String) {
+        let workspace = &self.session.workspace;
+        let users = deploy::templates_naming(workspace, &name);
+        if !users.is_empty() {
+            let mut lines = vec![
+                format!("{} template(s) still name {name}:", users.len()),
+                String::new(),
+            ];
+            lines.extend(users.iter().map(|path| path.display().to_string()));
+            lines.push(String::new());
+            lines.push("Take it out of them first, then remove it here.".into());
+            self.modal = Some(Modal::Confirm(Confirm {
+                title: format!("{name} is still in use"),
+                lines,
+                scroll: 0,
+                yes: false,
+                request: None,
+                then: None,
+            }));
+            return;
+        }
+        let config = workspace.main_config_file();
+        let declaring = workspace.files_declaring_var(&name);
+        // Removing it here would leave the other repo's declaration, and
+        // take this host's value from under it.
+        if let Some(other) = declaring.iter().find(|file| **file != config) {
+            let also = if declaring.contains(&config) {
+                "also "
+            } else {
+                ""
+            };
+            self.fail(format!(
+                "{name} is {also}declared in {}; remove it there",
+                other.display()
+            ));
+            return;
+        }
+        if declaring.is_empty() {
+            self.fail(format!(
+                "{name} is declared in another repo's dfutil.toml; remove it there"
+            ));
+            return;
+        }
+        self.modal = Some(Modal::Confirm(Confirm {
+            title: format!("Remove variable {name}?"),
+            lines: vec![
+                format!("remove     {name}"),
+                String::new(),
+                format!("It is taken out of [vars] in {}", config.display()),
+                "and this host's value out of host.toml. No template names it.".into(),
+                String::new(),
+                "Another host that still sets it in its own host.toml can't render".into(),
+                "templates until the value is removed there too.".into(),
+            ],
+            scroll: 0,
+            yes: false,
+            request: None,
+            then: Some(Then::RemoveVar(name)),
+        }));
+    }
+
+    fn remove_var(&mut self, name: &str) {
+        if self.config_is_busy() {
+            return;
+        }
+        // A template may have picked the name up since the dialog opened.
+        if !deploy::templates_naming(&self.session.workspace, name).is_empty() {
+            self.fail(format!("a template names {name} now, so it stays"));
+            return;
+        }
+        let config = self.session.workspace.main_config_file();
+        let removed = crate::config_edit::remove_var(&config, name)
+            .and_then(|_| crate::config_edit::remove_var(&self.session.host_path, name))
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|_| self.reload_config());
+        match removed {
+            Ok(()) => {
+                self.log_line(format!("removed variable {name} from {}", config.display()));
+                self.say(format!("✓ removed {name}"), Tone::Success);
+                self.want(JobRequest::LoadDotfiles);
+            }
+            Err(error) => self.fail(error),
+        }
     }
 
     fn confirm_update(&mut self) {
@@ -3849,7 +4561,25 @@ impl App {
             scroll: 0,
             yes: false,
             request: Some(JobRequest::Update),
+            then: None,
         }));
+    }
+}
+
+/// How long a release list stays fresh when the config doesn't say.
+const DEFAULT_CACHE_TTL: u64 = 3600;
+
+fn build_name(build: BuildMode) -> &'static str {
+    match build {
+        BuildMode::Prebuilt => "prebuilt",
+        BuildMode::Source => "source",
+    }
+}
+
+fn pull_name(pull: PullMode) -> &'static str {
+    match pull {
+        PullMode::Rebase => "rebase",
+        PullMode::FfOnly => "ff-only",
     }
 }
 

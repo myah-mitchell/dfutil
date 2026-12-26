@@ -3,7 +3,7 @@
 //! attached.
 
 use super::input::Input;
-use crate::config::{PresetDef, ToolDef};
+use crate::config::{PresetDef, StartTab, ToolDef, ToolsGroup};
 use crate::deploy::{Change, Edited, Entry, Item};
 use crate::fonts::{FONTS, Font};
 use crate::gitops::{Incoming, Outgoing};
@@ -20,17 +20,16 @@ pub enum Panel {
     Tools,
     Presets,
     Dotfiles,
-    Variables,
-    Repos,
+    /// The repos, the options, and the template variables.
+    Settings,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
+    pub const ALL: [Panel; 4] = [
         Panel::Tools,
         Panel::Presets,
         Panel::Dotfiles,
-        Panel::Variables,
-        Panel::Repos,
+        Panel::Settings,
     ];
 
     pub fn title(self) -> &'static str {
@@ -38,8 +37,7 @@ impl Panel {
             Panel::Tools => "Tools",
             Panel::Presets => "Presets",
             Panel::Dotfiles => "Dotfiles",
-            Panel::Variables => "Variables",
-            Panel::Repos => "Repos",
+            Panel::Settings => "Settings",
         }
     }
 }
@@ -52,19 +50,28 @@ pub enum Tab {
     Tools,
     Presets,
     Dotfiles,
-    Variables,
-    Repos,
+    Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 5] = [
         Tab::Todo,
         Tab::Tools,
         Tab::Presets,
         Tab::Dotfiles,
-        Tab::Variables,
-        Tab::Repos,
+        Tab::Settings,
     ];
+
+    /// The tab a host's `start_tab` names.
+    pub fn starting(start: StartTab) -> Tab {
+        match start {
+            StartTab::Todo => Tab::Todo,
+            StartTab::Tools => Tab::Tools,
+            StartTab::Presets => Tab::Presets,
+            StartTab::Dotfiles => Tab::Dotfiles,
+            StartTab::Settings => Tab::Settings,
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self.panel() {
@@ -80,8 +87,7 @@ impl Tab {
             Tab::Tools => Some(Panel::Tools),
             Tab::Presets => Some(Panel::Presets),
             Tab::Dotfiles => Some(Panel::Dotfiles),
-            Tab::Variables => Some(Panel::Variables),
-            Tab::Repos => Some(Panel::Repos),
+            Tab::Settings => Some(Panel::Settings),
         }
     }
 
@@ -91,8 +97,7 @@ impl Tab {
             Panel::Tools => Tab::Tools,
             Panel::Presets => Tab::Presets,
             Panel::Dotfiles => Tab::Dotfiles,
-            Panel::Variables => Tab::Variables,
-            Panel::Repos => Tab::Repos,
+            Panel::Settings => Tab::Settings,
         }
     }
 
@@ -155,7 +160,7 @@ impl TodoRow {
             | TodoRow::Edited(_)
             | TodoRow::Change(_)
             | TodoRow::EditedFile(_) => Panel::Dotfiles,
-            TodoRow::Incoming(_) => Panel::Repos,
+            TodoRow::Incoming(_) => Panel::Settings,
         }
     }
 
@@ -349,6 +354,16 @@ impl Grouping {
         Grouping::Category,
         Grouping::Name,
     ];
+
+    /// The grouping a host's `tools_group` names.
+    pub fn starting(group: ToolsGroup) -> Grouping {
+        match group {
+            ToolsGroup::Status => Grouping::Status,
+            ToolsGroup::Preset => Grouping::Preset,
+            ToolsGroup::Category => Grouping::Category,
+            ToolsGroup::Name => Grouping::Name,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -1201,9 +1216,9 @@ impl FontPicker {
     }
 }
 
-// ----- repos ----------------------------------------------------------------
+// ----- settings -------------------------------------------------------------
 
-/// One line of the repos area.
+/// One line of the Settings tab's Repos section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RepoRow {
     /// Index into the workspace's roots.
@@ -1211,12 +1226,170 @@ pub enum RepoRow {
     Schedule,
 }
 
+/// The sections of the Settings tab, each a line that opens to its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Repos,
+    Options,
+    Variables,
+}
+
+impl Section {
+    pub const ALL: [Section; 3] = [Section::Repos, Section::Options, Section::Variables];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Repos => "Repos",
+            Section::Options => "Options",
+            Section::Variables => "Variables",
+        }
+    }
+}
+
+/// A setting the Options section lists and changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    StartTab,
+    ToolsGroup,
+    KeepVersions,
+    Palette,
+    Font,
+    Scope,
+    Build,
+    Pull,
+    CacheTime,
+}
+
+impl Setting {
+    pub const ALL: [Setting; 9] = [
+        Setting::StartTab,
+        Setting::ToolsGroup,
+        Setting::KeepVersions,
+        Setting::Palette,
+        Setting::Font,
+        Setting::Scope,
+        Setting::Build,
+        Setting::Pull,
+        Setting::CacheTime,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Setting::StartTab => "start tab",
+            Setting::ToolsGroup => "tools grouping",
+            Setting::KeepVersions => "old versions kept",
+            Setting::Palette => "palette",
+            Setting::Font => "font",
+            Setting::Scope => "scope",
+            Setting::Build => "build",
+            Setting::Pull => "pull",
+            Setting::CacheTime => "cache time",
+        }
+    }
+
+    /// The key it is saved under: in `host.toml`, or for a
+    /// [shared](Setting::shared) one in `[settings]` of `dfutil.toml`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Setting::StartTab => "start_tab",
+            Setting::ToolsGroup => "tools_group",
+            Setting::KeepVersions => "keep_versions",
+            Setting::Palette => "palette",
+            Setting::Font => "font",
+            Setting::Scope => "scope",
+            Setting::Build => "build",
+            Setting::Pull => "pull",
+            Setting::CacheTime => "cache_ttl",
+        }
+    }
+
+    /// Whether it is saved in the main repo, for every host that uses it,
+    /// and not in this host's `host.toml`.
+    pub fn shared(self) -> bool {
+        matches!(self, Setting::Pull | Setting::CacheTime)
+    }
+
+    /// Whether its value is a whole number typed in, not one of a list.
+    pub fn is_number(self) -> bool {
+        matches!(self, Setting::KeepVersions | Setting::CacheTime)
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Setting::StartTab => "The tab dfutil opens on.",
+            Setting::ToolsGroup => {
+                "How the Tools tab groups its tools when dfutil opens. g on that tab changes it until dfutil closes."
+            }
+            Setting::KeepVersions => {
+                "How many older versions of each tool stay installed to roll back to. A tool drops the versions over this number the next time it is installed or upgraded. With 0, none is kept and no tool can be rolled back."
+            }
+            Setting::Palette => {
+                "The colors templates are rendered with. Choosing one deploys the dotfiles again."
+            }
+            Setting::Font => {
+                "The Nerd Font installed and named in templates. Choosing one installs it and deploys the dotfiles again."
+            }
+            Setting::Scope => {
+                "Where tools are installed: under ~/.local for this user, or under /usr/local for every user, which needs write access there. Tools installed under the other scope stay where they are, and dfutil stops tracking them."
+            }
+            Setting::Build => {
+                "Whether tools that have a crate are downloaded prebuilt or built from source."
+            }
+            Setting::Pull => {
+                "How a sync brings in upstream commits: rebase local commits on top of them, or only fast-forward and stop when the two have diverged."
+            }
+            Setting::CacheTime => {
+                "How many seconds a looked-up release list stays fresh before dfutil asks again. It applies from the next time dfutil starts."
+            }
+        }
+    }
+}
+
+/// One line of the Settings tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsRow {
+    Section {
+        section: Section,
+        /// How many lines it holds, after the filter.
+        count: usize,
+        open: bool,
+        /// Held open by the filter, so it can't be closed.
+        pinned: bool,
+    },
+    Repo(RepoRow),
+    Option(Setting),
+    /// A template variable, by name.
+    Variable(String),
+}
+
+impl SettingsRow {
+    pub fn depth(&self) -> usize {
+        usize::from(!matches!(self, SettingsRow::Section { .. }))
+    }
+
+    /// The section the line is, or is under.
+    pub fn section(&self) -> Section {
+        match self {
+            SettingsRow::Section { section, .. } => *section,
+            SettingsRow::Repo(_) => Section::Repos,
+            SettingsRow::Option(_) => Section::Options,
+            SettingsRow::Variable(_) => Section::Variables,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SettingsState {
+    pub list: Scroller,
+    /// The sections closed over their lines. They start open.
+    pub closed: BTreeSet<Section>,
+}
+
 #[derive(Debug, Default)]
 pub struct ReposState {
     /// None until the first check lands.
     pub data: Option<(Vec<Incoming>, Vec<Outgoing>)>,
     pub schedule: Option<schedule::Status>,
-    pub list: Scroller,
 }
 
 impl ReposState {

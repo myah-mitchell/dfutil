@@ -51,7 +51,9 @@ pub enum JobRequest {
     Reinstall(Vec<String>),
     Install(Vec<String>),
     Uninstall(Vec<String>),
-    Rollback(String),
+    /// Rolls a tool back to the kept version named, or else to the newest
+    /// one it kept.
+    Rollback(String, Option<String>),
     Deploy,
     Capture,
     SetPalette(String),
@@ -72,7 +74,7 @@ impl JobRequest {
             JobRequest::Reinstall(names) => format!("reinstalling {}", names.join(", ")),
             JobRequest::Install(names) => format!("installing {}", names.join(", ")),
             JobRequest::Uninstall(names) => format!("uninstalling {}", names.join(", ")),
-            JobRequest::Rollback(name) => format!("rolling back {name}"),
+            JobRequest::Rollback(name, _) => format!("rolling back {name}"),
             JobRequest::Deploy => "deploying dotfiles".into(),
             JobRequest::Capture => "capturing edits".into(),
             JobRequest::SetPalette(name) => format!("switching palette to {name}"),
@@ -181,8 +183,8 @@ pub fn run(request: JobRequest, context: &JobContext, log: Log) -> Result<JobOut
         }
         JobRequest::Install(names) => Ok(JobOutput::Report(session.install(&names, log)?)),
         JobRequest::Uninstall(names) => Ok(JobOutput::Report(session.uninstall(&names, log)?)),
-        JobRequest::Rollback(name) => {
-            let version = session.rollback(&name, None)?;
+        JobRequest::Rollback(name, version) => {
+            let version = session.rollback(&name, version.as_deref())?;
             Ok(JobOutput::Message(format!("{name} is back on {version}")))
         }
         JobRequest::Deploy => Ok(JobOutput::Deployed(
