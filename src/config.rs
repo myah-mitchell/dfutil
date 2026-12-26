@@ -371,6 +371,10 @@ pub struct HostConfig {
     /// The tab the terminal UI opens on; Tools when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_tab: Option<StartTab>,
+    /// How many older versions of each tool stay installed for
+    /// `dfutil rollback`; one when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_versions: Option<u32>,
     /// Values for template variables, overriding repo defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
@@ -660,6 +664,11 @@ impl Workspace {
 
     pub fn build_mode(&self) -> BuildMode {
         crate::selection::effective_build_mode(self)
+    }
+
+    /// How many older versions of a tool an install leaves in place.
+    pub fn keep_versions(&self) -> usize {
+        self.host.keep_versions.unwrap_or(1) as usize
     }
 
     pub fn palette_name(&self) -> Option<&str> {
@@ -1322,6 +1331,16 @@ tools = ["ccstatusline"]
             Some(StartTab::Tools)
         );
         assert!(host("start_tab = \"everything\"\n").is_err());
+    }
+
+    #[test]
+    fn the_versions_to_keep_are_a_host_key() {
+        let host = |text: &str| toml::from_str::<HostConfig>(&format!("repo = \"~/d\"\n{text}"));
+        assert_eq!(host("").unwrap().keep_versions, None);
+        assert_eq!(host("keep_versions = 3\n").unwrap().keep_versions, Some(3));
+        assert_eq!(host("keep_versions = 0\n").unwrap().keep_versions, Some(0));
+        assert!(host("keep_versions = -1\n").is_err());
+        assert!(host("keep_versions = \"2\"\n").is_err());
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub struct ToolRow {
     pub error: Option<String>,
     pub verified: bool,
     pub has_previous: bool,
+    /// The versions the tool can be rolled back to, newest first.
+    pub kept: Vec<String>,
     /// Kept back on purpose: the available version is one the user rolled
     /// back from.
     pub held: bool,
@@ -338,6 +340,14 @@ pub fn build(
                 error: None,
                 verified: record.is_some_and(|record| record.verified),
                 has_previous: record.is_some_and(|record| record.previous.is_some()),
+                kept: record
+                    .map(|record| {
+                        record
+                            .restorable()
+                            .map(|kept| kept.version.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 held: false,
                 resolved: None,
                 in_scope: in_scope(name),
@@ -494,6 +504,7 @@ pub fn apply(
         platform: &workspace.platform,
         repo_root: &repo_root,
         repo_roots: &repo_roots,
+        keep_versions: workspace.keep_versions(),
         log,
     };
     let save = |state: &ToolState| crate::state::save(&paths.tool_state, state);
@@ -761,6 +772,7 @@ mod tests {
                 links: vec![],
             },
             previous: None,
+            older: Vec::new(),
             method: Method::Prebuilt,
             source: None,
             fingerprint: workspace.config.tools[name].fingerprint(),

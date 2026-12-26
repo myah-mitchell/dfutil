@@ -290,15 +290,16 @@ impl Session {
         )
     }
 
-    /// Switches a tool back to the version it had before its last install.
-    pub fn rollback(&self, name: &str) -> Result<String> {
+    /// Switches a tool back to a version it kept: the one before its last
+    /// install, or the one named `version`.
+    pub fn rollback(&self, name: &str, version: Option<&str>) -> Result<String> {
         let _locks = self.lock()?;
         let mut state = self.tool_state()?;
         let record = state
             .tools
             .get(name)
             .with_context(|| format!("{name} isn't installed"))?;
-        let rolled = crate::install::rollback(&self.workspace.paths, name, record)?;
+        let rolled = crate::install::rollback(&self.workspace.paths, name, record, version)?;
         let version = rolled.current.version.clone();
         state.tools.insert(name.to_string(), rolled);
         state::save(&self.workspace.paths.tool_state, &state)?;
@@ -832,7 +833,7 @@ post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
         cache_font_release(home.path(), "v1.1.0");
         let report = session.apply(&Options::default(), &quiet).unwrap();
         assert!(!report.failed(), "{report:?}");
-        assert_eq!(session.rollback("nerd-font").unwrap(), "v1.0.0");
+        assert_eq!(session.rollback("nerd-font", None).unwrap(), "v1.0.0");
         assert_eq!(
             std::fs::read_to_string(fonts.join("HackNerdFont-Regular.ttf")).unwrap(),
             "v1.0.0"

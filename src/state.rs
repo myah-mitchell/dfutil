@@ -47,6 +47,10 @@ pub struct ToolRecord {
     pub current: InstalledVersion,
     /// The version replaced by the last install, kept for `dfutil rollback`.
     pub previous: Option<InstalledVersion>,
+    /// The versions kept from before `previous`, newest first. Empty unless
+    /// the host keeps more than one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<InstalledVersion>,
     pub method: Method,
     /// Source the version came from (`owner/name`, npm or PyPI package, crate).
     pub source: Option<String>,
@@ -61,6 +65,29 @@ pub struct ToolRecord {
     /// until a different version is available or a reinstall is asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_version: Option<String>,
+}
+
+impl ToolRecord {
+    /// The versions kept for a rollback, newest first.
+    pub fn kept(&self) -> impl Iterator<Item = &InstalledVersion> {
+        self.previous.iter().chain(&self.older)
+    }
+
+    /// The kept versions a rollback can go to, newest first: a tool goes
+    /// back by pointing its links at another of its own directories, so
+    /// one that was never unpacked into a directory has none.
+    pub fn restorable(&self) -> impl Iterator<Item = &InstalledVersion> {
+        let managed = self.current.install_dir.is_some();
+        self.kept()
+            .filter(move |kept| managed && kept.install_dir.is_some())
+    }
+
+    /// Replaces the kept versions with `kept`, newest first.
+    pub fn set_kept(&mut self, kept: Vec<InstalledVersion>) {
+        let mut kept = kept.into_iter();
+        self.previous = kept.next();
+        self.older = kept.collect();
+    }
 }
 
 /// Tool records for one scope.
@@ -223,6 +250,7 @@ mod tests {
                     links: vec!["/bin/rg".into()],
                 },
                 previous: None,
+                older: Vec::new(),
                 method: Method::Prebuilt,
                 source: Some("BurntSushi/ripgrep".into()),
                 fingerprint: "abc".into(),
@@ -235,6 +263,30 @@ mod tests {
         save(&path, &state).unwrap();
         let loaded: ToolState = load(&path).unwrap();
         assert_eq!(loaded.tools["rg"], state.tools["rg"]);
+        // A record that keeps at most one version has no `older` key, so
+        // a file written without the key loads, and reads the same to a
+        // dfutil that doesn't know the key.
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("older"));
+
+        let version = |version: &str| InstalledVersion {
+            version: version.into(),
+            install_dir: None,
+            links: vec![],
+        };
+        let record = state.tools.get_mut("rg").unwrap();
+        record.set_kept(vec![
+            version("14.0.0"),
+            version("13.0.0"),
+            version("12.0.0"),
+        ]);
+        assert_eq!(record.previous, Some(version("14.0.0")));
+        save(&path, &state).unwrap();
+        let loaded: ToolState = load(&path).unwrap();
+        let kept: Vec<&str> = loaded.tools["rg"]
+            .kept()
+            .map(|kept| kept.version.as_str())
+            .collect();
+        assert_eq!(kept, ["14.0.0", "13.0.0", "12.0.0"]);
     }
 
     #[test]

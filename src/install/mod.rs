@@ -195,12 +195,15 @@ pub struct InstallContext<'a> {
     /// Canonical paths of every content repo checkout. A link into one of
     /// them may be replaced (see [`place_link`]).
     pub repo_roots: &'a [PathBuf],
+    /// How many older versions of a tool stay installed for a rollback.
+    pub keep_versions: usize,
     /// Receives progress lines.
     pub log: &'a (dyn Fn(String) + Sync),
 }
 
 /// Installs one tool and returns its new record. `existing` is the current
-/// record, used to keep the previous version and clean up stale links.
+/// record, used to keep the versions before this one and clean up stale
+/// links.
 pub fn install(
     context: &InstallContext,
     name: &str,
@@ -240,40 +243,52 @@ pub fn install(
         }
     }
 
-    let previous = match existing {
-        // Rolling back must never bring back a different font than the one
-        // set, so a font's versions don't outlive the switch to another.
-        Some(existing)
-            if tool.font_files.is_some() && existing.fingerprint != tool.fingerprint() =>
-        {
-            let older = existing.previous.as_ref();
-            for version in older.into_iter().chain([&existing.current]) {
-                if let Some(directory) = &version.install_dir
-                    && Some(directory) != current.install_dir.as_ref()
-                {
-                    std::fs::remove_dir_all(directory).ok();
-                }
+    // Every version there was before this install, newest first.
+    let before: Vec<&InstalledVersion> = existing
+        .map(|existing| {
+            std::iter::once(&existing.current)
+                .chain(existing.kept())
+                .collect()
+        })
+        .unwrap_or_default();
+    // Rolling back must never bring back a different font than the one
+    // set, so a font's versions don't outlive the switch to another.
+    let another_font = existing.is_some_and(|existing| {
+        tool.font_files.is_some() && existing.fingerprint != tool.fingerprint()
+    });
+    let mut kept: Vec<InstalledVersion> = Vec::new();
+    if !another_font {
+        for version in &before {
+            // The version just installed is the current one, however it
+            // got here: a reinstall, or an upgrade back to a version that
+            // was rolled back from.
+            let known = version.version == current.version
+                || kept.iter().any(|kept| kept.version == version.version);
+            if !known && kept.len() < context.keep_versions {
+                kept.push((*version).clone());
             }
-            None
         }
-        Some(existing) if existing.current.version != current.version => {
-            // Keep exactly one previous version; delete the one before it.
-            if let Some(older) = &existing.previous
-                && let Some(directory) = &older.install_dir
-                && Some(directory) != existing.current.install_dir.as_ref()
-                && Some(directory) != current.install_dir.as_ref()
-            {
-                std::fs::remove_dir_all(directory).ok();
-            }
-            Some(existing.current.clone())
+    }
+    // Whatever isn't kept goes, unless a version that stays uses its
+    // directory.
+    let in_use: Vec<&PathBuf> = std::iter::once(&current)
+        .chain(&kept)
+        .filter_map(|version| version.install_dir.as_ref())
+        .collect();
+    for directory in before
+        .iter()
+        .filter_map(|version| version.install_dir.as_ref())
+    {
+        if !in_use.contains(&directory) {
+            std::fs::remove_dir_all(directory).ok();
         }
-        Some(existing) => existing.previous.clone(),
-        None => None,
-    };
+    }
+    let mut kept = kept.into_iter();
 
     Ok(ToolRecord {
         current,
-        previous,
+        previous: kept.next(),
+        older: kept.collect(),
         method: resolved.method,
         source: resolved.source.clone(),
         fingerprint: tool.fingerprint(),
@@ -925,13 +940,47 @@ pub fn uninstall(
     Ok(())
 }
 
-/// Swaps a tool back to its previous version: re-points its links at the
-/// previous install directory and swaps the records.
-pub fn rollback(paths: &Paths, name: &str, record: &ToolRecord) -> Result<ToolRecord> {
-    let previous = record
-        .previous
-        .clone()
-        .with_context(|| format!("{name} has no previous version to roll back to"))?;
+/// Whether two version strings name the same version, with or without the
+/// leading `v` a release tag often carries.
+fn same_version(left: &str, right: &str) -> bool {
+    left.strip_prefix('v').unwrap_or(left) == right.strip_prefix('v').unwrap_or(right)
+}
+
+/// Swaps a tool back to a version it kept: the newest one, or the one
+/// named `version`. Re-points its links at that version's install directory
+/// and puts the version it leaves among the kept ones.
+pub fn rollback(
+    paths: &Paths,
+    name: &str,
+    record: &ToolRecord,
+    version: Option<&str>,
+) -> Result<ToolRecord> {
+    let previous = match version {
+        None => record
+            .previous
+            .clone()
+            .with_context(|| format!("{name} has no previous version to roll back to"))?,
+        Some(version) => record
+            .kept()
+            .find(|kept| kept.version == version)
+            .or_else(|| {
+                record
+                    .kept()
+                    .find(|kept| same_version(&kept.version, version))
+            })
+            .cloned()
+            .with_context(|| {
+                let kept: Vec<&str> = record.kept().map(|kept| kept.version.as_str()).collect();
+                if kept.is_empty() {
+                    format!("{name} has no previous version to roll back to")
+                } else {
+                    format!(
+                        "{name} keeps no version {version}; it can go back to {}",
+                        kept.join(", ")
+                    )
+                }
+            })?,
+    };
     let tool_dir = paths.tools_dir.join(name);
     let (Some(previous_dir), Some(current_dir)) =
         (&previous.install_dir, &record.current.install_dir)
@@ -962,13 +1011,31 @@ pub fn rollback(paths: &Paths, name: &str, record: &ToolRecord) -> Result<ToolRe
             remove_owned_link(link, &tool_dir);
         }
     }
-    Ok(ToolRecord {
-        current: InstalledVersion { links, ..previous },
-        previous: Some(record.current.clone()),
+    // A version already rolled back from stays the one updates skip, so
+    // going back further doesn't bring it in again. Going back to it is
+    // the way to have it.
+    let skip_version = record
+        .skip_version
+        .clone()
+        .filter(|skipped| *skipped != previous.version)
+        .unwrap_or_else(|| record.current.version.clone());
+    let mut rolled = ToolRecord {
         installed_at: crate::util::unix_now(),
-        skip_version: Some(record.current.version.clone()),
+        skip_version: Some(skip_version),
         ..record.clone()
-    })
+    };
+    rolled.set_kept(
+        std::iter::once(&record.current)
+            .chain(
+                record
+                    .kept()
+                    .filter(|kept| kept.version != previous.version),
+            )
+            .cloned()
+            .collect(),
+    );
+    rolled.current = InstalledVersion { links, ..previous };
+    Ok(rolled)
 }
 
 #[cfg(test)]
@@ -1148,6 +1215,7 @@ mod tests {
             platform: &platform,
             repo_root: &repo_root,
             repo_roots: &[],
+            keep_versions: 1,
             log: &log,
         };
         let definition =
@@ -1205,13 +1273,117 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "2.0.0");
         assert_eq!(second.previous.as_ref().unwrap().version, "v1.0.0");
 
-        let rolled_back = rollback(&paths, "tool", &second).unwrap();
+        let rolled_back = rollback(&paths, "tool", &second, None).unwrap();
         assert_eq!(rolled_back.current.version, "v1.0.0");
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "1.0.0");
 
         uninstall(&paths, "tool", Some(&definition), &rolled_back, &repo_root).unwrap();
         assert!(!link.exists() && std::fs::symlink_metadata(&link).is_err());
         assert!(!paths.tools_dir.join("tool").exists());
+    }
+
+    #[test]
+    fn an_install_keeps_as_many_older_versions_as_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let (paths, remote) = context_parts(home.path());
+        let fixtures = tempfile::tempdir().unwrap();
+        let log = |_: String| {};
+        let repo_root = home.path().to_path_buf();
+        let platform = Platform::detect();
+        let definition =
+            tool("repo = \"o/tool\"\nbins = [\"tool\"]\nassets.any = \"tool-*.tar.gz\"");
+        let install_version =
+            |keep_versions: usize, version: &str, existing: Option<&ToolRecord>| {
+                let context = InstallContext {
+                    paths: &paths,
+                    remote: &remote,
+                    platform: &platform,
+                    repo_root: &repo_root,
+                    repo_roots: &[],
+                    keep_versions,
+                    log: &log,
+                };
+                let archive_path = archive::tests::make_tar_gz(
+                    fixtures.path(),
+                    &format!("tool-{version}.tar.gz"),
+                    &[(&format!("tool-{version}/tool"), version, 0o755)],
+                );
+                let resolved = Resolved {
+                    method: Method::Prebuilt,
+                    version: Some(format!("v{version}")),
+                    source: Some("o/tool".into()),
+                    asset: Some(Asset {
+                        name: format!("tool-{version}.tar.gz"),
+                        url: format!("file://{}", archive_path.display()),
+                    }),
+                    checksum: None,
+                    notes: vec![],
+                };
+                install(&context, "tool", &definition, &resolved, existing).unwrap()
+            };
+        let kept = |record: &ToolRecord| -> Vec<String> {
+            record.kept().map(|kept| kept.version.clone()).collect()
+        };
+        let directories = || -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(paths.tools_dir.join("tool"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let link = paths.bin_dir.join("tool");
+
+        let mut record = None;
+        for version in ["1.0.0", "2.0.0", "3.0.0"] {
+            record = Some(install_version(2, version, record.as_ref()));
+        }
+        let record = record.unwrap();
+        assert_eq!(kept(&record), ["v2.0.0", "v1.0.0"]);
+        assert_eq!(directories(), ["v1.0.0", "v2.0.0", "v3.0.0"]);
+
+        // One more pushes the oldest out, directory and all.
+        let fourth = install_version(2, "4.0.0", Some(&record));
+        assert_eq!(kept(&fourth), ["v3.0.0", "v2.0.0"]);
+        assert_eq!(directories(), ["v2.0.0", "v3.0.0", "v4.0.0"]);
+
+        // A version is named with or without its leading v.
+        let error = rollback(&paths, "tool", &fourth, Some("1.0.0")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "tool keeps no version 1.0.0; it can go back to v3.0.0, v2.0.0"
+        );
+        let back = rollback(&paths, "tool", &fourth, Some("2.0.0")).unwrap();
+        assert_eq!(back.current.version, "v2.0.0");
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "2.0.0");
+        assert_eq!(kept(&back), ["v4.0.0", "v3.0.0"]);
+        assert_eq!(back.skip_version.as_deref(), Some("v4.0.0"));
+        assert_eq!(directories(), ["v2.0.0", "v3.0.0", "v4.0.0"]);
+
+        // Further back, updates still skip the version left first, until
+        // a rollback goes to that very version.
+        let further = rollback(&paths, "tool", &back, Some("v3.0.0")).unwrap();
+        assert_eq!(kept(&further), ["v2.0.0", "v4.0.0"]);
+        assert_eq!(further.skip_version.as_deref(), Some("v4.0.0"));
+        let forward = rollback(&paths, "tool", &further, Some("4.0.0")).unwrap();
+        assert_eq!(forward.skip_version.as_deref(), Some("v3.0.0"));
+        rollback(&paths, "tool", &forward, Some("2.0.0")).unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "2.0.0");
+
+        // Installing a kept version again makes it the current one, once.
+        let again = install_version(2, "4.0.0", Some(&back));
+        assert_eq!(kept(&again), ["v2.0.0", "v3.0.0"]);
+
+        // Fewer to keep trims at the next install, and none keeps none.
+        let fifth = install_version(1, "5.0.0", Some(&again));
+        assert_eq!(kept(&fifth), ["v4.0.0"]);
+        assert_eq!(directories(), ["v4.0.0", "v5.0.0"]);
+        let sixth = install_version(0, "6.0.0", Some(&fifth));
+        assert!(sixth.previous.is_none() && sixth.older.is_empty());
+        assert_eq!(directories(), ["v6.0.0"]);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "6.0.0");
+        let error = rollback(&paths, "tool", &sixth, None).unwrap_err();
+        assert!(error.to_string().contains("no previous version"), "{error}");
     }
 
     #[test]

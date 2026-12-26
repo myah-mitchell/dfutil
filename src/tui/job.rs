@@ -182,7 +182,7 @@ pub fn run(request: JobRequest, context: &JobContext, log: Log) -> Result<JobOut
         JobRequest::Install(names) => Ok(JobOutput::Report(session.install(&names, log)?)),
         JobRequest::Uninstall(names) => Ok(JobOutput::Report(session.uninstall(&names, log)?)),
         JobRequest::Rollback(name) => {
-            let version = session.rollback(&name)?;
+            let version = session.rollback(&name, None)?;
             Ok(JobOutput::Message(format!("{name} is back on {version}")))
         }
         JobRequest::Deploy => Ok(JobOutput::Deployed(

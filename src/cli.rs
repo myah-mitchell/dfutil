@@ -79,8 +79,13 @@ pub enum Command {
         #[arg(required = true)]
         tools: Vec<String>,
     },
-    /// Switch a tool back to the version it had before its last install.
-    Rollback { tool: String },
+    /// Switch a tool back to the version it had before its last install,
+    /// or to another version it kept.
+    Rollback {
+        tool: String,
+        /// A kept version to go back to; the newest kept one when left out.
+        version: Option<String>,
+    },
     /// Sync repos, then install whatever changed (what the schedule runs).
     Update,
     /// Manage tool definitions.
@@ -491,8 +496,8 @@ pub fn run(cli: Cli) -> Result<i32> {
             let report = session.uninstall(&tools, &log)?;
             Ok(output.report(&report))
         }
-        Command::Rollback { tool } => {
-            let version = session.rollback(&tool)?;
+        Command::Rollback { tool, version } => {
+            let version = session.rollback(&tool, version.as_deref())?;
             output.done(
                 true,
                 &format!("{tool} is back on {version}"),
