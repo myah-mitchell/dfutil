@@ -355,6 +355,17 @@ pub fn build(
             match lookup {
                 Some(Ok(resolved)) => {
                     row.available = resolved.version.clone();
+                    // A script tool records the version it reports, `1.2.3`
+                    // where its release is tagged `v1.2.3`. That one reads as
+                    // the tag, so a version isn't shown two ways. A tag that
+                    // differs by more, such as a `+build` suffix, is another
+                    // release and stays as recorded.
+                    if let (Some(record), Some(tag)) = (record, &row.available)
+                        && record.method == Method::Script
+                        && tag.strip_prefix('v') == Some(record.current.version.as_str())
+                    {
+                        row.installed = Some(tag.clone());
+                    }
                     row.method = Some(resolved.method);
                     row.notes = resolved.notes.clone();
                     row.resolved = Some(resolved.clone());
@@ -979,6 +990,56 @@ mod tests {
             .find(|row| row.name == name)
             .unwrap()
             .action
+    }
+
+    #[test]
+    fn a_version_a_script_tool_reported_reads_as_the_tag_that_names_it() {
+        let (_home, workspace, selection) = setup(HostConfig {
+            presets: vec!["claude".into()],
+            ..HostConfig::default()
+        });
+        let reported = |name: &str, version: &str| ToolRecord {
+            method: Method::Script,
+            ..record(&workspace, name, version)
+        };
+        let mut state = ToolState::default();
+        state
+            .tools
+            .insert("ripgrep".into(), reported("ripgrep", "14.1.0"));
+        state
+            .tools
+            .insert("node".into(), reported("node", "22.0.0"));
+        state.tools.insert(
+            "ccstatusline".into(),
+            reported("ccstatusline", "1.30.2+k3s1"),
+        );
+        let lookups: BTreeMap<_, _> = [
+            ("ripgrep".to_string(), resolved("v14.1.0", Method::Script)),
+            ("node".to_string(), resolved("v22.1.0", Method::Script)),
+            (
+                "ccstatusline".to_string(),
+                resolved("v1.30.2+k3s2", Method::Script),
+            ),
+        ]
+        .into();
+        let plan = build(
+            &workspace,
+            &selection,
+            &state,
+            &lookups,
+            &Options::default(),
+        );
+        let installed = |name: &str| {
+            let row = plan.rows.iter().find(|row| row.name == name).unwrap();
+            row.installed.clone().unwrap()
+        };
+        assert_eq!(installed("ripgrep"), "v14.1.0");
+        assert_eq!(action(&plan, "ripgrep"), Action::Keep);
+        // Another version stays as the tool reported it.
+        assert_eq!(installed("node"), "22.0.0");
+        assert_eq!(action(&plan, "node"), Action::Upgrade);
+        // So does another build of the same version.
+        assert_eq!(installed("ccstatusline"), "1.30.2+k3s1");
     }
 
     #[test]

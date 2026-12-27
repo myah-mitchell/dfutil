@@ -34,7 +34,7 @@
 <path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 126V144M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="139"><tspan x="36 45 54 63 72 81" fill="#cdd6f4">neovim</tspan><tspan x="108 117 126 135" fill="#878ca4">tool</tspan><tspan x="414" fill="#a6e3a1">●</tspan><tspan x="432 441 450 459 468 477" fill="#cdd6f4">neovim</tspan><tspan x="621 630 639 648 657 666" fill="#878ca4">0.11.2</tspan></text>
+<text y="139"><tspan x="36 45 54 63 72 81" fill="#cdd6f4">neovim</tspan><tspan x="108 117 126 135" fill="#878ca4">tool</tspan><tspan x="414" fill="#a6e3a1">●</tspan><tspan x="432 441 450 459 468 477" fill="#cdd6f4">neovim</tspan><tspan x="621 630 639 648 657 666 675" fill="#878ca4">v0.11.2</tspan></text>
 <path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 144V162M13.5 153.5H18M18 153.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>

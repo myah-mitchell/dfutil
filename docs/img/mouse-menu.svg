@@ -26,7 +26,7 @@
 <path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="85"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#89b4fa">+</tspan><tspan x="90 99 108 117 126 135 144" fill="#cdd6f4">lazygit</tspan><tspan x="162" fill="#f5c2e7">▸</tspan><tspan x="306 324 333 342 351 360 369 378" fill="#89b4fa">→v0.52.0</tspan><tspan x="414 423 432 441 450 459 468 477 486" fill="#878ca4">Installed</tspan><tspan x="531 540 549 558 567 576 594 603 612 621 630 639 648 657" fill="#cdd6f4">1.23.0(script)</tspan></text>
+<text y="85"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#89b4fa">+</tspan><tspan x="90 99 108 117 126 135 144" fill="#cdd6f4">lazygit</tspan><tspan x="162" fill="#f5c2e7">▸</tspan><tspan x="306 324 333 342 351 360 369 378" fill="#89b4fa">→v0.52.0</tspan><tspan x="414 423 432 441 450 459 468 477 486" fill="#878ca4">Installed</tspan><tspan x="531 540 549 558 567 576 585 603 612 621 630 639 648 657 666" fill="#cdd6f4">v1.23.0(script)</tspan></text>
 <path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
@@ -37,7 +37,7 @@
 <path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 126V144M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="139"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99 108" fill="#cdd6f4">bat</tspan><tspan x="126" fill="#f5c2e7">▸</tspan><tspan x="333 342 351 360 369 378" fill="#a6e3a1">0.25.0</tspan><tspan x="414 423 432 441" fill="#878ca4">Plan</tspan><tspan x="531 540 549 558 576 585 594 612 621 639 648 657 666 675" fill="#cdd6f4">keep(uptodate)</tspan></text>
+<text y="139"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99 108" fill="#cdd6f4">bat</tspan><tspan x="126" fill="#f5c2e7">▸</tspan><tspan x="324 333 342 351 360 369 378" fill="#a6e3a1">v0.25.0</tspan><tspan x="414 423 432 441" fill="#878ca4">Plan</tspan><tspan x="531 540 549 558 576 585 594 612 621 639 648 657 666 675" fill="#cdd6f4">keep(uptodate)</tspan></text>
 <path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 144V162M13.5 153.5H18M18 153.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
@@ -45,15 +45,15 @@
 <path d="M4.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 162V180M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="175"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99" fill="#cdd6f4">fd</tspan><tspan x="117" fill="#f5c2e7">▸</tspan><tspan x="333 342 351 360 369 378" fill="#a6e3a1">10.2.0</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Category</tspan><tspan x="531 540 549 558 567" fill="#cdd6f4">shell</tspan></text>
+<text y="175"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99" fill="#cdd6f4">fd</tspan><tspan x="117" fill="#f5c2e7">▸</tspan><tspan x="324 333 342 351 360 369 378" fill="#a6e3a1">v10.2.0</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Category</tspan><tspan x="531 540 549 558 567" fill="#cdd6f4">shell</tspan></text>
 <path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 180V198M13.5 189.5H18M18 189.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="193"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99 108 117 126 135" fill="#cdd6f4">neovim</tspan><tspan x="153" fill="#f5c2e7">▸</tspan><tspan x="333 342 351 360 369 378" fill="#a6e3a1">0.11.2</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Packages</tspan><tspan x="531 540 549 558 567 576 585 594" fill="#cdd6f4">starship</tspan></text>
+<text y="193"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#a6e3a1">●</tspan><tspan x="90 99 108 117 126 135" fill="#cdd6f4">neovim</tspan><tspan x="153" fill="#f5c2e7">▸</tspan><tspan x="324 333 342 351 360 369 378" fill="#a6e3a1">v0.11.2</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Packages</tspan><tspan x="531 540 549 558 567 576 585 594" fill="#cdd6f4">starship</tspan></text>
 <path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 198V216M13.5 207.5H18M18 207.5H27" fill="none" stroke="#9ea4bf" stroke-width="1"/>
 <path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="211"><tspan x="36 54" fill="#9ea4bf" font-weight="bold">[]</tspan><tspan x="72" fill="#a6e3a1" font-weight="bold">●</tspan><tspan x="90 99 108 117 126 135 144 153" fill="#cdd6f4" font-weight="bold">starship</tspan><tspan x="171" fill="#f5c2e7" font-weight="bold">▸</tspan><tspan x="333 342 351 360 369 378" fill="#a6e3a1" font-weight="bold">1.23.0</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Checksum</tspan><tspan x="531 540 549 567 576 585 594 603 612 621 630" fill="#cdd6f4">notverified</tspan></text>
+<text y="211"><tspan x="36 54" fill="#9ea4bf" font-weight="bold">[]</tspan><tspan x="72" fill="#a6e3a1" font-weight="bold">●</tspan><tspan x="90 99 108 117 126 135 144 153" fill="#cdd6f4" font-weight="bold">starship</tspan><tspan x="171" fill="#f5c2e7" font-weight="bold">▸</tspan><tspan x="324 333 342 351 360 369 378" fill="#a6e3a1" font-weight="bold">v1.23.0</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Checksum</tspan><tspan x="531 540 549 567 576 585 594 603 612 621 630" fill="#cdd6f4">notverified</tspan></text>
 <path d="M4.5 216V234M112.5 234V230Q112.5 225.5 117 225.5H117M207 225.5H216M216 225.5H225M225 225.5H234M234 225.5H243M243 225.5H252M252 225.5H261M261 225.5H270M270 225.5H279M279 225.5H288M288 225.5H297M297 225.5H306M306 225.5H315M315 225.5H324M324 225.5H333M337.5 234V230Q337.5 225.5 333 225.5H333M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 216V225.5M13.5 225.5H18M18 225.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
