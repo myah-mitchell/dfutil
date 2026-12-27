@@ -62,6 +62,10 @@ impl Stage {
     fn on(demo: Demo, columns: u16, rows: u16) -> Self {
         let home = demo.home().display().to_string();
         let mut fixture = Fixture::over(demo.into_home());
+        // The app takes its editor from `$VISUAL` or `$EDITOR`, and a
+        // file's detail reads another way with neither set. The pictures
+        // are of a machine that has one, whatever machine draws them.
+        fixture.app.editor = Some("nvim".into());
         fixture.width = columns;
         fixture.height = rows;
         fixture.settle();
