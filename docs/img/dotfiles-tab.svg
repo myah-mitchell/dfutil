@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="564" viewBox="0 0 928 564" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The Dotfiles tab: waiting changes, then every package as a tree of its files, with the selected file previewed</title>
+<rect width="928" height="564" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="405" y="0" width="126" height="18" fill="#f5c2e7"/>
+<rect x="414" y="198" width="72" height="18" fill="#f5c2e7"/>
+<rect x="495" y="198" width="90" height="18" fill="#585b70"/>
+<rect x="9" y="234" width="378" height="18" fill="#585b70"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="108 117 135 144" fill="#cdd6f4">Todo</tspan><tspan x="162" fill="#f9e2af">3</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="270" fill="#f9e2af">2</tspan><tspan x="306" fill="#878ca4">3</tspan><tspan x="324 333 342 351 360 369 378" fill="#cdd6f4">Presets</tspan><tspan x="414 432 441 450 459 468 477 486 495 513" fill="#45475a" font-weight="bold">4Dotfiles3</tspan><tspan x="549" fill="#878ca4">5</tspan><tspan x="567 576 585 594 603 612 621 630" fill="#cdd6f4">Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M495 27.5H504M504 27.5H513M513 27.5H522M522 27.5H531M531 27.5H540M540 27.5H549M549 27.5H558M558 27.5H567M567 27.5H576M576 27.5H585M585 27.5H594M594 27.5H603M603 27.5H612M612 27.5H621M621 27.5H630M630 27.5H639M639 27.5H648M648 27.5H657M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54 63 72 81" fill="#f5c2e7" font-weight="bold">Dotfiles</tspan><tspan x="99 117 126 144 153 162 171 180 189" fill="#89b4fa">2todeploy</tspan><tspan x="216 234 243 252 261 270 279" fill="#f9e2af">1edited</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#585b70" font-weight="bold">~/.zshrc</tspan></text>
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 27 36 45 54 63 72 414 423 432 441 450 459 468" fill="#878ca4">/filterPackage</tspan><tspan x="531 540 549" fill="#cdd6f4">zsh</tspan></text>
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#f9e2af">✎</tspan><tspan x="27 36 45 54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216" fill="#cdd6f4">~/.config/starship.to…</tspan><tspan x="243 252 261 270 279 288 306 315 333 342 351 360 369" fill="#f9e2af">editedinplace</tspan><tspan x="414 423 432 441 450 459" fill="#878ca4">Source</tspan><tspan x="531 540 549 558 567 576 585 594 603 612 621 630 639 648 657 666 675 684 693 702 711 720 729 738 747 756 765 774 783 792 801" fill="#cdd6f4">/home/demo/.dotfiles/zsh/.zshrc</tspan></text>
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="9" fill="#89b4fa">↻</tspan><tspan x="27 36 45 54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216 225 234 243 252 261" fill="#cdd6f4">~/.config/zsh/functions.zsh</tspan><tspan x="288 297 306 315 333 342 351 360" fill="#89b4fa">willlink</tspan><tspan x="414 423 432 441 450 459" fill="#878ca4">Target</tspan><tspan x="531 540 549 558 567 576 585 594 603 612 621 630 639 648 657 666 675" fill="#cdd6f4">/home/demo/.zshrc</tspan></text>
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="9" fill="#89b4fa">↻</tspan><tspan x="27 36 45 54 63 72 81 90 99 108 117 126" fill="#cdd6f4">~/.gitconfig</tspan><tspan x="153 162 171 180 198 207 216 225 234 243 252 261 270" fill="#89b4fa">willre-render</tspan></text>
+<path d="M4.5 108V126M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#a6e3a1">●</tspan><tspan x="27 45 54 63 72 81 90 99 117 126 135 144 153 162 171 180 198 207 216 234 243 252 261 270 279 288" fill="#cdd6f4">4file(s)deployedandcurrent</tspan><tspan x="414 432 441 459 468 477 486 495 513 522 531 540 549 567 576 585 603 612 621 630 639 648 666 675 693 702 711 720 738 747 756 765 774 783 792 810 819 828 846 855 864 873" fill="#878ca4">eorEnteropensthesourceinyoureditor.Thelink</tspan></text>
+<path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="9" fill="#878ca4">▸</tspan><tspan x="27 36 45" fill="#cdd6f4" font-weight="bold">git</tspan><tspan x="72 90 99 108 117 126 135 144 414 423 441 450 459 468 486 495 504 513 531 540 549 558 567 576 585 594 603 621 630 639 648 657 666 684 693 711 720 729 747 756 774 792 801 810 819 828 846 855 864 873" fill="#878ca4">1file(s)inyourhomedirectorypointsatit,soasavededit</tspan></text>
+<path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="9" fill="#878ca4">▸</tspan><tspan x="27 36 45 54" fill="#cdd6f4" font-weight="bold">nvim</tspan><tspan x="81 99 108 117 126 135 144 153 414 423 441 450 459 468 486 495 513 522 531 540 549 567 585 594 603 612 621 630 639 648 666 675 684 693 702 720 738 747 756 765 774 783 801 810 819 837 846" fill="#878ca4">2file(s)isliveatonce;atemplateneedsadeploy(d)to</tspan></text>
+<path d="M4.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="9" fill="#878ca4">▸</tspan><tspan x="27 36 45 54 63 72 81 90" fill="#cdd6f4" font-weight="bold">starship</tspan><tspan x="117 135 144 153 162 171 180 189 414 423 432 441 450 459 477 486 495 504 513 522" fill="#878ca4">1file(s)renderagain.</tspan></text>
+<path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="193"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45" fill="#cdd6f4" font-weight="bold">zsh</tspan><tspan x="72 90 99 108 117 126 135 144" fill="#878ca4">3file(s)</tspan></text>
+<path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 198V216M13.5 207.5H18M18 207.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="36 45 54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216 225 234" fill="#cdd6f4">.config/zsh/aliases.zsh</tspan><tspan x="423 441 450 459 468" fill="#45475a" font-weight="bold">eEdit</tspan><tspan x="504" fill="#f5c2e7" font-weight="bold">d</tspan><tspan x="522 531 540 549 558 567" fill="#cdd6f4">Deploy</tspan></text>
+<path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 216V234M13.5 225.5H18M18 225.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 216V221Q400.5 225.5 405 225.5H405M405 225.5H414M414 225.5H423M423 225.5H432M432 225.5H441M441 225.5H450M450 225.5H459M459 225.5H468M468 225.5H477M477 225.5H486M486 225.5H495M495 225.5H504M504 225.5H513M513 225.5H522M522 225.5H531M531 225.5H540M540 225.5H549M549 225.5H558M558 225.5H567M567 225.5H576M576 225.5H585M585 225.5H594M594 225.5H603M603 225.5H612M612 225.5H621M621 225.5H630M630 225.5H639M639 225.5H648M648 225.5H657M657 225.5H666M666 225.5H675M675 225.5H684M684 225.5H693M693 225.5H702M702 225.5H711M711 225.5H720M720 225.5H729M729 225.5H738M738 225.5H747M747 225.5H756M756 225.5H765M765 225.5H774M774 225.5H783M783 225.5H792M792 225.5H801M801 225.5H810M810 225.5H819M819 225.5H828M828 225.5H837M837 225.5H846M846 225.5H855M855 225.5H864M864 225.5H873M873 225.5H882M882 225.5H891M895.5 216V221Q895.5 225.5 891 225.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="229"><tspan x="36 45 54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216 225 234 243 252" fill="#cdd6f4">.config/zsh/functions.zsh</tspan></text>
+<path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 234V243.5M13.5 243.5H18M18 243.5H27" fill="none" stroke="#9ea4bf" stroke-width="1"/>
+<path d="M400.5 252V248Q400.5 243.5 405 243.5H405M720 243.5H729M729 243.5H738M738 243.5H747M747 243.5H756M756 243.5H765M765 243.5H774M774 243.5H783M783 243.5H792M792 243.5H801M801 243.5H810M810 243.5H819M819 243.5H828M828 243.5H837M837 243.5H846M846 243.5H855M855 243.5H864M864 243.5H873M873 243.5H882M882 243.5H891M895.5 252V248Q895.5 243.5 891 243.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="247"><tspan x="36 45 54 63 72 81" fill="#cdd6f4" font-weight="bold">.zshrc</tspan><tspan x="414 423 432 441 450 459 468" fill="#585b70" font-weight="bold">Preview</tspan><tspan x="486 495 504 513 522 531 549 558 567 576 585 603 612 621 630 639 657 666 675 684 693 702" fill="#404255">BourneAgainShell(bash)</tspan></text>
+<path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 252V270M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="9" fill="#f5c2e7">◆</tspan><tspan x="27 36 45 54 63 72 81" fill="#cdd6f4">palette</tspan><tspan x="108 117 126 135 144" fill="#f5c2e7">mocha</tspan><tspan x="171 180 198 423" fill="#878ca4">of21</tspan><tspan x="441 459 468 477 486 495 504 513 531 540 549 558 576 585 594 612 621 630 639 648 657 666 675 684 693 702 720 729 738 747 756 765 774" fill="#a6e3a1">#Startupfileforinteractiveshells.</tspan></text>
+<path d="M4.5 270V288M391.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 270V288M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="283"><tspan x="9" fill="#f5c2e7">◆</tspan><tspan x="27 36 45 54" fill="#cdd6f4">font</tspan><tspan x="81 90 99 108 117 126" fill="#f5c2e7">(none)</tspan><tspan x="423" fill="#878ca4">2</tspan><tspan x="441 450 459 468 477 486" fill="#f5c2e7">export</tspan><tspan x="504 513 522 531 540 549" fill="#cdd6f4">EDITOR</tspan><tspan x="558" fill="#f5c2e7">=</tspan><tspan x="567 576 585 594" fill="#a6e3a1">nvim</tspan></text>
+<path d="M4.5 288V306M391.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 288V306M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="301"><tspan x="423" fill="#878ca4">3</tspan><tspan x="441 450 459 468 477 486" fill="#f5c2e7">export</tspan><tspan x="504 513 522 531" fill="#cdd6f4">PATH</tspan><tspan x="540" fill="#f5c2e7">=</tspan><tspan x="549 558 567 576 585 594 603 612 621 630 639 648 657 666 675 684 693 702 711 720 729 738 747 756" fill="#a6e3a1">"$HOME/.local/bin:$PATH"</tspan></text>
+<path d="M4.5 306V324M391.5 306V324" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 306V324M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="319"><tspan x="423" fill="#878ca4">4</tspan></text>
+<path d="M4.5 324V342M391.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 324V342M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="337"><tspan x="423" fill="#878ca4">5</tspan><tspan x="441 450 459 468 477 486 495 504" fill="#cdd6f4">HISTSIZE</tspan><tspan x="513" fill="#f5c2e7">=</tspan><tspan x="522 531 540 549 558" fill="#a6e3a1">50000</tspan></text>
+<path d="M4.5 342V360M391.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 342V360M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="355"><tspan x="423" fill="#878ca4">6</tspan><tspan x="441 450 459 468 477 486 495 504" fill="#cdd6f4">SAVEHIST</tspan><tspan x="513" fill="#f5c2e7">=</tspan><tspan x="522 531 540 549 558" fill="#a6e3a1">50000</tspan></text>
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="423" fill="#878ca4">7</tspan><tspan x="441 450 459 468 477 486 504 513 522 531 540 549 558 567 576 585 594 603 612 630 639 648 657 666 675 684 693 702 711 720 729 738 747 756 765" fill="#cdd6f4">setoptshare_historyhist_ignore_dups</tspan></text>
+<path d="M4.5 378V396M391.5 378V396" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 378V396M895.5 378V396" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="391"><tspan x="423" fill="#878ca4">8</tspan></text>
+<path d="M4.5 396V414M391.5 396V414" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 396V414M895.5 396V414" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="409"><tspan x="423" fill="#878ca4">9</tspan><tspan x="441 450 459 468 477 486" fill="#94e2d5">source</tspan><tspan x="504 513 522 531 540 549 558 567 576 585 594 603 612 621 630 639 648 657 666 675 684 693 702 711 720 729 738 747 756 765 774" fill="#a6e3a1">"$HOME/.config/zsh/aliases.zsh"</tspan></text>
+<path d="M4.5 414V432M391.5 414V432" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 414V432M895.5 414V432" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="427"><tspan x="414 423" fill="#878ca4">10</tspan><tspan x="441 450 459 468 477 486" fill="#94e2d5">source</tspan><tspan x="504 513 522 531 540 549 558 567 576 585 594 603 612 621 630 639 648 657 666 675 684 693 702 711 720 729 738 747 756 765 774 783 792 801 810 819 828 837 846 855 864" fill="#a6e3a1">"$HOME/.local/share/dfutil/init/init.zsh"</tspan></text>
+<path d="M4.5 432V450M391.5 432V450" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 432V450M895.5 432V450" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 450V468M391.5 450V468" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 450V468M895.5 450V468" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 468V486M391.5 468V486" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 468V486M895.5 468V486" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 486V491Q4.5 495.5 9 495.5H9M9 495.5H18M18 495.5H27M27 495.5H36M36 495.5H45M45 495.5H54M54 495.5H63M63 495.5H72M72 495.5H81M81 495.5H90M90 495.5H99M99 495.5H108M108 495.5H117M117 495.5H126M126 495.5H135M135 495.5H144M144 495.5H153M153 495.5H162M162 495.5H171M171 495.5H180M180 495.5H189M189 495.5H198M198 495.5H207M207 495.5H216M216 495.5H225M225 495.5H234M234 495.5H243M243 495.5H252M252 495.5H261M261 495.5H270M270 495.5H279M279 495.5H288M288 495.5H297M297 495.5H306M306 495.5H315M315 495.5H324M324 495.5H333M333 495.5H342M342 495.5H351M351 495.5H360M360 495.5H369M369 495.5H378M378 495.5H387M391.5 486V491Q391.5 495.5 387 495.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 486V491Q400.5 495.5 405 495.5H405M405 495.5H414M414 495.5H423M423 495.5H432M432 495.5H441M441 495.5H450M450 495.5H459M459 495.5H468M468 495.5H477M477 495.5H486M486 495.5H495M495 495.5H504M504 495.5H513M513 495.5H522M522 495.5H531M531 495.5H540M540 495.5H549M549 495.5H558M558 495.5H567M567 495.5H576M576 495.5H585M585 495.5H594M594 495.5H603M603 495.5H612M612 495.5H621M621 495.5H630M630 495.5H639M639 495.5H648M648 495.5H657M657 495.5H666M666 495.5H675M675 495.5H684M684 495.5H693M693 495.5H702M702 495.5H711M711 495.5H720M720 495.5H729M729 495.5H738M738 495.5H747M747 495.5H756M756 495.5H765M765 495.5H774M774 495.5H783M783 495.5H792M792 495.5H801M801 495.5H810M810 495.5H819M819 495.5H828M828 495.5H837M837 495.5H846M846 495.5H855M855 495.5H864M864 495.5H873M873 495.5H882M882 495.5H891M895.5 486V491Q895.5 495.5 891 495.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="517"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+<text y="535"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144" fill="#f5c2e7" font-weight="bold">d</tspan><tspan x="162 171 180 189 198 207" fill="#878ca4">deploy</tspan><tspan x="234" fill="#f5c2e7" font-weight="bold">c</tspan><tspan x="252 261 270 279 288 297 306 324 333 342 351 360" fill="#878ca4">captureedits</tspan><tspan x="387" fill="#f5c2e7" font-weight="bold">e</tspan><tspan x="405 414 423 432" fill="#878ca4">edit</tspan><tspan x="459" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="477 486 495 513 522 531 540" fill="#878ca4">newfile</tspan><tspan x="567" fill="#f5c2e7" font-weight="bold">/</tspan><tspan x="585 594 603 612 621 630" fill="#878ca4">filter</tspan><tspan x="657" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="675 684 693 711 720 729 738 747 756 765" fill="#878ca4">allactions</tspan></text>
+</g>
+</g>
+</svg>

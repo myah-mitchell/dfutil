@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="604" height="114" viewBox="0 0 604 114" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The output of dfutil var list: each template variable, with the secret one's value hidden</title>
+<rect width="604" height="114" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="0" fill="#a6e3a1" font-weight="bold">$</tspan><tspan x="18 27 36 45 54 63 81 90 99 117 126 135 144" fill="#cdd6f4" font-weight="bold">dfutilvarlist</tspan></text>
+<text y="31"><tspan x="0 9 18 27 36 45 54 63 72 225 234 243 252 261 270 279 288" fill="#cdd6f4">api_token(secret)</tspan></text>
+<text y="49"><tspan x="0 9 18 27 36 45 225 234 243 252" fill="#cdd6f4">editornvim</tspan></text>
+<text y="67"><tspan x="0 9 18 27 36 45 54 63 72 225 234 243 252 261 270 279 288 297 306 315 324 333 342 351 360" fill="#cdd6f4">git_emaildemo@example.com</tspan></text>
+<text y="85"><tspan x="0 9 18 27 36 45 54 63 225 234 243 252 270 279 288 297" fill="#cdd6f4">git_nameDemoUser</tspan></text>
+</g>
+</g>
+</svg>

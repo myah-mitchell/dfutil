@@ -7,6 +7,8 @@
 //! thread, and `run` below is the thin event loop gluing them together.
 
 mod app;
+#[cfg(test)]
+pub(crate) mod images;
 mod input;
 mod job;
 mod mouse;

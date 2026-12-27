@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="384" viewBox="0 0 928 384" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The Presets tab: each preset with a mark for whether this host uses it, opened to the tools it holds</title>
+<rect width="928" height="384" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="297" y="0" width="99" height="18" fill="#f5c2e7"/>
+<rect x="450" y="18" width="81" height="18" fill="#a6e3a1"/>
+<rect x="9" y="90" width="378" height="18" fill="#585b70"/>
+<rect x="414" y="288" width="144" height="18" fill="#f5c2e7"/>
+<rect x="567" y="288" width="288" height="18" fill="#585b70"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="108 117 135 144" fill="#cdd6f4">Todo</tspan><tspan x="162" fill="#f9e2af">3</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="270" fill="#f9e2af">2</tspan><tspan x="306 324 333 342 351 360 369 378" fill="#45475a" font-weight="bold">3Presets</tspan><tspan x="414" fill="#878ca4">4</tspan><tspan x="432 441 450 459 468 477 486 495" fill="#cdd6f4">Dotfiles</tspan><tspan x="513" fill="#f9e2af">3</tspan><tspan x="549" fill="#878ca4">5</tspan><tspan x="567 576 585 594 603 612 621 630" fill="#cdd6f4">Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M180 27.5H189M189 27.5H198M198 27.5H207M207 27.5H216M216 27.5H225M225 27.5H234M234 27.5H243M243 27.5H252M252 27.5H261M261 27.5H270M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M540 27.5H549M549 27.5H558M558 27.5H567M567 27.5H576M576 27.5H585M585 27.5H594M594 27.5H603M603 27.5H612M612 27.5H621M621 27.5H630M630 27.5H639M639 27.5H648M648 27.5H657M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54 63 72" fill="#f5c2e7" font-weight="bold">Presets</tspan><tspan x="90 108 117 135 153 162" fill="#9f809d">1of3on</tspan><tspan x="414 423 432" fill="#585b70" font-weight="bold">dev</tspan><tspan x="459 468 486 495 504 513" fill="#45475a" font-weight="bold">onhere</tspan></text>
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 27 36 45 54 63 72" fill="#878ca4">/filter</tspan><tspan x="414 423 432 441 450 459 477 486 495 513 522 531 549 558 567 576 585" fill="#cdd6f4">Editorandgittools</tspan></text>
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 36 45" fill="#94e2d5">[+]</tspan><tspan x="63 72 81 90" fill="#cdd6f4">base</tspan><tspan x="117 135 144 153 162 171 180 189 198 216 234 243 252 261 270 279 288 297 306 315" fill="#878ca4">5tool(s),1package(s)</tspan></text>
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 45" fill="#878ca4">[]</tspan><tspan x="63 72 81 90" fill="#cdd6f4">data</tspan><tspan x="117 135 144 153 162 171 180 189 414 423 432 441 450 459 468" fill="#878ca4">1tool(s)Extends</tspan><tspan x="531 540 549 558" fill="#cdd6f4">base</tspan></text>
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="9" fill="#f5c2e7" font-weight="bold">▾</tspan><tspan x="27 36 45" fill="#a6e3a1" font-weight="bold">[x]</tspan><tspan x="63 72 81" fill="#cdd6f4" font-weight="bold">dev</tspan><tspan x="108 126 135 144 153 162 171 180 189 207 216 225 234 243 252 261 279 288 297 306" fill="#9ea4bf" font-weight="bold">3tool(s),extendsbase</tspan></text>
+<path d="M4.5 108V126M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 108V126M13.5 117.5H18M18 117.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="36 45 54 63" fill="#cdd6f4">base</tspan><tspan x="90 99 108 117 126 135 144 162 171 180 189 207 216 225 234 243 252" fill="#878ca4">extendsthispreset</tspan><tspan x="414 423 432 441 450 468 477 486" fill="#f5c2e7" font-weight="bold">Tools(3)</tspan></text>
+<path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 126V144M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="36 45 54 63 72 81" fill="#cdd6f4">neovim</tspan><tspan x="108 117 126 135" fill="#878ca4">tool</tspan><tspan x="414" fill="#a6e3a1">●</tspan><tspan x="432 441 450 459 468 477" fill="#cdd6f4">neovim</tspan><tspan x="621 630 639 648 657 666" fill="#878ca4">0.11.2</tspan></text>
+<path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 144V162M13.5 153.5H18M18 153.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="36 45 54 63 72" fill="#cdd6f4">delta</tspan><tspan x="99 108 117 126" fill="#878ca4">tool</tspan><tspan x="414" fill="#a6e3a1">●</tspan><tspan x="432 441 450 459 468" fill="#cdd6f4">delta</tspan><tspan x="621 630 639 648 657 666" fill="#878ca4">0.18.2</tspan></text>
+<path d="M4.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 162V171.5M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="36 45 54 63 72 81 90" fill="#cdd6f4">lazygit</tspan><tspan x="117 126 135 144" fill="#878ca4">tool</tspan><tspan x="414" fill="#89b4fa">+</tspan><tspan x="432 441 450 459 468 477 486" fill="#cdd6f4">lazygit</tspan><tspan x="621 639 648 657 666 675 684 693" fill="#878ca4">→v0.52.0</tspan></text>
+<path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 234V252M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 252V270M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 270V288M391.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 270V288M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 288V306M391.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 288V306M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="301"><tspan x="423 432 441 450 459 477 486 495 504 522 531 540" fill="#45475a" font-weight="bold">spaceTurnoff</tspan><tspan x="576" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="594 603 612 630 639 648 657 666 675 693 702 711 720 738 747 756 765 774 783 801 810 819 828 837" fill="#cdd6f4">Newpresetfrommarkedtools</tspan></text>
+<path d="M4.5 306V311Q4.5 315.5 9 315.5H9M9 315.5H18M18 315.5H27M27 315.5H36M36 315.5H45M45 315.5H54M54 315.5H63M63 315.5H72M72 315.5H81M81 315.5H90M90 315.5H99M99 315.5H108M108 315.5H117M117 315.5H126M126 315.5H135M135 315.5H144M144 315.5H153M153 315.5H162M162 315.5H171M171 315.5H180M180 315.5H189M189 315.5H198M198 315.5H207M207 315.5H216M216 315.5H225M225 315.5H234M234 315.5H243M243 315.5H252M252 315.5H261M261 315.5H270M270 315.5H279M279 315.5H288M288 315.5H297M297 315.5H306M306 315.5H315M315 315.5H324M324 315.5H333M333 315.5H342M342 315.5H351M351 315.5H360M360 315.5H369M369 315.5H378M378 315.5H387M391.5 306V311Q391.5 315.5 387 315.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 306V311Q400.5 315.5 405 315.5H405M405 315.5H414M414 315.5H423M423 315.5H432M432 315.5H441M441 315.5H450M450 315.5H459M459 315.5H468M468 315.5H477M477 315.5H486M486 315.5H495M495 315.5H504M504 315.5H513M513 315.5H522M522 315.5H531M531 315.5H540M540 315.5H549M549 315.5H558M558 315.5H567M567 315.5H576M576 315.5H585M585 315.5H594M594 315.5H603M603 315.5H612M612 315.5H621M621 315.5H630M630 315.5H639M639 315.5H648M648 315.5H657M657 315.5H666M666 315.5H675M675 315.5H684M684 315.5H693M693 315.5H702M702 315.5H711M711 315.5H720M720 315.5H729M729 315.5H738M738 315.5H747M747 315.5H756M756 315.5H765M765 315.5H774M774 315.5H783M783 315.5H792M792 315.5H801M801 315.5H810M810 315.5H819M819 315.5H828M828 315.5H837M837 315.5H846M846 315.5H855M855 315.5H864M864 315.5H873M873 315.5H882M882 315.5H891M895.5 306V311Q895.5 315.5 891 315.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="337"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+<text y="355"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144 153 162 171 180" fill="#f5c2e7" font-weight="bold">space</tspan><tspan x="198 207 216 225 243 252 261 270 279 288" fill="#878ca4">turnon/off</tspan><tspan x="315" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="333 342 351 369 378 387 396 414 423 432 441 450 459" fill="#878ca4">newfrommarked</tspan><tspan x="486" fill="#f5c2e7" font-weight="bold">/</tspan><tspan x="504 513 522 531 540 549" fill="#878ca4">filter</tspan><tspan x="576" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="594 603 612 630 639 648 657 666 675 684" fill="#878ca4">allactions</tspan><tspan x="711" fill="#f5c2e7" font-weight="bold">a</tspan><tspan x="729 738 747 756 765 783 792 801 819 828 837" fill="#878ca4">applyall(2)</tspan></text>
+</g>
+</g>
+</svg>

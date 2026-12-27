@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="874" height="114" viewBox="0 0 874 114" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The output of dfutil config validate on a config with a mistake: the problem and a note, each naming its file and key</title>
+<rect width="874" height="114" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="0" fill="#a6e3a1" font-weight="bold">$</tspan><tspan x="18 27 36 45 54 63 81 90 99 108 117 126 144 153 162 171 180 189 198 207" fill="#cdd6f4" font-weight="bold">dfutilconfigvalidate</tspan></text>
+<text y="31"><tspan x="0 9 18 27 36 45 54 72 81 90 99 108 117 126 135 153 162 171 180 189 198 207 216 225 234 243 252 261 270 279 288 297 306 315 324 333 342 351 360 369 378 387 396 405 414 423 432 441 459 468 477 486 495 504 513 522 531 540 549 558 567 576 585 594 603 612 630 639 648 657 666 675 684 702 711 720 729 747 756 765 774 783 792 801 810 819 828" fill="#cdd6f4">dfutil:problem:/home/demo/.dotfiles/dfutil.toml:presets.dev.tools:unknowntool`lazygitt`</tspan></text>
+<text y="49"><tspan x="0 9 18 27 36 45 54 63 72 81 90 99 108 126 135 153 162 171 189 198 207 216 225 234 252 270 279 288 297 306 315 324" fill="#cdd6f4">configurationisnotvalid:1problem</tspan></text>
+<text y="67"><tspan x="0 9 18 27 36 54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216 225 234 243 252 261 270 279 288 297 306 315 324 333 342 360 369 378 387 396 405 414 423 432 441 450 459 468 477 486 495 504 522 531 540 558 576 585 594 612 621 630 639 657 666 675 684 693 702 720 729 738 747 756 765 783 792 810 819 828 837" fill="#cdd6f4">note:/home/demo/.dotfiles/dfutil.toml:settings.pallete:notakeythisdfutilknows,soit's</tspan></text>
+<text y="85"><tspan x="0 9 18 27 36 45 54" fill="#cdd6f4">ignored</tspan></text>
+</g>
+</g>
+</svg>

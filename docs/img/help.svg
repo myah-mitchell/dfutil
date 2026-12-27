@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="672" viewBox="0 0 928 672" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The list of keys and mouse actions that ? opens</title>
+<rect width="928" height="672" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="63" y="36" width="45" height="18" fill="#f5c2e7"/>
+<rect x="9" y="54" width="99" height="18" fill="#585b70"/>
+<rect x="126" y="612" width="99" height="18" fill="#f5c2e7"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<path d="M112.5 18V14Q112.5 9.5 117 9.5H117M261 9.5H270M270 9.5H279M279 9.5H288M288 9.5H297M297 9.5H306M306 9.5H315M315 9.5H324M324 9.5H333M333 9.5H342M342 9.5H351M351 9.5H360M360 9.5H369M369 9.5H378M378 9.5H387M387 9.5H396M396 9.5H405M405 9.5H414M414 9.5H423M423 9.5H432M432 9.5H441M441 9.5H450M450 9.5H459M459 9.5H468M468 9.5H477M477 9.5H486M486 9.5H495M495 9.5H504M504 9.5H513M513 9.5H522M522 9.5H531M531 9.5H540M540 9.5H549M549 9.5H558M558 9.5H567M567 9.5H576M576 9.5H585M585 9.5H594M594 9.5H603M603 9.5H612M612 9.5H621M621 9.5H630M630 9.5H639M639 9.5H648M648 9.5H657M657 9.5H666M666 9.5H675M675 9.5H684M684 9.5H693M693 9.5H702M702 9.5H711M711 9.5H720M720 9.5H729M729 9.5H738M738 9.5H747M747 9.5H756M756 9.5H765M765 9.5H774M774 9.5H783M787.5 18V14Q787.5 9.5 783 9.5H783" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="126 135 144 153 171 180 189 207 216 225 234 243" fill="#f5c2e7" font-weight="bold">Keysandmouse</tspan><tspan x="792" fill="#f5c2e7">a</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M112.5 18V36M787.5 18V36" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54" fill="#f5c2e7" font-weight="bold">Tools</tspan><tspan x="72 90 99" fill="#9f809d">9to</tspan><tspan x="126 135 144 153" fill="#f5c2e7" font-weight="bold">Tabs</tspan></text>
+<path d="M4.5 36V54M112.5 36V54M787.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 18 27 36 45" fill="#878ca4">group</tspan><tspan x="72 81 90 99" fill="#45475a" font-weight="bold">stat</tspan><tspan x="144 153 162 171 189 198 207 216 234 243 252 261 270 279 288 297 306" fill="#cdd6f4" font-weight="bold">1-5,Tab,Shift-Tab</tspan><tspan x="342 351 360 369 387 405 414 423 441 450 459 477 486 495 504 513 531 540 549" fill="#cdd6f4">showatab(orclickit)</tspan></text>
+<path d="M4.5 54V72M112.5 54V72M787.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#f5c2e7" font-weight="bold">▾</tspan><tspan x="27 36 45 54 63 81 90 99 144 153 171 180" fill="#cdd6f4" font-weight="bold">NeedsattTodo</tspan><tspan x="342 351 360 369 387 396 414 423 432 441 450 459 468 477 495 504 513 522 531 540 549 558 576 585 594 603 612 621 630 639 657 666 675 684 693 702 720 729 738 747 756 765" fill="#cdd6f4">whatiswaiting:changes,deploys,edits,commit</tspan></text>
+<path d="M4.5 72V90M112.5 72V90M787.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#89b4fa">+</tspan><tspan x="90 99" fill="#cdd6f4">la</tspan><tspan x="144 153 162 171 180" fill="#cdd6f4" font-weight="bold">Tools</tspan><tspan x="342 351 360 369 387 396 405 414 432 441 450 459 477 486 495 513 522 531 540 549 558 576 585 594 603 612 630 639 648 666 675 684 693 702 711 720 729" fill="#cdd6f4">eachtoolwithitsconfigfilesandbinaries</tspan></text>
+<path d="M4.5 90V108M112.5 90V108M787.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#f9e2af">↑</tspan><tspan x="90 99" fill="#cdd6f4">ri</tspan><tspan x="144 153 162 171 180 189 198 207 225 234 243 252 261 270 279 288" fill="#cdd6f4" font-weight="bold">Presets,Dotfiles</tspan><tspan x="342 351 360 369 387 396 414 423 432 441 450 459 477 486 495 504 513 531 540 549 558 567 576 585 603 612 630 639 648 657 666" fill="#cdd6f4">setsoftools;everypackageoffiles</tspan></text>
+<path d="M4.5 108V126M112.5 108V126M787.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 36 54 63 81 90 99 144 153 162 171 180 189 198 207" fill="#cdd6f4" font-weight="bold">UptodatSettings</tspan><tspan x="342 351 360 378 387 396 405 414 423 441 450 459 477 486 495 504 513 522 531 540 558 567 576 594 603 612 621 630 639 648 657 675 684 693 702 711 720 729 738 747" fill="#cdd6f4">therepos,theoptions,thetemplatevariables</tspan></text>
+<path d="M4.5 126V144M112.5 126V144M787.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 36 45 63 72 81 90 99" fill="#cdd6f4" font-weight="bold">Notselec</tspan><tspan x="126 135 144 162 171 180 189" fill="#f5c2e7" font-weight="bold">Thetree</tspan></text>
+<path d="M4.5 144V162M112.5 144V162M787.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="9" fill="#f5c2e7">▾</tspan><tspan x="27 36 45 54 63 81 90 99 144 153 162 171 189 198 207 216 225 234 243 261 270 279 288 297" fill="#cdd6f4" font-weight="bold">Otherdotj/k,arrows,wheel</tspan><tspan x="342 351 360 369 387 396 405 423 432 441 450 459 468" fill="#cdd6f4">movethecursor</tspan></text>
+<path d="M4.5 162V180M112.5 162V180M787.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 162V171.5M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="36" fill="#f5c2e7">▸</tspan><tspan x="54 63 72" fill="#cdd6f4">zsh</tspan><tspan x="99" fill="#878ca4">3</tspan><tspan x="144 153 162 171 180 198 207 216 225 234 252 261 270 279 288 306 315 324" fill="#cdd6f4" font-weight="bold">PgUp,PgDn,Home,End</tspan><tspan x="342 351 360 369 387 405 414 423 432 441 459 468 486 495 513 522 540 549 558" fill="#cdd6f4">moveapage,ortoanend</tspan></text>
+<path d="M4.5 180V198M112.5 180V198M787.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="193"><tspan x="144 153 162 171 180 189 207" fill="#cdd6f4" font-weight="bold">right,l</tspan><tspan x="342 351 360 369 387 405 414 423 432 441 459 468 477 486 504 513 522 531 540 549 558 576 585 603 612 621 630 639 657 666 675 684 693 711 720 729 747 756 765" fill="#cdd6f4">openaline;withnothingtoopen,focusthedet</tspan></text>
+<path d="M4.5 198V216M112.5 198V216M787.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="144 153 162 171 180 198" fill="#cdd6f4" font-weight="bold">left,h</tspan><tspan x="342 351 360 369 378 396 414 423 432 441 450 468 477 495 504 522 531 540 558 567 576 585 594 603 612 630 639 657 666 675 684 693 711 720 729 747 756 765" fill="#cdd6f4">closealine,gotoitsparent,orleavethedet</tspan></text>
+<path d="M4.5 216V234M112.5 216V234M787.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="229"><tspan x="144 153 162 171 180" fill="#cdd6f4" font-weight="bold">Enter</tspan><tspan x="342 351 360 369 387 396 414 423 432 441 450 468 486 495 504 513 522 540 549 567 576 585 594 612 621 630 648 657 666 675 684 693 702" fill="#cdd6f4">openorclosealine,orlistitsactions</tspan></text>
+<path d="M4.5 234V252M112.5 234V252M787.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="247"><tspan x="144 153 162 171 180 198 207 216 225 234" fill="#cdd6f4" font-weight="bold">rightclick</tspan><tspan x="342 351 360 369 387 405 414 423 432 441 450 468 477 486 495 504 513 522" fill="#cdd6f4">listaline'sactions</tspan></text>
+<path d="M4.5 252V270M112.5 252V270M787.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="144" fill="#cdd6f4" font-weight="bold">/</tspan><tspan x="342 351 360 369 378 387 405 414 423 441 450 459 468 486 495 513 522 531 540 549 567 576 585 603 612 621 630 639 648" fill="#cdd6f4">filterthetreebyname;Escclears</tspan></text>
+<path d="M4.5 270V288M112.5 270V288M787.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="283"><tspan x="144" fill="#cdd6f4" font-weight="bold">:</tspan><tspan x="342 351 360 369 378 387 405 414 423 432 441 459 468 477 486 495 504" fill="#cdd6f4">searcheveryaction</tspan></text>
+<path d="M4.5 288V306M112.5 288V306M787.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="301"><tspan x="144 153 162 171 189 198 207 216 225 234 243 252" fill="#cdd6f4" font-weight="bold">J/K,Ctrl-d/u</tspan><tspan x="342 351 360 369 378 387 405 414 423 441 450 459 468 477 486 504 513 522 531 540 558 576 585 594 603 612 621 639 648 657 666 675 684 693 702 720 729 747 756 765" fill="#cdd6f4">scrollthedetailpane,afile'spreview,orrel</tspan></text>
+<path d="M4.5 306V324M112.5 306V324M787.5 306V324" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="319"><tspan x="144" fill="#cdd6f4" font-weight="bold">v</tspan><tspan x="342 351 360 369 378 387 396 414 432 441 450 459 468 477 486 495 513 522 540 549 567 576 585 594 603 612 621 630 648 657 675 684 702 711 720 738 747 756 765" fill="#cdd6f4">previewatemplateasitrenders,orasitssour</tspan></text>
+<path d="M4.5 324V342M112.5 324V342M787.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="337"><tspan x="126 135 144 153 162 171 180 189 198 207" fill="#f5c2e7" font-weight="bold">Everywhere</tspan></text>
+<path d="M4.5 342V360M112.5 342V360M787.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="355"><tspan x="144" fill="#cdd6f4" font-weight="bold">a</tspan><tspan x="342 351 360 369 378 396 405 414 423 432 450 459 468 477 486 495 504 522 531 540 549 567 576 585 594 603 612 630 639 648 657 666 684 693 702 711 720 729" fill="#cdd6f4">applyeveryplannedtoolchange(asksfirst)</tspan></text>
+<path d="M4.5 360V378M112.5 360V378M787.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="144" fill="#cdd6f4" font-weight="bold">U</tspan><tspan x="342 351 360 369 387 396 405 423 432 441 450 459 468 486 495 504 513 522 531 540 558 567 576 594 603 612 621 630 648 657 666 675 684 702 711 720 729 738 747" fill="#cdd6f4">synctherepos,deploy,andapply(asksfirst)</tspan></text>
+<path d="M4.5 378V396M112.5 378V396M787.5 378V396" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 378V396" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="391"><tspan x="144" fill="#cdd6f4" font-weight="bold">L</tspan><tspan x="342 351 360 369 387 396 405 423 432 441 459 468 477 495 504 513 522 531 549 558 567 585 594 603 621 630 639 648 657" fill="#cdd6f4">openthelog(orclickthejobline)</tspan></text>
+<path d="M4.5 396V414M112.5 396V414M787.5 396V414" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 396V414" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="409"><tspan x="144 153 171 180 189" fill="#cdd6f4" font-weight="bold">q,Esc</tspan><tspan x="342 351 360 369 378 396 405 414 423 432 450 459 468 477 486 504 522 531 540 558 567 576 585" fill="#cdd6f4">quit;twicewhileajobruns</tspan></text>
+<path d="M4.5 414V432M112.5 414V432M787.5 414V432" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 414V432" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="427"><tspan x="126 135 144 153 162" fill="#f5c2e7" font-weight="bold">Tools</tspan></text>
+<path d="M4.5 432V450M112.5 432V450M787.5 432V450" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 432V450" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="445"><tspan x="144 153 162 171 180" fill="#cdd6f4" font-weight="bold">space</tspan><tspan x="342 351 360 369 387 405 414 423 432 441 459 468 486 495 504 513 531 540 549 567 576 585 594 603 621 639 648 657 666 675" fill="#cdd6f4">markatool,oropenandcloseagroup</tspan></text>
+<path d="M4.5 450V468M112.5 450V468M787.5 450V468" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 450V468" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="463"><tspan x="144 153 162 171 180 189 207 216 225 234 243" fill="#cdd6f4" font-weight="bold">right,Enter</tspan><tspan x="342 351 369 387 396 405 414 423 432 441 450 468 477 486 495 504 522 531 549 558 576 585 594 612 621 630 639" fill="#cdd6f4">onarequiredtool,gotoitsline</tspan></text>
+<path d="M4.5 468V486M112.5 468V486M787.5 468V486" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 468V486" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="481"><tspan x="144" fill="#cdd6f4" font-weight="bold">m</tspan><tspan x="342 351 360 369 387 396 414 423 432 441 450 468 477 486 495 504 522 531 540 549 558 576 585 594 603" fill="#cdd6f4">markorcleareveryshowntool</tspan></text>
+<path d="M4.5 486V504M112.5 486V504M787.5 486V504" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 486V504" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="499"><tspan x="144" fill="#cdd6f4" font-weight="bold">g</tspan><tspan x="342 351 360 369 378 396 405 423 432 441 450 459 468 477 495 504 513 522 531 540 549 567 576 594 603 612 621 630 639 648 657 666 684 693 711 720 729 738 756 765" fill="#cdd6f4">groupbystatus,preset,orcategory,orlistby</tspan></text>
+<path d="M4.5 504V522M112.5 504V522M787.5 504V522" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 504V522" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="517"><tspan x="144" fill="#cdd6f4" font-weight="bold">u</tspan><tspan x="342 351 360 369 378 387 396 414 423 441 450 459 468 477 486 504 513 522 540 549 558 567 576 585 603 612 630 639 648 657 666 675 684 693 702 711 720 738 747 756 765" fill="#cdd6f4">installorupdatethemarkedorhighlightedtool</tspan></text>
+<path d="M4.5 522V540M112.5 522V540M787.5 522V540" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 522V540" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="535"><tspan x="144 153 171" fill="#cdd6f4" font-weight="bold">r,x</tspan><tspan x="342 351 360 369 378 387 396 405 414 423 441 450 459 468 477 486 495 504 513" fill="#cdd6f4">reinstall,uninstall</tspan></text>
+<path d="M4.5 540V558M112.5 540V558M787.5 540V558" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 540V558" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="553"><tspan x="144" fill="#cdd6f4" font-weight="bold">b</tspan><tspan x="342 351 360 369 387 396 405 414 432 441 459 477 486 495 504 513 522 531 549 558 567 585 594 603 612 630 639 648 657" fill="#cdd6f4">rollbacktoaversionthetoolkept</tspan></text>
+<path d="M4.5 558V576M112.5 558V576M787.5 558V576" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 558V576" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="571"><tspan x="144" fill="#cdd6f4" font-weight="bold">e</tspan><tspan x="342 351 360 369 387 405 414 423 432 441 450 468 477 486 495" fill="#cdd6f4">editaconfigfile</tspan></text>
+<path d="M4.5 576V594M112.5 576V594M787.5 576V594" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 576V594" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="589"><tspan x="144 153 171" fill="#cdd6f4" font-weight="bold">n,R</tspan><tspan x="342 351 360 378 396 405 414 423 432 450 459 468 477 495 504 513 522 531 540 549 558 576 585 603 612 621 630 639" fill="#cdd6f4">addatool,lookversionsupagain</tspan></text>
+<path d="M4.5 594V599Q4.5 603.5 9 603.5H9M9 603.5H18M18 603.5H27M27 603.5H36M36 603.5H45M45 603.5H54M54 603.5H63M63 603.5H72M72 603.5H81M81 603.5H90M90 603.5H99M99 603.5H108M112.5 594V612M787.5 594V612" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M792 603.5H801M801 603.5H810M810 603.5H819M819 603.5H828M828 603.5H837M837 603.5H846M846 603.5H855M855 603.5H864M864 603.5H873M873 603.5H882M882 603.5H891M895.5 594V599Q895.5 603.5 891 603.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M112.5 612V630M787.5 612V630" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<text y="625"><tspan x="9 27 36 45 54 72 81 90 99" fill="#878ca4">2toolchan</tspan><tspan x="135 144 153 171 180 189 198 207" fill="#45475a" font-weight="bold">escClose</tspan><tspan x="792 801 810 819 837 846 855 864 873 891" fill="#878ca4">hereshows…</tspan></text>
+<path d="M112.5 630V635Q112.5 639.5 117 639.5H117M117 639.5H126M126 639.5H135M135 639.5H144M144 639.5H153M153 639.5H162M162 639.5H171M171 639.5H180M180 639.5H189M189 639.5H198M198 639.5H207M207 639.5H216M216 639.5H225M225 639.5H234M234 639.5H243M243 639.5H252M252 639.5H261M261 639.5H270M270 639.5H279M279 639.5H288M288 639.5H297M297 639.5H306M306 639.5H315M315 639.5H324M324 639.5H333M333 639.5H342M342 639.5H351M351 639.5H360M360 639.5H369M369 639.5H378M378 639.5H387M387 639.5H396M396 639.5H405M405 639.5H414M414 639.5H423M423 639.5H432M432 639.5H441M441 639.5H450M450 639.5H459M459 639.5H468M468 639.5H477M477 639.5H486M486 639.5H495M495 639.5H504M504 639.5H513M513 639.5H522M522 639.5H531M531 639.5H540M540 639.5H549M549 639.5H558M558 639.5H567M567 639.5H576M576 639.5H585M585 639.5H594M594 639.5H603M603 639.5H612M612 639.5H621M621 639.5H630M630 639.5H639M639 639.5H648M648 639.5H657M657 639.5H666M666 639.5H675M675 639.5H684M684 639.5H693M693 639.5H702M702 639.5H711M711 639.5H720M720 639.5H729M729 639.5H738M738 639.5H747M747 639.5H756M756 639.5H765M765 639.5H774M774 639.5H783M787.5 630V635Q787.5 639.5 783 639.5H783" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<text y="643"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99" fill="#878ca4">actio</tspan></text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,301 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="474" viewBox="0 0 928 474" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>Applying tool changes from the To do tab: a asks first, y confirms, the job line follows the work, and the list empties</title>
+<rect width="928" height="474" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<style>
+@keyframes f0{0.000%{visibility:visible}75.384%{visibility:hidden}}
+.f0{visibility:hidden;animation:f0 13000ms step-end infinite}
+@keyframes f1{0.000%{visibility:hidden}75.384%{visibility:visible}}
+.f1{animation:f1 13000ms step-end infinite}
+@keyframes f2{0.000%{visibility:visible}10.769%{visibility:hidden}21.538%{visibility:visible}75.384%{visibility:hidden}}
+.f2{visibility:hidden;animation:f2 13000ms step-end infinite}
+@keyframes f3{0.000%{visibility:hidden}10.769%{visibility:visible}21.538%{visibility:hidden}}
+.f3{visibility:hidden;animation:f3 13000ms step-end infinite}
+@keyframes f4{0.000%{visibility:visible}10.769%{visibility:hidden}21.538%{visibility:visible}}
+.f4{animation:f4 13000ms step-end infinite}
+@keyframes f5{0.000%{visibility:visible}}
+.f5{animation:f5 13000ms step-end infinite}
+@keyframes f6{0.000%{visibility:visible}21.538%{visibility:hidden}}
+.f6{visibility:hidden;animation:f6 13000ms step-end infinite}
+@keyframes f7{0.000%{visibility:hidden}21.538%{visibility:visible}32.307%{visibility:hidden}}
+.f7{visibility:hidden;animation:f7 13000ms step-end infinite}
+@keyframes f8{0.000%{visibility:hidden}32.307%{visibility:visible}43.076%{visibility:hidden}}
+.f8{visibility:hidden;animation:f8 13000ms step-end infinite}
+@keyframes f9{0.000%{visibility:hidden}43.076%{visibility:visible}53.846%{visibility:hidden}}
+.f9{visibility:hidden;animation:f9 13000ms step-end infinite}
+@keyframes f10{0.000%{visibility:hidden}53.846%{visibility:visible}64.615%{visibility:hidden}}
+.f10{visibility:hidden;animation:f10 13000ms step-end infinite}
+@keyframes f11{0.000%{visibility:hidden}64.615%{visibility:visible}75.384%{visibility:hidden}}
+.f11{visibility:hidden;animation:f11 13000ms step-end infinite}
+@keyframes f12{0.000%{visibility:visible}10.769%{visibility:hidden}}
+.f12{visibility:hidden;animation:f12 13000ms step-end infinite}
+@keyframes f13{0.000%{visibility:hidden}32.307%{visibility:visible}75.384%{visibility:hidden}}
+.f13{visibility:hidden;animation:f13 13000ms step-end infinite}
+@media (prefers-reduced-motion:reduce){g[class]{animation:none}}
+</style>
+<g shape-rendering="crispEdges">
+<g class="f0">
+<rect x="81" y="0" width="99" height="18" fill="#f5c2e7"/>
+</g>
+<g class="f1">
+<rect x="81" y="0" width="99" height="18" fill="#f5c2e7"/>
+</g>
+<g class="f0">
+<rect x="531" y="18" width="108" height="18" fill="#f9e2af"/>
+</g>
+<g class="f1">
+<rect x="531" y="18" width="171" height="18" fill="#f9e2af"/>
+</g>
+<g class="f0">
+<rect x="9" y="36" width="378" height="18" fill="#585b70"/>
+</g>
+<g class="f1">
+<rect x="9" y="36" width="378" height="18" fill="#585b70"/>
+</g>
+<g class="f3">
+<rect x="63" y="252" width="99" height="18" fill="#585b70"/>
+<rect x="171" y="252" width="90" height="18" fill="#f5c2e7"/>
+</g>
+<g class="f0">
+<rect x="414" y="360" width="189" height="18" fill="#f5c2e7"/>
+<rect x="612" y="360" width="225" height="18" fill="#585b70"/>
+</g>
+<g class="f1">
+<rect x="414" y="360" width="270" height="18" fill="#f5c2e7"/>
+</g>
+<g class="f12">
+<rect x="9" y="432" width="27" height="18" fill="#89b4fa"/>
+</g>
+<g class="f3">
+<rect x="9" y="432" width="27" height="18" fill="#89b4fa"/>
+</g>
+<g class="f7">
+<rect x="9" y="432" width="27" height="18" fill="#89b4fa"/>
+</g>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<g class="f0">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90 108 117 135 144 162" fill="#45475a" font-weight="bold">1Todo3</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="270" fill="#f9e2af">2</tspan><tspan x="306" fill="#878ca4">3</tspan><tspan x="324 333 342 351 360 369 378" fill="#cdd6f4">Presets</tspan><tspan x="414" fill="#878ca4">4</tspan><tspan x="432 441 450 459 468 477 486 495" fill="#cdd6f4">Dotfiles</tspan><tspan x="513" fill="#f9e2af">3</tspan><tspan x="549" fill="#878ca4">5</tspan><tspan x="567 576 585 594 603 612 621 630" fill="#cdd6f4">Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+</g>
+<g class="f1">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90 108 117 135 144 162" fill="#45475a" font-weight="bold">1Todo1</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="288" fill="#878ca4">3</tspan><tspan x="306 315 324 333 342 351 360" fill="#cdd6f4">Presets</tspan><tspan x="396" fill="#878ca4">4</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#cdd6f4">Dotfiles</tspan><tspan x="495" fill="#f9e2af">1</tspan><tspan x="531" fill="#878ca4">5</tspan><tspan x="549 558 567 576 585 594 603 612" fill="#cdd6f4">Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+</g>
+<g class="f0">
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M72 27.5H81M81 27.5H90M90 27.5H99M99 27.5H108M108 27.5H117M117 27.5H126M126 27.5H135M135 27.5H144M144 27.5H153M153 27.5H162M162 27.5H171M171 27.5H180M180 27.5H189M189 27.5H198M198 27.5H207M207 27.5H216M216 27.5H225M225 27.5H234M234 27.5H243M243 27.5H252M252 27.5H261M261 27.5H270M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M648 27.5H657M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 45 54" fill="#f5c2e7" font-weight="bold">Todo</tspan><tspan x="414 423 432 441 459 468 477 486 495 504 513" fill="#585b70" font-weight="bold">Toolchanges</tspan><tspan x="540 558 567 585 594 603 612 621" fill="#45475a" font-weight="bold">2toapply</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M72 27.5H81M81 27.5H90M90 27.5H99M99 27.5H108M108 27.5H117M117 27.5H126M126 27.5H135M135 27.5H144M144 27.5H153M153 27.5H162M162 27.5H171M171 27.5H180M180 27.5H189M189 27.5H198M198 27.5H207M207 27.5H216M216 27.5H225M225 27.5H234M234 27.5H243M243 27.5H252M252 27.5H261M261 27.5H270M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 45 54" fill="#f5c2e7" font-weight="bold">Todo</tspan><tspan x="414 423 432 441 450 459 477 486 495 504 513" fill="#585b70" font-weight="bold">Editedfiles</tspan><tspan x="540 558 567 576 585 594 603 621 630 648 657 666 675 684" fill="#45475a" font-weight="bold">1editedinplace</tspan></text>
+</g>
+<g class="f0">
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9" fill="#f9e2af" font-weight="bold">↑</tspan><tspan x="27 45 54 63 72 90 99 108 117 126 135 144 153 162 180 189 207 216 225 234 243" fill="#cdd6f4" font-weight="bold">2toolchange(s)toapply</tspan><tspan x="414 423 432 441 450 459 468 513 522 531 540 549 558 567 702 711 720 729 738 747 756" fill="#cdd6f4">installlazygitv0.52.0</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9" fill="#f9e2af" font-weight="bold">✎</tspan><tspan x="27 45 54 63 72 81 90 99 117 126 135 144 153 162 180 189 207 216 225 234 243" fill="#cdd6f4" font-weight="bold">1file(s)editedinplace</tspan><tspan x="261" fill="#9ea4bf" font-weight="bold">▾</tspan><tspan x="414 423 432 441 450 468 477 486 495 504 513 522 531 549 558 567 576 585 603 612 621 630 639 648 657 675 684 693 702 711 729 738 747 756 774 783 792 801" fill="#878ca4">Theserenderedfileschangedaftertheywere</tspan></text>
+</g>
+<g class="f0">
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#89b4fa">↻</tspan><tspan x="27 45 54 63 72 81 90 99 108 117 126 144 153 171 180 189 198 207 216" fill="#cdd6f4">2dotfile(s)todeploy</tspan><tspan x="234" fill="#878ca4">▾</tspan><tspan x="414 423 432 441 450 459 468 513 522 531 540 549 558 567 702 711 720 729 738 747 765 774 792 801 810 819 828 837" fill="#cdd6f4">upgraderipgrep14.1.1-&gt;15.1.0</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 54V63.5M13.5 63.5H18M18 63.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="36" fill="#f9e2af">✎</tspan><tspan x="54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216" fill="#cdd6f4">~/.config/starship…</tspan><tspan x="243 252 261 270 279 288 306 315 333 342 351 360 369" fill="#f9e2af">editedinplace</tspan><tspan x="414 423 432 441 450 459 468 477 486 504 513 522 531 540 549 567 576 585 594 603 612 630 639 648 657 675 684 693 702 711 729 738 747 756 765 783 792 801 819 828 837 846 855" fill="#878ca4">deployed.Deployleavesthemaloneuntiltheedits</tspan></text>
+</g>
+<g class="f0">
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="36" fill="#89b4fa">↻</tspan><tspan x="54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216 225 234 243 252 261 270 279" fill="#cdd6f4">~/.config/zsh/functions.z…</tspan><tspan x="306 315 324 333 351 360 369 378" fill="#89b4fa">willlink</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="414 423 432 450 459 468 477 486 495 504 513 531 540 549 558 576 585 594 603 612 630 639 648 657 666 675 684 693 702 711" fill="#878ca4">arecapturedintotheirtemplates.</tspan></text>
+</g>
+<g class="f0">
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="36" fill="#89b4fa">↻</tspan><tspan x="54 63 72 81 90 99 108 117 126 135 144 153" fill="#cdd6f4">~/.gitconfig</tspan><tspan x="180 189 198 207 225 234 243 252 261 270 279 288 297" fill="#89b4fa">willre-render</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f0">
+<path d="M4.5 108V126M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#f9e2af">✎</tspan><tspan x="27 45 54 63 72 81 90 99 117 126 135 144 153 162 180 189 207 216 225 234 243" fill="#cdd6f4">1file(s)editedinplace</tspan><tspan x="261" fill="#878ca4">▾</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 108V126M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="414 423 432 441 450 459 468 477 486 495 504 513 522 531 540 549 558 567 576 585 594 603 612" fill="#cdd6f4">~/.config/starship.toml</tspan></text>
+</g>
+<g class="f2">
+<path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 126V135.5M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="36" fill="#f9e2af">✎</tspan><tspan x="54 63 72 81 90 99 108 117 126 135 144 153 162 171 180 189 198 207 216" fill="#cdd6f4">~/.config/starship…</tspan><tspan x="243 252 261 270 279 288 306 315 333 342 351 360 369" fill="#f9e2af">editedinplace</tspan></text>
+</g>
+<g class="f3">
+<path d="M4.5 126V144M49.5 144V140Q49.5 135.5 54 135.5H54M234 135.5H243M243 135.5H252M252 135.5H261M261 135.5H270M270 135.5H279M279 135.5H288M288 135.5H297M297 135.5H306M306 135.5H315M315 135.5H324M324 135.5H333M333 135.5H342M342 135.5H351M351 135.5H360M360 135.5H369M369 135.5H378M378 135.5H387M387 135.5H396M396 135.5H405M405 135.5H414M414 135.5H423M423 135.5H432M432 135.5H441M441 135.5H450M450 135.5H459M459 135.5H468M468 135.5H477M477 135.5H486M486 135.5H495M495 135.5H504M504 135.5H513M513 135.5H522M522 135.5H531M531 135.5H540M540 135.5H549M549 135.5H558M558 135.5H567M567 135.5H576M576 135.5H585M585 135.5H594M594 135.5H603M603 135.5H612M612 135.5H621M621 135.5H630M630 135.5H639M639 135.5H648M648 135.5H657M657 135.5H666M666 135.5H675M675 135.5H684M684 135.5H693M693 135.5H702M702 135.5H711M711 135.5H720M720 135.5H729M729 135.5H738M738 135.5H747M747 135.5H756M756 135.5H765M765 135.5H774M774 135.5H783M783 135.5H792M792 135.5H801M801 135.5H810M810 135.5H819M819 135.5H828M828 135.5H837M837 135.5H846M850.5 144V140Q850.5 135.5 846 135.5H846" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 126V135.5M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="36" fill="#f9e2af">✎</tspan><tspan x="63 72 81 90 99 117 135 144 153 162 171 180 189 198 207 216" fill="#f5c2e7" font-weight="bold">Apply2change(s)?</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f4">
+<path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 144V162M49.5 144V162M850.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="63 72 81 90 99 108 117 162 171 180 189 198 207 216 351 360 369 378 387 396 405" fill="#cdd6f4">installlazygitv0.52.0</tspan></text>
+</g>
+<g class="f4">
+<path d="M4.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 162V180M49.5 162V180M850.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="63 72 81 90 99 108 117 162 171 180 189 198 207 216 351 360 369 378 387 396 414 423 441 450 459 468 477 486" fill="#cdd6f4">upgraderipgrep14.1.1-&gt;15.1.0</tspan></text>
+</g>
+<g class="f4">
+<path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 180V198M49.5 180V198M850.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f4">
+<path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 198V216M49.5 198V216M850.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="63 72 81 90 99 108 117 126 144 153 162 180 189 198 207 216 225 234 243 261 270 279 288 297 306 315 324 333 342 351" fill="#cdd6f4">Dotfilesaredeployedafterwards.</tspan></text>
+</g>
+<g class="f4">
+<path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 216V234M49.5 216V234M850.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f4">
+<path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 234V252M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 234V252M49.5 234V252M850.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f4">
+<path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 252V270M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 252V270M49.5 252V270M850.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="72" fill="#f5c2e7" font-weight="bold">y</tspan><tspan x="90 99 108 117 126 135 144" fill="#cdd6f4">Confirm</tspan><tspan x="180 198 207 216 225 234 243" fill="#45475a" font-weight="bold">nCancel</tspan></text>
+</g>
+<g class="f4">
+<path d="M4.5 270V288M391.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 270V288M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f3">
+<path d="M4.5 270V288M49.5 270V275Q49.5 279.5 54 279.5H54M54 279.5H63M63 279.5H72M72 279.5H81M81 279.5H90M90 279.5H99M99 279.5H108M108 279.5H117M117 279.5H126M126 279.5H135M135 279.5H144M144 279.5H153M153 279.5H162M162 279.5H171M171 279.5H180M180 279.5H189M189 279.5H198M198 279.5H207M207 279.5H216M216 279.5H225M225 279.5H234M234 279.5H243M243 279.5H252M252 279.5H261M261 279.5H270M270 279.5H279M279 279.5H288M288 279.5H297M297 279.5H306M306 279.5H315M315 279.5H324M324 279.5H333M333 279.5H342M342 279.5H351M351 279.5H360M360 279.5H369M369 279.5H378M378 279.5H387M387 279.5H396M396 279.5H405M405 279.5H414M414 279.5H423M423 279.5H432M432 279.5H441M441 279.5H450M450 279.5H459M459 279.5H468M468 279.5H477M477 279.5H486M486 279.5H495M495 279.5H504M504 279.5H513M513 279.5H522M522 279.5H531M531 279.5H540M540 279.5H549M549 279.5H558M558 279.5H567M567 279.5H576M576 279.5H585M585 279.5H594M594 279.5H603M603 279.5H612M612 279.5H621M621 279.5H630M630 279.5H639M639 279.5H648M648 279.5H657M657 279.5H666M666 279.5H675M675 279.5H684M684 279.5H693M693 279.5H702M702 279.5H711M711 279.5H720M720 279.5H729M729 279.5H738M738 279.5H747M747 279.5H756M756 279.5H765M765 279.5H774M774 279.5H783M783 279.5H792M792 279.5H801M801 279.5H810M810 279.5H819M819 279.5H828M828 279.5H837M837 279.5H846M850.5 270V275Q850.5 279.5 846 279.5H846" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f5">
+<path d="M4.5 288V306M391.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 288V306M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f5">
+<path d="M4.5 306V324M391.5 306V324" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 306V324M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f5">
+<path d="M4.5 324V342M391.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 324V342M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f5">
+<path d="M4.5 342V360M391.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 342V360M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f0">
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="9 27" fill="#878ca4">[]</tspan><tspan x="45 54 63 72 90 99 117 126 135 144 162 171 180" fill="#cdd6f4">Openonthistab</tspan><tspan x="207" fill="#f5c2e7" font-weight="bold">o</tspan><tspan x="423 441 450 459 468 477 495 513 522 531 540 549 558 567 576 585" fill="#45475a" font-weight="bold">aApply2change(s)</tspan><tspan x="621" fill="#f5c2e7" font-weight="bold">→</tspan><tspan x="639 648 657 666 684 693 711 720 729 747 756 765 774 783 801 810 819" fill="#cdd6f4">ShowintheToolstab</tspan></text>
+</g>
+<g class="f1">
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="9 27" fill="#878ca4">[]</tspan><tspan x="45 54 63 72 90 99 117 126 135 144 162 171 180" fill="#cdd6f4">Openonthistab</tspan><tspan x="207" fill="#f5c2e7" font-weight="bold">o</tspan><tspan x="423 441 450 459 468 477 486 495 513 522 531 540 558 567 576 594 603 612 621 630 639 648 657 666" fill="#45475a" font-weight="bold">cCaptureintothetemplates</tspan></text>
+</g>
+<g class="f5">
+<path d="M4.5 378V383Q4.5 387.5 9 387.5H9M9 387.5H18M18 387.5H27M27 387.5H36M36 387.5H45M45 387.5H54M54 387.5H63M63 387.5H72M72 387.5H81M81 387.5H90M90 387.5H99M99 387.5H108M108 387.5H117M117 387.5H126M126 387.5H135M135 387.5H144M144 387.5H153M153 387.5H162M162 387.5H171M171 387.5H180M180 387.5H189M189 387.5H198M198 387.5H207M207 387.5H216M216 387.5H225M225 387.5H234M234 387.5H243M243 387.5H252M252 387.5H261M261 387.5H270M270 387.5H279M279 387.5H288M288 387.5H297M297 387.5H306M306 387.5H315M315 387.5H324M324 387.5H333M333 387.5H342M342 387.5H351M351 387.5H360M360 387.5H369M369 387.5H378M378 387.5H387M391.5 378V383Q391.5 387.5 387 387.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 378V383Q400.5 387.5 405 387.5H405M405 387.5H414M414 387.5H423M423 387.5H432M432 387.5H441M441 387.5H450M450 387.5H459M459 387.5H468M468 387.5H477M477 387.5H486M486 387.5H495M495 387.5H504M504 387.5H513M513 387.5H522M522 387.5H531M531 387.5H540M540 387.5H549M549 387.5H558M558 387.5H567M567 387.5H576M576 387.5H585M585 387.5H594M594 387.5H603M603 387.5H612M612 387.5H621M621 387.5H630M630 387.5H639M639 387.5H648M648 387.5H657M657 387.5H666M666 387.5H675M675 387.5H684M684 387.5H693M693 387.5H702M702 387.5H711M711 387.5H720M720 387.5H729M729 387.5H738M738 387.5H747M747 387.5H756M756 387.5H765M765 387.5H774M774 387.5H783M783 387.5H792M792 387.5H801M801 387.5H810M810 387.5H819M819 387.5H828M828 387.5H837M837 387.5H846M846 387.5H855M855 387.5H864M864 387.5H873M873 387.5H882M882 387.5H891M895.5 378V383Q895.5 387.5 891 387.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+</g>
+<g class="f6">
+<text y="409"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+</g>
+<g class="f7">
+<text y="409"><tspan x="9" fill="#f5c2e7" font-weight="bold">⠋</tspan><tspan x="27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198" fill="#cdd6f4" font-weight="bold">applying2change(s)</tspan><tspan x="225 234" fill="#878ca4">0s</tspan></text>
+</g>
+<g class="f8">
+<text y="409"><tspan x="9" fill="#f5c2e7" font-weight="bold">⠸</tspan><tspan x="27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198" fill="#cdd6f4" font-weight="bold">applying2change(s)</tspan><tspan x="225 234 261 270 279 288 297 306 315 324 342 351 360 369 378 387 396 414 423 432 441 450 459 468 486 495 504 513 522 531" fill="#878ca4">0slazygit:runninginstallscript</tspan></text>
+</g>
+<g class="f9">
+<text y="409"><tspan x="9" fill="#f5c2e7" font-weight="bold">⠦</tspan><tspan x="27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198" fill="#cdd6f4" font-weight="bold">applying2change(s)</tspan><tspan x="225 234 261 270 279 288 297 306 315 324 342 351 360 369 378 387 396 405 414 432 441 450 459 468 477 495 504 513 522 531 540 549 558" fill="#878ca4">0slazygit:installed0.52.0(script)</tspan></text>
+</g>
+<g class="f10">
+<text y="409"><tspan x="9" fill="#f5c2e7" font-weight="bold">⠏</tspan><tspan x="27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198" fill="#cdd6f4" font-weight="bold">applying2change(s)</tspan><tspan x="225 234 261 270 279 288 297 306 315 324 342 351 360 369 378 387 396 414 423 432 441 450 459 468 486 495 504 513 522 531" fill="#878ca4">0sripgrep:runninginstallscript</tspan></text>
+</g>
+<g class="f11">
+<text y="409"><tspan x="9" fill="#f5c2e7" font-weight="bold">⠹</tspan><tspan x="27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198" fill="#cdd6f4" font-weight="bold">applying2change(s)</tspan><tspan x="225 234 261 270 279 288 297 306 315 324 342 351 360 369 378 387 396 405 414 432 441 450 459 468 477 495 504 513 522 531 540 549 558" fill="#878ca4">0sripgrep:installed15.1.0(script)</tspan></text>
+</g>
+<g class="f1">
+<text y="409"><tspan x="9 27 36 45 54 63 72 81 90 108 126 135 144 153 162 171 180 189 198 207 225 234 243 252 261 279 297 306 315 324 333 342 351 360 369 378 396 414 423 432 441 450 459 468 477" fill="#a6e3a1">✓applying2change(s):done:1installed,1upgraded</tspan></text>
+</g>
+<g class="f5">
+<text y="427"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144" fill="#f5c2e7" font-weight="bold">→</tspan><tspan x="162 171 180 189" fill="#878ca4">show</tspan><tspan x="216" fill="#f5c2e7" font-weight="bold">d</tspan><tspan x="234 243 252 261 270 279" fill="#878ca4">deploy</tspan><tspan x="306" fill="#f5c2e7" font-weight="bold">c</tspan><tspan x="324 333 342 351 360 369 378 396 405 414 423 432" fill="#878ca4">captureedits</tspan><tspan x="459" fill="#f5c2e7" font-weight="bold">s</tspan><tspan x="477 486 495 504" fill="#878ca4">sync</tspan><tspan x="531" fill="#f5c2e7" font-weight="bold">o</tspan><tspan x="549 558 567 576 594 603 621 630 639 648 666 675 684" fill="#878ca4">openonthistab</tspan><tspan x="711" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="729 738 747 765 774 783 792 801 810 819" fill="#878ca4">allactions</tspan></text>
+</g>
+<g class="f12">
+<text y="445"><tspan x="18" fill="#1e1e2e" font-weight="bold">1</tspan><tspan x="45 54 63 72 81 99 108 117 126 144 153 171 180 189 198 207 216 225 243 252 270 279 288 297 315 324 333 342" fill="#bac2de">showswhatiswaitingonthishost</tspan></text>
+</g>
+<g class="f3">
+<text y="445"><tspan x="18" fill="#1e1e2e" font-weight="bold">a</tspan><tspan x="45 54 63 72 90 99 108 117 126 135 153 162 171 180 189 198 207 216 234 243 252 270 279 288 297 315 324 333 342 351 360 369" fill="#bac2de">asksbeforeapplyingthetoolchanges</tspan></text>
+</g>
+<g class="f7">
+<text y="445"><tspan x="18" fill="#1e1e2e" font-weight="bold">y</tspan><tspan x="45 54 63 72 81 90 99 108 117 135 144 153 171 180 189 207 216 225 243 252 261 270 288 297 306 315 324 342 351 360 378 387 396 405" fill="#bac2de">confirms,andthejoblineshowsthework</tspan></text>
+</g>
+<g class="f13">
+<text y="445"><tspan x="9 18 27 36 54 63 72 81 99 108 126 135 144 153 162 171 189 198 216 225 243 252 261 270 279 288 297" fill="#bac2de">eachstepisloggedasithappens</tspan></text>
+</g>
+<g class="f1">
+<text y="445"><tspan x="9 18 27 45 54 63 72 81 99 108 117 135 144 153 162 171 180 189 198 207 225 234 243 261 270 279 297 306 315 324 333 342 351 360 378 387 396 405 414 423 432 441" fill="#bac2de">thetoolsareinstalledandthedotfilesdeployed</tspan></text>
+</g>
+</g>
+</g>
+</svg>

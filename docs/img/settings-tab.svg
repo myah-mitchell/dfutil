@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="492" viewBox="0 0 928 492" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The Settings tab: the repos, the options, and the template variables, with a secret variable's value hidden</title>
+<rect width="928" height="492" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="540" y="0" width="108" height="18" fill="#f5c2e7"/>
+<rect x="513" y="18" width="99" height="18" fill="#bac2de"/>
+<rect x="9" y="306" width="378" height="18" fill="#585b70"/>
+<rect x="414" y="396" width="126" height="18" fill="#f5c2e7"/>
+<rect x="549" y="396" width="144" height="18" fill="#585b70"/>
+<rect x="702" y="396" width="90" height="18" fill="#585b70"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="108 117 135 144" fill="#cdd6f4">Todo</tspan><tspan x="162" fill="#f9e2af">3</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="270" fill="#f9e2af">2</tspan><tspan x="306" fill="#878ca4">3</tspan><tspan x="324 333 342 351 360 369 378" fill="#cdd6f4">Presets</tspan><tspan x="414" fill="#878ca4">4</tspan><tspan x="432 441 450 459 468 477 486 495" fill="#cdd6f4">Dotfiles</tspan><tspan x="513" fill="#f9e2af">3</tspan><tspan x="549 567 576 585 594 603 612 621 630" fill="#45475a" font-weight="bold">5Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M99 27.5H108M108 27.5H117M117 27.5H126M126 27.5H135M135 27.5H144M144 27.5H153M153 27.5H162M162 27.5H171M171 27.5H180M180 27.5H189M189 27.5H198M198 27.5H207M207 27.5H216M216 27.5H225M225 27.5H234M234 27.5H243M243 27.5H252M252 27.5H261M261 27.5H270M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M621 27.5H630M630 27.5H639M639 27.5H648M648 27.5H657M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54 63 72 81" fill="#f5c2e7" font-weight="bold">Settings</tspan><tspan x="414 423 432 441 450 459 468 477 486 495" fill="#585b70" font-weight="bold">$api_token</tspan><tspan x="522 531 540 549 567 576 585 594" fill="#45475a" font-weight="bold">fromhost</tspan></text>
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 27 36 45 54 63 72" fill="#878ca4">/filter</tspan><tspan x="414 423 432 441 450 468 477 486 504 513 522 540 549 558 567 585 594 603" fill="#cdd6f4">TokenfortheworkAPI</tspan></text>
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54 63" fill="#cdd6f4" font-weight="bold">Repos</tspan><tspan x="90" fill="#878ca4">2</tspan></text>
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="36" fill="#a6e3a1">●</tspan><tspan x="54 63 72 81" fill="#cdd6f4">main</tspan><tspan x="153 162 180 189" fill="#878ca4">↓0↑0</tspan><tspan x="207 216" fill="#f9e2af">±3</tspan><tspan x="414 423 432 441 450" fill="#878ca4">Value</tspan><tspan x="531 540 549 558 567 576 585 594" fill="#cdd6f4">********</tspan></text>
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="36" fill="#f5c2e7">◷</tspan><tspan x="54 63 72 81 90 99 108 117" fill="#cdd6f4">schedule</tspan><tspan x="144 153 162 414 423 432 441 450 459" fill="#878ca4">offSecret</tspan><tspan x="531 540 549 558 576 585 594 603 621 630 639 657 666 684 693 702 720 729 738 747 756" fill="#cdd6f4">yes,keptoutoftherepos</tspan></text>
+<path d="M4.5 108V126M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54 63 72 81" fill="#cdd6f4" font-weight="bold">Options</tspan><tspan x="108" fill="#878ca4">9</tspan></text>
+<path d="M4.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 126V144M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="36 45 54 63 72 90 99 108" fill="#cdd6f4">starttab</tspan><tspan x="207 216 225 234 243" fill="#cdd6f4" font-weight="bold">Tools</tspan><tspan x="270 279 288 297 306 315 324 414 423 432 450 459 468 477 486 504 513 531 540 549 558 567 576 594 603 621 630 639 648 666 675 684 693 702 711 729 738 747 756 765 774 783 792 801 810 828 846 855" fill="#878ca4">defaultThevalueisstoredinthishost'shost.toml.eor</tspan></text>
+<path d="M4.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 144V162M13.5 153.5H18M18 153.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="36 45 54 63 72 90 99 108 117 126 135 144 153" fill="#cdd6f4">toolsgrouping</tspan><tspan x="207 216 225 234 243 252" fill="#cdd6f4" font-weight="bold">status</tspan><tspan x="279 288 297 306 315 324 333 414 423 432 441 450 468 477 486 495 504 522 531 540 558 567 576 585 594 603 621 630 639 648 657 666 675 684 693 702 720 729 747 756 765 774 783 792 801 810 819 828 846" fill="#878ca4">defaultEntereditsit;deployafterwardstore-render.x</tspan></text>
+<path d="M4.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 162V180M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="36 45 54 72 81 90 99 108 117 126 135 153 162 171 180" fill="#cdd6f4">oldversionskept</tspan><tspan x="207" fill="#cdd6f4" font-weight="bold">1</tspan><tspan x="234 243 252 261 270 279 288 414 423 432 441 450 459 468 486 495 504 522 531 540 549 558 567 576 585 603 612 621 630 648 657 675 684 693 702 711 720 729 738 756 765 774 783 792 810 819 828" fill="#878ca4">defaultremovesthevariableoncenotemplatenamesit.</tspan></text>
+<path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 180V198M13.5 189.5H18M18 189.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="193"><tspan x="36 45 54 63 72 81 90" fill="#cdd6f4">palette</tspan><tspan x="207 216 225 234 243" fill="#cdd6f4" font-weight="bold">mocha</tspan><tspan x="270 279 288 297 306 315 324 333 342 351 360" fill="#878ca4">dfutil.toml</tspan></text>
+<path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 198V216M13.5 207.5H18M18 207.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="36 45 54 63" fill="#cdd6f4">font</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">none</tspan><tspan x="261 270 279 288 297 306 315" fill="#878ca4">default</tspan></text>
+<path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 216V234M13.5 225.5H18M18 225.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="229"><tspan x="36 45 54 63 72" fill="#cdd6f4">scope</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">user</tspan><tspan x="261 270 279 288 297 306 315" fill="#878ca4">default</tspan></text>
+<path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 234V252M13.5 243.5H18M18 243.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 234V252M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="247"><tspan x="36 45 54 63 72" fill="#cdd6f4">build</tspan><tspan x="207 216 225 234 243 252 261 270" fill="#cdd6f4" font-weight="bold">prebuilt</tspan><tspan x="297 306 315 324 333 342 351" fill="#878ca4">default</tspan></text>
+<path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 252V270M13.5 261.5H18M18 261.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 252V270M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="36 45 54 63" fill="#cdd6f4">pull</tspan><tspan x="207 216 225 234 243 252" fill="#cdd6f4" font-weight="bold">rebase</tspan><tspan x="279 288 297 306 315 333 342 351 360" fill="#878ca4">everyhost</tspan></text>
+<path d="M4.5 270V288M391.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 270V279.5M13.5 279.5H18M18 279.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 270V288M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="283"><tspan x="36 45 54 63 72 90 99 108 117" fill="#cdd6f4">cachetime</tspan><tspan x="207 216 225 234 252" fill="#cdd6f4" font-weight="bold">3600s</tspan><tspan x="279 288 297 306 315 333 342 351 360" fill="#878ca4">everyhost</tspan></text>
+<path d="M4.5 288V306M391.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 288V306M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="301"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54 63 72 81 90 99" fill="#cdd6f4" font-weight="bold">Variables</tspan><tspan x="126" fill="#878ca4">4</tspan></text>
+<path d="M4.5 306V324M391.5 306V324" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 306V324M13.5 315.5H18M18 315.5H27" fill="none" stroke="#9ea4bf" stroke-width="1"/>
+<path d="M400.5 306V324M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="319"><tspan x="36" fill="#9ea4bf" font-weight="bold">$</tspan><tspan x="54 63 72 81 90 99 108 117 126 144 162 171 180 189 198 207 216 225" fill="#cdd6f4" font-weight="bold">api_token=********</tspan><tspan x="252 261 270 279" fill="#9ea4bf" font-weight="bold">host</tspan></text>
+<path d="M4.5 324V342M391.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 324V342M13.5 333.5H18M18 333.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 324V342M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="337"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 117 135 144 153 162" fill="#cdd6f4">editor=nvim</tspan><tspan x="189 198 207 216 225 234 243" fill="#878ca4">default</tspan></text>
+<path d="M4.5 342V360M391.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 342V360M13.5 351.5H18M18 351.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 342V360M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="355"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 108 117 126 144 162 171 180 189 198 207 216 225 234 243" fill="#cdd6f4">git_email=demo@exam…</tspan><tspan x="270 279 288 297" fill="#878ca4">host</tspan></text>
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 360V369.5M13.5 369.5H18M18 369.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 108 117 135 153 162 171 180 198 207 216 225" fill="#cdd6f4">git_name=DemoUser</tspan><tspan x="252 261 270 279" fill="#878ca4">host</tspan></text>
+<path d="M4.5 378V396M391.5 378V396" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 378V396M895.5 378V396" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 396V414M391.5 396V414" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 396V414M895.5 396V414" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="409"><tspan x="423 441 450 459 468 486 495 504 513 522" fill="#45475a" font-weight="bold">eEditvalue</tspan><tspan x="558" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="576 585 594 612 621 630 639 648 657 666 675" fill="#cdd6f4">Newvariable</tspan><tspan x="711" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="729 738 747 756 765 774" fill="#cdd6f4">Remove</tspan></text>
+<path d="M4.5 414V419Q4.5 423.5 9 423.5H9M9 423.5H18M18 423.5H27M27 423.5H36M36 423.5H45M45 423.5H54M54 423.5H63M63 423.5H72M72 423.5H81M81 423.5H90M90 423.5H99M99 423.5H108M108 423.5H117M117 423.5H126M126 423.5H135M135 423.5H144M144 423.5H153M153 423.5H162M162 423.5H171M171 423.5H180M180 423.5H189M189 423.5H198M198 423.5H207M207 423.5H216M216 423.5H225M225 423.5H234M234 423.5H243M243 423.5H252M252 423.5H261M261 423.5H270M270 423.5H279M279 423.5H288M288 423.5H297M297 423.5H306M306 423.5H315M315 423.5H324M324 423.5H333M333 423.5H342M342 423.5H351M351 423.5H360M360 423.5H369M369 423.5H378M378 423.5H387M391.5 414V419Q391.5 423.5 387 423.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 414V419Q400.5 423.5 405 423.5H405M405 423.5H414M414 423.5H423M423 423.5H432M432 423.5H441M441 423.5H450M450 423.5H459M459 423.5H468M468 423.5H477M477 423.5H486M486 423.5H495M495 423.5H504M504 423.5H513M513 423.5H522M522 423.5H531M531 423.5H540M540 423.5H549M549 423.5H558M558 423.5H567M567 423.5H576M576 423.5H585M585 423.5H594M594 423.5H603M603 423.5H612M612 423.5H621M621 423.5H630M630 423.5H639M639 423.5H648M648 423.5H657M657 423.5H666M666 423.5H675M675 423.5H684M684 423.5H693M693 423.5H702M702 423.5H711M711 423.5H720M720 423.5H729M729 423.5H738M738 423.5H747M747 423.5H756M756 423.5H765M765 423.5H774M774 423.5H783M783 423.5H792M792 423.5H801M801 423.5H810M810 423.5H819M819 423.5H828M828 423.5H837M837 423.5H846M846 423.5H855M855 423.5H864M864 423.5H873M873 423.5H882M882 423.5H891M895.5 414V419Q895.5 423.5 891 423.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="445"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+<text y="463"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144" fill="#f5c2e7" font-weight="bold">e</tspan><tspan x="162 171 180 189 207 216 225 234 243" fill="#878ca4">editvalue</tspan><tspan x="270" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="288 297 306 324 333 342 351 360 369 378 387" fill="#878ca4">newvariable</tspan><tspan x="414" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="432 441 450 459 468 477" fill="#878ca4">remove</tspan><tspan x="504" fill="#f5c2e7" font-weight="bold">/</tspan><tspan x="522 531 540 549 558 567" fill="#878ca4">filter</tspan><tspan x="594" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="612 621 630 648 657 666 675 684 693 702" fill="#878ca4">allactions</tspan><tspan x="729" fill="#f5c2e7" font-weight="bold">a</tspan><tspan x="747 756 765 774 783 801 810 819 837 846 855" fill="#878ca4">applyall(2)</tspan></text>
+</g>
+</g>
+</svg>

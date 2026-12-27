@@ -8,6 +8,8 @@ pub mod config_edit;
 pub mod deploy;
 pub mod fonts;
 pub mod gitops;
+#[cfg(test)]
+mod images;
 pub mod install;
 pub mod ops;
 pub mod paths;
