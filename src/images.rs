@@ -12,8 +12,9 @@
 //! ```
 //!
 //! To add a picture, write a function that returns a [`Picture`], add it to
-//! the list its module returns, run the command above, and use the file in a
-//! page of the docs.
+//! the list its module returns, run the command above, and show the file on
+//! a page of the docs. A second test fails while a picture is on no page, or
+//! a page shows an image that isn't there.
 
 mod commands;
 pub(crate) mod demo;
@@ -110,9 +111,44 @@ fn write(directory: &Path, drawn: &BTreeMap<String, String>) {
     }
 }
 
+/// The pages of the docs: the README, the contributing guide, and every
+/// Markdown file in `docs`.
+fn pages() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut pages = vec![root.join("README.md"), root.join("CONTRIBUTING.md")];
+    let in_docs = std::fs::read_dir(root.join("docs")).unwrap();
+    pages.extend(
+        in_docs
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "md")),
+    );
+    pages.sort();
+    pages
+}
+
+/// The images a page shows: the alt text and the path of each
+/// `![alt text](path)` in it.
+fn images_in(markdown: &str) -> Vec<(&str, &str)> {
+    let mut images = Vec::new();
+    let mut rest = markdown;
+    while let Some(start) = rest.find("![") {
+        rest = &rest[start + 2..];
+        let Some((alt_text, after)) = rest.split_once("](") else {
+            break;
+        };
+        let Some((path, after)) = after.split_once(')') else {
+            break;
+        };
+        images.push((alt_text, path));
+        rest = after;
+    }
+    images
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn the_pictures_in_the_docs_are_what_the_code_draws() {
@@ -153,6 +189,43 @@ mod tests {
                 assert!(!svg.contains(hidden), "{name} shows {what}");
             }
         }
+    }
+
+    #[test]
+    fn every_picture_is_on_a_page_and_every_image_on_a_page_exists() {
+        let directory = image_directory().canonicalize().unwrap();
+        let mut on_no_page: BTreeSet<String> = generated_files(&directory).into_keys().collect();
+        for page in pages() {
+            let shown = page.display();
+            let text = std::fs::read_to_string(&page).unwrap();
+            for (alt_text, path) in images_in(&text) {
+                assert!(
+                    !alt_text.trim().is_empty(),
+                    "{shown}: the image {path} has no alt text"
+                );
+                let image = page.parent().unwrap().join(path);
+                let Ok(image) = image.canonicalize() else {
+                    panic!("{shown} shows {path}, which isn't there");
+                };
+                if image.parent() == Some(directory.as_path()) {
+                    let name = image.file_name().unwrap().to_str().unwrap();
+                    on_no_page.remove(name);
+                }
+            }
+        }
+        assert!(
+            on_no_page.is_empty(),
+            "no page of the docs shows these pictures; use each one, or stop drawing it: {on_no_page:?}"
+        );
+    }
+
+    #[test]
+    fn an_image_is_found_with_its_alt_text_and_its_path() {
+        let page = "Text with a [link](other.md).\n\n![A tab (the first).](img/tab.svg)\n\n![](img/bare.svg) and ![cut off";
+        assert_eq!(
+            images_in(page),
+            [("A tab (the first).", "img/tab.svg"), ("", "img/bare.svg")]
+        );
     }
 
     #[test]
