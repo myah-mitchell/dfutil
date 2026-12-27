@@ -126,23 +126,48 @@ fn pages() -> Vec<PathBuf> {
     pages
 }
 
-/// The images a page shows: the alt text and the path of each
-/// `![alt text](path)` in it.
+/// The images a page shows: the alt text and the target of each
+/// `![alt text](target)` on a line of it. An example inside a code block or
+/// a code span is not an image.
 fn images_in(markdown: &str) -> Vec<(&str, &str)> {
     let mut images = Vec::new();
-    let mut rest = markdown;
-    while let Some(start) = rest.find("![") {
-        rest = &rest[start + 2..];
-        let Some((alt_text, after)) = rest.split_once("](") else {
-            break;
-        };
-        let Some((path, after)) = after.split_once(')') else {
-            break;
-        };
-        images.push((alt_text, path));
-        rest = after;
+    let mut in_code_block = false;
+    for line in markdown.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code_block = !in_code_block;
+            continue;
+        }
+        if in_code_block {
+            continue;
+        }
+        // Backticks cut a line into prose and code spans, turn about.
+        for prose in line.split('`').step_by(2) {
+            let mut rest = prose;
+            while let Some((_, after)) = rest.split_once("![") {
+                let Some((alt_text, after)) = after.split_once("](") else {
+                    break;
+                };
+                let Some((target, after)) = after.split_once(')') else {
+                    break;
+                };
+                // An earlier `![` that nothing closed isn't this image's.
+                let alt_text = alt_text.rsplit("![").next().unwrap_or(alt_text);
+                images.push((alt_text, target));
+                rest = after;
+            }
+        }
     }
     images
+}
+
+/// The file an image's target names, without a title, a fragment, or a
+/// query after it. An image fetched from somewhere else names none.
+fn image_file(target: &str) -> Option<&str> {
+    let path = target.split_whitespace().next()?;
+    if path.contains("://") {
+        return None;
+    }
+    path.split(['#', '?']).next()
 }
 
 #[cfg(test)]
@@ -197,12 +222,16 @@ mod tests {
         let mut on_no_page: BTreeSet<String> = generated_files(&directory).into_keys().collect();
         for page in pages() {
             let shown = page.display();
-            let text = std::fs::read_to_string(&page).unwrap();
-            for (alt_text, path) in images_in(&text) {
+            let text = std::fs::read_to_string(&page)
+                .unwrap_or_else(|error| panic!("reading {shown}: {error}"));
+            for (alt_text, target) in images_in(&text) {
                 assert!(
                     !alt_text.trim().is_empty(),
-                    "{shown}: the image {path} has no alt text"
+                    "{shown}: the image {target} has no alt text"
                 );
+                let Some(path) = image_file(target) else {
+                    continue;
+                };
                 let image = page.parent().unwrap().join(path);
                 let Ok(image) = image.canonicalize() else {
                     panic!("{shown} shows {path}, which isn't there");
@@ -220,12 +249,29 @@ mod tests {
     }
 
     #[test]
-    fn an_image_is_found_with_its_alt_text_and_its_path() {
+    fn an_image_is_found_with_its_alt_text_and_its_target() {
         let page = "Text with a [link](other.md).\n\n![A tab (the first).](img/tab.svg)\n\n![](img/bare.svg) and ![cut off";
         assert_eq!(
             images_in(page),
             [("A tab (the first).", "img/tab.svg"), ("", "img/bare.svg")]
         );
+    }
+
+    #[test]
+    fn an_example_in_code_is_not_an_image() {
+        let page = "Write `![alt text](img/name.svg)` on the page.\n\n```markdown\n![alt text](img/name.svg)\n```\n\nA stray ![ and then ![Real.](img/real.svg)";
+        assert_eq!(images_in(page), [("Real.", "img/real.svg")]);
+    }
+
+    #[test]
+    fn an_image_target_names_a_file_unless_it_is_fetched() {
+        assert_eq!(image_file("img/tab.svg"), Some("img/tab.svg"));
+        assert_eq!(image_file("img/tab.svg \"The tab\""), Some("img/tab.svg"));
+        assert_eq!(
+            image_file("img/tab.svg#gh-dark-mode-only"),
+            Some("img/tab.svg")
+        );
+        assert_eq!(image_file("https://example.com/badge.svg"), None);
     }
 
     #[test]
