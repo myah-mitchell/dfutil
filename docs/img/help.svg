@@ -46,33 +46,33 @@
 <path d="M4.5 324V342M895.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <text y="337"><tspan x="18 27 36 45 54 63 72 81 90 99" fill="#f5c2e7" font-weight="bold">Everywhere</tspan></text>
 <path d="M4.5 342V360M895.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="355"><tspan x="36" fill="#cdd6f4" font-weight="bold">a</tspan><tspan x="234 243 252 261 270 279 297 306 315 333 342 351 360 369 378 387 396 414 423 432 450 459 468 477 486 504 513 522 531 540 558 567 576 585 594 603 612 630 639 648 657 675 684 693 702 711 720 738 747 756 765 774 792 801 810 819 828 837" fill="#cdd6f4">deploythedotfilesandapplyeveryplannedtoolchange(asksfirst)</tspan></text>
+<text y="355"><tspan x="36" fill="#cdd6f4" font-weight="bold">a</tspan><tspan x="234 243 252 261 270 279 297 306 315 333 342 351 360 369 378 387 396 414 423 432 450 459 468 477 486 504 513 522 531 540 558 567 576 585 594 603 612 630 639 648 657 675 684 693 702 711 720 738 747 756 765 774 792 801 810 819 828 837 855" fill="#cdd6f4">deploythedotfilesandapplyeveryplannedtoolchange(asksbeforea</tspan></text>
 <path d="M4.5 360V378M895.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="373"><tspan x="36" fill="#cdd6f4" font-weight="bold">U</tspan><tspan x="234 243 252 261 279 288 297 315 324 333 342 351 360 378 387 396 405 414 423 432 450 459 468 486 495 504 513 522 540 549 558 567 576 594 603 612 621 630 639" fill="#cdd6f4">synctherepos,deploy,andapply(asksfirst)</tspan></text>
+<text y="373"><tspan x="234 243 252 261 279 288 297 306 315 324 333 342" fill="#cdd6f4">toolchanges)</tspan></text>
 <path d="M4.5 378V396M895.5 378V396" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="391"><tspan x="36" fill="#cdd6f4" font-weight="bold">L</tspan><tspan x="234 243 252 261 279 288 297 315 324 333 351 360 369 387 396 405 414 423 441 450 459 477 486 495 513 522 531 540 549" fill="#cdd6f4">openthelog(orclickthejobline)</tspan></text>
+<text y="391"><tspan x="36" fill="#cdd6f4" font-weight="bold">U</tspan><tspan x="234 243 252 261 279 288 297 315 324 333 342 351 360 378 387 396 405 414 423 432 450 459 468 486 495 504 513 522 540 549 558 567 576 594 603 612 621 630 639" fill="#cdd6f4">synctherepos,deploy,andapply(asksfirst)</tspan></text>
 <path d="M4.5 396V414M895.5 396V414" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="409"><tspan x="36 45 63 72 81" fill="#cdd6f4" font-weight="bold">q,Esc</tspan><tspan x="234 243 252 261 270 288 297 306 315 324 342 351 360 369 378 396 414 423 432 450 459 468 477" fill="#cdd6f4">quit;twicewhileajobruns</tspan></text>
+<text y="409"><tspan x="36" fill="#cdd6f4" font-weight="bold">L</tspan><tspan x="234 243 252 261 279 288 297 315 324 333 351 360 369 387 396 405 414 423 441 450 459 477 486 495 513 522 531 540 549" fill="#cdd6f4">openthelog(orclickthejobline)</tspan></text>
 <path d="M4.5 414V432M895.5 414V432" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="427"><tspan x="18 27 36 45 54" fill="#f5c2e7" font-weight="bold">Tools</tspan></text>
+<text y="427"><tspan x="36 45 63 72 81" fill="#cdd6f4" font-weight="bold">q,Esc</tspan><tspan x="234 243 252 261 270 288 297 306 315 324 342 351 360 369 378 396 414 423 432 450 459 468 477" fill="#cdd6f4">quit;twicewhileajobruns</tspan></text>
 <path d="M4.5 432V450M895.5 432V450" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="445"><tspan x="36 45 54 63 72" fill="#cdd6f4" font-weight="bold">space</tspan><tspan x="234 243 252 261 279 297 306 315 324 333 351 360 378 387 396 405 423 432 441 459 468 477 486 495 513 531 540 549 558 567" fill="#cdd6f4">markatool,oropenandcloseagroup</tspan></text>
+<text y="445"><tspan x="18 27 36 45 54" fill="#f5c2e7" font-weight="bold">Tools</tspan></text>
 <path d="M4.5 450V468M895.5 450V468" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="463"><tspan x="36 45 54 63 72 81 99 108 117 126 135" fill="#cdd6f4" font-weight="bold">right,Enter</tspan><tspan x="234 243 261 279 288 297 306 315 324 333 342 360 369 378 387 396 414 423 441 450 468 477 486 504 513 522 531" fill="#cdd6f4">onarequiredtool,gotoitsline</tspan></text>
+<text y="463"><tspan x="36 45 54 63 72" fill="#cdd6f4" font-weight="bold">space</tspan><tspan x="234 243 252 261 279 297 306 315 324 333 351 360 378 387 396 405 423 432 441 459 468 477 486 495 513 531 540 549 558 567" fill="#cdd6f4">markatool,oropenandcloseagroup</tspan></text>
 <path d="M4.5 468V486M895.5 468V486" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="481"><tspan x="36" fill="#cdd6f4" font-weight="bold">m</tspan><tspan x="234 243 252 261 279 288 306 315 324 333 342 360 369 378 387 396 414 423 432 441 450 468 477 486 495" fill="#cdd6f4">markorcleareveryshowntool</tspan></text>
+<text y="481"><tspan x="36 45 54 63 72 81 99 108 117 126 135" fill="#cdd6f4" font-weight="bold">right,Enter</tspan><tspan x="234 243 261 279 288 297 306 315 324 333 342 360 369 378 387 396 414 423 441 450 468 477 486 504 513 522 531" fill="#cdd6f4">onarequiredtool,gotoitsline</tspan></text>
 <path d="M4.5 486V504M895.5 486V504" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="499"><tspan x="36" fill="#cdd6f4" font-weight="bold">g</tspan><tspan x="234 243 252 261 270 288 297 315 324 333 342 351 360 369 387 396 405 414 423 432 441 459 468 486 495 504 513 522 531 540 549 558 576 585 603 612 621 630 648 657 675 684 693 702" fill="#cdd6f4">groupbystatus,preset,orcategory,orlistbyname</tspan></text>
+<text y="499"><tspan x="36" fill="#cdd6f4" font-weight="bold">m</tspan><tspan x="234 243 252 261 279 288 306 315 324 333 342 360 369 378 387 396 414 423 432 441 450 468 477 486 495" fill="#cdd6f4">markorcleareveryshowntool</tspan></text>
 <path d="M4.5 504V522M895.5 504V522" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="517"><tspan x="36" fill="#cdd6f4" font-weight="bold">u</tspan><tspan x="234 243 252 261 270 279 288 306 315 333 342 351 360 369 378 396 405 414 432 441 450 459 468 477 495 504 522 531 540 549 558 567 576 585 594 603 612 630 639 648 657 666" fill="#cdd6f4">installorupdatethemarkedorhighlightedtools</tspan></text>
+<text y="517"><tspan x="36" fill="#cdd6f4" font-weight="bold">g</tspan><tspan x="234 243 252 261 270 288 297 315 324 333 342 351 360 369 387 396 405 414 423 432 441 459 468 486 495 504 513 522 531 540 549 558 576 585 603 612 621 630 648 657 675 684 693 702" fill="#cdd6f4">groupbystatus,preset,orcategory,orlistbyname</tspan></text>
 <path d="M4.5 522V540M895.5 522V540" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="535"><tspan x="36 45 63" fill="#cdd6f4" font-weight="bold">r,x</tspan><tspan x="234 243 252 261 270 279 288 297 306 315 333 342 351 360 369 378 387 396 405" fill="#cdd6f4">reinstall,uninstall</tspan></text>
+<text y="535"><tspan x="36" fill="#cdd6f4" font-weight="bold">u</tspan><tspan x="234 243 252 261 270 279 288 306 315 333 342 351 360 369 378 396 405 414 432 441 450 459 468 477 495 504 522 531 540 549 558 567 576 585 594 603 612 630 639 648 657 666" fill="#cdd6f4">installorupdatethemarkedorhighlightedtools</tspan></text>
 <path d="M4.5 540V558M895.5 540V558" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="553"><tspan x="36" fill="#cdd6f4" font-weight="bold">b</tspan><tspan x="234 243 252 261 279 288 297 306 324 333 351 369 378 387 396 405 414 423 441 450 459 477 486 495 504 522 531 540 549" fill="#cdd6f4">rollbacktoaversionthetoolkept</tspan></text>
+<text y="553"><tspan x="36 45 63" fill="#cdd6f4" font-weight="bold">r,x</tspan><tspan x="234 243 252 261 270 279 288 297 306 315 333 342 351 360 369 378 387 396 405" fill="#cdd6f4">reinstall,uninstall</tspan></text>
 <path d="M4.5 558V576M895.5 558V576" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="571"><tspan x="36" fill="#cdd6f4" font-weight="bold">e</tspan><tspan x="234 243 252 261 279 297 306 315 324 333 342 360 369 378 387" fill="#cdd6f4">editaconfigfile</tspan></text>
+<text y="571"><tspan x="36" fill="#cdd6f4" font-weight="bold">b</tspan><tspan x="234 243 252 261 279 288 297 306 324 333 351 369 378 387 396 405 414 423 441 450 459 477 486 495 504 522 531 540 549" fill="#cdd6f4">rollbacktoaversionthetoolkept</tspan></text>
 <path d="M4.5 576V594M895.5 576V594" fill="none" stroke="#f5c2e7" stroke-width="1"/>
-<text y="589"><tspan x="36 45 63" fill="#cdd6f4" font-weight="bold">n,R</tspan><tspan x="234 243 252 270 288 297 306 315 324 342 351 360 369 387 396 405 414 423 432 441 450 468 477 495 504 513 522 531" fill="#cdd6f4">addatool,lookversionsupagain</tspan></text>
+<text y="589"><tspan x="36" fill="#cdd6f4" font-weight="bold">e</tspan><tspan x="234 243 252 261 279 297 306 315 324 333 342 360 369 378 387" fill="#cdd6f4">editaconfigfile</tspan></text>
 <path d="M4.5 594V612M895.5 594V612" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M4.5 612V630M895.5 612V630" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <text y="625"><tspan x="27 36 45 63 72 81 90 99" fill="#45475a" font-weight="bold">escClose</tspan></text>

@@ -3199,9 +3199,9 @@ impl App {
     }
 
     /// Deploys the dotfiles and applies every planned tool change, after
-    /// asking. With no tool to change and dotfiles waiting it runs without
-    /// asking, as `dfutil apply` does: the deploy, then the tools'
-    /// `post_apply` commands.
+    /// asking. With no tool to change it runs without asking, as
+    /// `dfutil apply` does: the deploy, then the tools' `post_apply`
+    /// commands, which run on every apply.
     fn apply_all(&mut self) -> Effect {
         if self.refuse_if_busy() {
             return Effect::None;
@@ -3218,17 +3218,7 @@ impl App {
         };
         let count = plan.changes().count();
         if count == 0 {
-            if self.dotfiles.pending() > 0 {
-                return self.start(JobRequest::Apply(plan));
-            }
-            let errors = plan.errors().count();
-            self.info(if errors > 0 {
-                format!("nothing to apply ({errors} tool(s) could not be looked up)")
-            } else {
-                "nothing to apply: every selected tool is up to date and no dotfile is waiting"
-                    .to_string()
-            });
-            return Effect::None;
+            return self.start(JobRequest::Apply(plan));
         }
         let mut lines = plan_lines(&plan);
         lines.push(String::new());

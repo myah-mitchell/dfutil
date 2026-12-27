@@ -815,7 +815,7 @@ fn apply_asks_first_and_then_starts_the_confirmed_plan() {
 }
 
 #[test]
-fn applying_with_no_tool_to_change_deploys_the_waiting_dotfiles() {
+fn applying_with_no_tool_to_change_runs_without_asking() {
     let mut fixture = Fixture::new();
     fixture.settle();
     // Installing the one tool alone leaves its dotfiles to deploy.
@@ -836,15 +836,20 @@ fn applying_with_no_tool_to_change_deploys_the_waiting_dotfiles() {
         JobRequest::Apply(plan) => assert_eq!(plan.changes().count(), 0),
         other => panic!("wrong request: {other:?}"),
     }
-    assert_eq!(request.label(), "deploying dotfiles");
+    assert_eq!(request.label(), "applying");
     assert!(fixture.app.modal.is_none());
     fixture.run(request);
     fixture.settle();
     assert_eq!(fixture.app.dotfiles.pending(), 0);
 
-    assert!(matches!(fixture.ch('a'), Effect::None));
+    // With nothing waiting at all it is still a run, since `post_apply`
+    // commands run on every apply. The status line says nothing changed.
+    let request = start_request(fixture.ch('a'));
+    assert!(matches!(request, JobRequest::Apply(_)), "{request:?}");
+    fixture.run(request);
+    fixture.settle();
     assert!(
-        fixture.status().contains("no dotfile is waiting"),
+        fixture.status().contains("applying: done, nothing changed"),
         "{}",
         fixture.status()
     );

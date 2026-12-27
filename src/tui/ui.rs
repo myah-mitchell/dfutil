@@ -2810,7 +2810,7 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("Everywhere", ""),
     (
         "a",
-        "deploy the dotfiles and apply every planned tool change (asks first)",
+        "deploy the dotfiles and apply every planned tool change (asks before a tool changes)",
     ),
     ("U", "sync the repos, deploy, and apply (asks first)"),
     ("L", "open the log (or click the job line)"),

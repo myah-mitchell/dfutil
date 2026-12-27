@@ -93,7 +93,7 @@ The line for dotfiles to deploy and the line for files edited in place each open
 | --- | --- |
 | `Right` on an open line, or on a line with no files under it | Goes to the tab that lists the line's work, with the cursor on the first thing waiting |
 | `Right` on a file's line | Goes to that file on the Dotfiles tab |
-| `a` | Deploys the dotfiles, then applies every planned tool change. With no tool change planned it deploys the dotfiles without asking |
+| `a` | Deploys the dotfiles, then applies every planned tool change. It asks before it changes a tool, and runs without asking when no tool change is planned |
 | `d`, `c`, `s` | Deploys, captures edits, syncs |
 | `o` | Chooses whether dfutil opens on this tab |
 

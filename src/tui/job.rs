@@ -71,7 +71,7 @@ impl JobRequest {
             JobRequest::LoadSync => "checking repos for changes".into(),
             JobRequest::LoadSchedule => "reading the update schedule".into(),
             JobRequest::Apply(plan) => match plan.changes().count() {
-                0 => "deploying dotfiles".into(),
+                0 => "applying".into(),
                 count => format!("applying {count} change(s)"),
             },
             JobRequest::Reinstall(names) => format!("reinstalling {}", names.join(", ")),
