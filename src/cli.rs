@@ -6,6 +6,7 @@ use crate::deploy;
 use crate::ops::{self, ApplyReport, Session};
 use crate::paths::{Paths, Scope};
 use crate::plan::{Action, Mode, Options, Plan};
+use crate::util::clean;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
@@ -1285,36 +1286,7 @@ impl Output {
             }));
             return;
         }
-        say!(
-            self,
-            "{:<20} {:<9} {:<18} {:<18} {:<10} STATUS",
-            "TOOL",
-            "SELECTED",
-            "INSTALLED",
-            "AVAILABLE",
-            "PIN"
-        );
-        for row in &plan.rows {
-            if !all && !row.selected && row.installed.is_none() {
-                continue;
-            }
-            let status = match row.action {
-                Action::Keep => "ok".to_string(),
-                Action::Available => String::new(),
-                Action::Error => format!("error: {}", row.error.clone().unwrap_or_default()),
-                action => format!("{action:?}: {}", row.why).to_lowercase(),
-            };
-            say!(
-                self,
-                "{:<20} {:<9} {:<18} {:<18} {:<10} {}",
-                row.name,
-                if row.selected { "yes" } else { "" },
-                row.installed.clone().unwrap_or_else(|| "-".into()),
-                row.available.clone().unwrap_or_else(|| "-".into()),
-                row.pin,
-                status
-            );
-        }
+        self.print(&status_text(plan, all));
         for note in &workspace.notes {
             say!(self, "note: {note}");
         }
@@ -1374,6 +1346,42 @@ impl Output {
     }
 }
 
+/// The table `dfutil status` prints: one line per tool that is selected or
+/// installed, or per known tool with `all`. A version, a reason, and an
+/// error can hold text from a release or from a tool's own output, so each
+/// goes through `clean`.
+fn status_text(plan: &Plan, all: bool) -> String {
+    let mut text = format!(
+        "{:<20} {:<9} {:<18} {:<18} {:<10} STATUS\n",
+        "TOOL", "SELECTED", "INSTALLED", "AVAILABLE", "PIN"
+    );
+    for row in &plan.rows {
+        if !all && !row.selected && row.installed.is_none() {
+            continue;
+        }
+        let status = match row.action {
+            Action::Keep => "ok".to_string(),
+            Action::Available => String::new(),
+            Action::Error => format!("error: {}", row.error.clone().unwrap_or_default()),
+            // Only the action is put in lower case: the reason quotes
+            // versions, which keep their spelling.
+            action => format!("{}: {}", format!("{action:?}").to_lowercase(), row.why),
+        };
+        text.push_str(&format!(
+            "{:<20} {:<9} {:<18} {:<18} {:<10} {}\n",
+            row.name,
+            if row.selected { "yes" } else { "" },
+            clean(row.installed.as_deref().unwrap_or("-")),
+            clean(row.available.as_deref().unwrap_or("-")),
+            row.pin,
+            clean(&status)
+        ));
+    }
+    text
+}
+
+/// The changes `dfutil plan` lists and `apply` asks about, cleaned the way
+/// the status table is.
 fn plan_text(plan: &Plan) -> String {
     let mut text = String::new();
     for row in plan.changes() {
@@ -1381,10 +1389,10 @@ fn plan_text(plan: &Plan) -> String {
             "{:<10} {:<20} {}\n",
             format!("{:?}", row.action).to_lowercase(),
             row.name,
-            row.why
+            clean(&row.why)
         ));
         for note in &row.notes {
-            text.push_str(&format!("{:<10} {:<20} note: {note}\n", "", ""));
+            text.push_str(&format!("{:<10} {:<20} note: {}\n", "", "", clean(note)));
         }
     }
     for row in plan.errors() {
@@ -1392,7 +1400,7 @@ fn plan_text(plan: &Plan) -> String {
             "{:<10} {:<20} {}\n",
             "error",
             row.name,
-            row.error.clone().unwrap_or_default()
+            clean(row.error.as_deref().unwrap_or_default())
         ));
     }
     if text.is_empty() {
@@ -1491,6 +1499,48 @@ mod tests {
         ];
         command.extend(arguments.iter().map(|argument| argument.to_string()));
         run_captured(Cli::parse_from(command))
+    }
+
+    #[test]
+    fn the_status_table_and_the_plan_print_no_control_character_from_a_release() {
+        use crate::plan::ToolRow;
+        let escape = "\u{1b}[2J";
+        let row = |name: &str, action: Action| ToolRow {
+            name: name.to_string(),
+            description: None,
+            category: None,
+            selected: true,
+            reasons: Vec::new(),
+            pin: "latest".to_string(),
+            installed: Some(format!("1.0.0{escape}")),
+            installed_method: None,
+            available: Some(format!("v1.1.0{escape}")),
+            method: None,
+            action,
+            why: format!("1.0.0{escape} -> v1.1.0{escape}"),
+            notes: vec![format!("built from source{escape}")],
+            error: Some(format!("no release{escape}\nfound")),
+            verified: false,
+            has_previous: false,
+            kept: Vec::new(),
+            held: false,
+            resolved: None,
+            in_scope: true,
+        };
+        let plan = Plan {
+            rows: vec![row("hello", Action::Upgrade), row("extra", Action::Error)],
+        };
+        for text in [status_text(&plan, false), plan_text(&plan)] {
+            // A line break ends each line and is the only control
+            // character left; the one inside the error is gone.
+            assert!(
+                !text.replace('\n', "").contains(char::is_control),
+                "{text:?}"
+            );
+            assert_eq!(text.lines().count(), 3, "{text:?}");
+            assert!(text.contains("1.0.0?[2J -> v1.1.0?[2J"), "{text:?}");
+            assert!(text.contains("no release?[2J?found"), "{text:?}");
+        }
     }
 
     #[test]
