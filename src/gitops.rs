@@ -67,6 +67,8 @@ pub fn clone_missing(workspace: &Workspace, log: &dyn Fn(String)) -> Result<Vec<
             std::fs::create_dir_all(parent)?;
         }
         let mut command = Command::new("git");
+        #[cfg(test)]
+        apart_from_the_developer(&mut command);
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", "--quiet"]);
@@ -450,7 +452,9 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn git_in(dir: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        apart_from_the_developer(&mut command);
+        let output = command
             .arg("-C")
             .arg(dir)
             .args([

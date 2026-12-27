@@ -1744,11 +1744,9 @@ token = { secret = true, description = "API token" }
         let (home, host, config) = setup();
         let repo = home.path().join("dotfiles");
         let git = |arguments: &[&str]| {
-            let status = std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(arguments)
-                .output()
-                .unwrap();
+            let mut command = std::process::Command::new("git");
+            crate::gitops::apart_from_the_developer(&mut command);
+            let status = command.current_dir(&repo).args(arguments).output().unwrap();
             assert!(status.status.success(), "{arguments:?}");
         };
         git(&["init", "--quiet"]);

@@ -639,8 +639,11 @@ pub fn init(
             );
         }
         log(format!("cloning {repo} into {}", destination.display()));
+        let mut command = std::process::Command::new("git");
+        #[cfg(test)]
+        gitops::apart_from_the_developer(&mut command);
         crate::util::run_checked(
-            std::process::Command::new("git")
+            command
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .args(["clone", "--quiet", "--", repo])
                 .arg(&destination),
