@@ -64,9 +64,12 @@ tools = ["extra"]
 const WIDTH: u16 = 140;
 const HEIGHT: u16 = 44;
 
-struct Fixture {
-    home: tempfile::TempDir,
-    app: App,
+pub(super) struct Fixture {
+    pub(super) home: tempfile::TempDir,
+    pub(super) app: App,
+    /// The size of the terminal the app is drawn into.
+    pub(super) width: u16,
+    pub(super) height: u16,
 }
 
 impl Fixture {
@@ -107,15 +110,24 @@ impl Fixture {
             &quiet,
         )
         .unwrap();
+        Self::over(home)
+    }
+
+    /// A fixture on a home that is set up already, its `host.toml` in the
+    /// usual place.
+    pub(super) fn over(home: tempfile::TempDir) -> Self {
+        let host = home.path().join(".config/dfutil/host.toml");
         let session = Session::load(&host, Some(home.path()), true).unwrap();
         Self {
             home,
             app: App::new(session),
+            width: WIDTH,
+            height: HEIGHT,
         }
     }
 
     /// Starts the UI again on the files as they are, as a new run would.
-    fn reopen(&mut self) {
+    pub(super) fn reopen(&mut self) {
         let host = self.home.path().join(".config/dfutil/host.toml");
         let session = Session::load(&host, Some(self.home.path()), true).unwrap();
         self.app = App::new(session);
@@ -130,7 +142,7 @@ impl Fixture {
     }
 
     /// Runs one job to completion on this thread, as the worker would.
-    fn run(&mut self, request: JobRequest) {
+    pub(super) fn run(&mut self, request: JobRequest) {
         let context = self.app.context();
         let result =
             job::run(request, &context, &|_line: String| {}).map_err(|error| format!("{error:#}"));
@@ -139,7 +151,7 @@ impl Fixture {
 
     /// Runs every queued refresh, standing in for the event loop's `pump`.
     /// The schedule lookup is faked: it would read the real systemd units.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..20 {
             match self.app.pump() {
                 Effect::Start(JobRequest::LoadSchedule) => {
@@ -159,12 +171,12 @@ impl Fixture {
     }
 
     /// Re-reads the dotfiles preview, as the app does after a change.
-    fn refresh_dotfiles(&mut self) {
+    pub(super) fn refresh_dotfiles(&mut self) {
         self.app.want(JobRequest::LoadDotfiles);
         self.settle();
     }
 
-    fn press(&mut self, code: KeyCode) -> Effect {
+    pub(super) fn press(&mut self, code: KeyCode) -> Effect {
         self.app.handle_key(KeyEvent::new_with_kind(
             code,
             KeyModifiers::NONE,
@@ -172,18 +184,23 @@ impl Fixture {
         ))
     }
 
-    fn ch(&mut self, character: char) -> Effect {
+    pub(super) fn ch(&mut self, character: char) -> Effect {
         self.press(KeyCode::Char(character))
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         for character in text.chars() {
             self.ch(character);
         }
     }
 
-    fn screen(&self) -> String {
-        buffer_text(&draw(&self.app, WIDTH, HEIGHT))
+    pub(super) fn screen(&self) -> String {
+        buffer_text(&self.buffer())
+    }
+
+    /// The app as the terminal would show it.
+    pub(super) fn buffer(&self) -> Buffer {
+        draw(&self.app, self.width, self.height)
     }
 
     fn status(&self) -> String {
@@ -194,9 +211,9 @@ impl Fixture {
             .unwrap_or_default()
     }
 
-    fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) -> Effect {
+    pub(super) fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) -> Effect {
         // Draw first, as the event loop does, so the hit map is current.
-        draw(&self.app, WIDTH, HEIGHT);
+        self.buffer();
         self.app.handle_mouse(MouseEvent {
             kind,
             column,
@@ -206,14 +223,14 @@ impl Fixture {
     }
 
     /// Left-clicks the first cell where `needle` appears on screen.
-    fn click_text(&mut self, needle: &str) -> Effect {
+    pub(super) fn click_text(&mut self, needle: &str) -> Effect {
         let (column, row) = position_of(&self.screen(), needle);
         self.mouse(MouseEventKind::Down(MouseButton::Left), column, row)
     }
 
     /// Left-clicks the region the last frame drew for `hit`.
-    fn click_hit(&mut self, hit: Hit) -> Effect {
-        draw(&self.app, WIDTH, HEIGHT);
+    pub(super) fn click_hit(&mut self, hit: Hit) -> Effect {
+        self.buffer();
         let rect = self
             .app
             .hits
@@ -222,7 +239,7 @@ impl Fixture {
         self.mouse(MouseEventKind::Down(MouseButton::Left), rect.x, rect.y)
     }
 
-    fn wheel_at(&mut self, needle: &str, down: bool) -> Effect {
+    pub(super) fn wheel_at(&mut self, needle: &str, down: bool) -> Effect {
         let (column, row) = position_of(&self.screen(), needle);
         let kind = if down {
             MouseEventKind::ScrollDown
@@ -234,7 +251,7 @@ impl Fixture {
 
     /// Shows `panel`'s tab, the cursor on the line that area's own cursor
     /// is on.
-    fn area(&mut self, panel: Panel) {
+    pub(super) fn area(&mut self, panel: Panel) {
         self.app.tab = Tab::of(panel);
         self.app.focus = panel;
     }
@@ -262,7 +279,7 @@ impl Fixture {
     }
 
     /// Opens every tool group, so each tool has a line.
-    fn open_all_groups(&mut self) {
+    pub(super) fn open_all_groups(&mut self) {
         for item in self.app.tool_items() {
             if let ToolItem::Header { key, .. } = item {
                 self.app.tools.open.insert(key, true);
@@ -271,7 +288,7 @@ impl Fixture {
     }
 
     /// Moves the Tools cursor onto `name`, opening its group if needed.
-    fn select_tool(&mut self, name: &str) {
+    pub(super) fn select_tool(&mut self, name: &str) {
         self.area(Panel::Tools);
         self.open_all_groups();
         let rows = self.app.tools.rows().to_vec();
@@ -309,7 +326,7 @@ impl Fixture {
     }
 
     /// Shows the Settings tab with the cursor on `row`.
-    fn select_setting(&mut self, row: SettingsRow) {
+    pub(super) fn select_setting(&mut self, row: SettingsRow) {
         self.area(Panel::Settings);
         let index = self
             .app
@@ -321,7 +338,7 @@ impl Fixture {
     }
 
     /// Shows the Settings tab with the cursor on the variable `name`.
-    fn select_var(&mut self, name: &str) {
+    pub(super) fn select_var(&mut self, name: &str) {
         self.select_setting(SettingsRow::Variable(name.into()));
     }
 
@@ -344,7 +361,7 @@ impl Fixture {
     }
 
     /// Moves the Dotfiles cursor onto `row`.
-    fn select_dot(&mut self, row: DotRow) {
+    pub(super) fn select_dot(&mut self, row: DotRow) {
         self.area(Panel::Dotfiles);
         let index = self
             .app
@@ -375,7 +392,7 @@ fn buffer_text(buffer: &Buffer) -> String {
 }
 
 /// The column and row of the first place `needle` appears in `screen`.
-fn position_of(screen: &str, needle: &str) -> (u16, u16) {
+pub(super) fn position_of(screen: &str, needle: &str) -> (u16, u16) {
     let (row, line) = screen
         .lines()
         .enumerate()
