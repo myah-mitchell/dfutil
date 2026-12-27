@@ -1211,11 +1211,13 @@ fn hook_pre_commit(
     Ok(1)
 }
 
-/// What a command printed to each of its streams.
+/// What a command printed: to each of its streams, and to both in the
+/// order it was written, which is what a terminal shows.
 #[derive(Default)]
 pub(crate) struct Captured {
     pub out: String,
     pub err: String,
+    pub shown: String,
 }
 
 /// Human or JSON output, to the process's own streams or kept for a test
@@ -1241,6 +1243,7 @@ impl Output {
                 };
                 // Writing to a string can't fail.
                 let _ = stream.write_fmt(text);
+                let _ = captured.shown.write_fmt(text);
             }
             None if error => eprint!("{text}"),
             None => print!("{text}"),
