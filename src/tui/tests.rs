@@ -1416,6 +1416,44 @@ fn the_schedule_row_shows_the_scheduled_update() {
 // ----- help, log, focus ----------------------------------------------------------
 
 #[test]
+fn the_help_dialog_cuts_no_line_off() {
+    let words =
+        |text: &str| -> Vec<String> { text.split_whitespace().map(str::to_string).collect() };
+    let written: Vec<String> = ui::HELP
+        .iter()
+        .flat_map(|(keys, what)| [words(keys), words(what)].concat())
+        .collect();
+    // Narrow, the old fixed width, and wider than any line.
+    for width in [40, 72, 200] {
+        let lines: Vec<String> = ui::help_lines(width)
+            .iter()
+            .map(|line| line.to_string())
+            .collect();
+        for line in &lines {
+            assert!(line.chars().count() <= width, "{width}: {line:?}");
+        }
+        let shown: Vec<String> = lines.iter().flat_map(|line| words(line)).collect();
+        assert_eq!(shown, written, "at {width} columns");
+    }
+
+    // On a terminal wide enough, the longest line is whole on the screen.
+    let mut fixture = Fixture::new();
+    fixture.ch('?');
+    let longest = ui::HELP.iter().map(|(_, what)| *what);
+    let longest = longest.max_by_key(|what| what.chars().count()).unwrap();
+    let mut screen = fixture.screen();
+    // The dialog is taller than the screen, and the line may be below it.
+    for _ in 0..100 {
+        if screen.contains(longest) {
+            break;
+        }
+        fixture.ch('j');
+        screen = fixture.screen();
+    }
+    assert!(screen.contains(longest), "{screen}");
+}
+
+#[test]
 fn help_scrolls_within_its_bounds_and_any_other_key_closes_it() {
     let mut fixture = Fixture::new();
     fixture.ch('?');

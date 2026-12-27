@@ -52,19 +52,19 @@
 <path d="M4.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 180V198M13.5 189.5H18M18 189.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="193"><tspan x="36 45 54 63 72 90 99 108 117 126 135 144 153" fill="#cdd6f4">toolsgrouping</tspan><tspan x="207 216 225 234 243 252" fill="#cdd6f4" font-weight="bold">status</tspan><tspan x="279 288 297 306 315 324 333 414 423 432 441 450 468 477 486 504 513 522 531 540 549 567 576 585 603 612 621 639 648 657 666 675 684 693 711 720 738 747 756 765 783 792 801 819 828 837" fill="#878ca4">defaultpullstherepos,andtheoptionsonthistabcan</tspan></text>
+<text y="193"><tspan x="36 45 54 63 72 90 99 108 117 126 135 144 153" fill="#cdd6f4">toolsgrouping</tspan><tspan x="207 216 225 234 243 252" fill="#cdd6f4" font-weight="bold">status</tspan><tspan x="279 288 297 306 315 324 333 414 423 432 441 450 468 477 486 504 513 522 531 540 549 567 576 585 603 612 621 630 639 657 666 675 684 693 702 720 729 747 756 765 774 792 801 810 828 837 846" fill="#878ca4">defaultpullstherepos,andeveryoptiononthistabbut</tspan></text>
 <path d="M4.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 198V216M13.5 207.5H18M18 207.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="211"><tspan x="36 45 54 72 81 90 99 108 117 126 135 153 162 171 180" fill="#cdd6f4">oldversionskept</tspan><tspan x="207" fill="#cdd6f4" font-weight="bold">1</tspan><tspan x="234 243 252 261 270 279 288 414 423 432 441 450 468 477 495 504 513 522 531 540 549 558 576 594 603 612 621 630 648 657 666 675 693 702 711 729 738 747 756 774 783 792 801 810 819 828" fill="#878ca4">defaultstillbechanged.Upullsthemandthenupdates</tspan></text>
+<text y="211"><tspan x="36 45 54 72 81 90 99 108 117 126 135 153 162 171 180" fill="#cdd6f4">oldversionskept</tspan><tspan x="207" fill="#cdd6f4" font-weight="bold">1</tspan><tspan x="234 243 252 261 270 279 288 414 423 432 450 459 468 477 486 495 504 522 531 540 558 567 576 594 603 612 621 639 648 657 675 684 693 702 711 729 738 756 765 774 783 792 801 810 819 837" fill="#878ca4">defaultthepaletteandthefontcanstillbechanged.U</tspan></text>
 <path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 216V234M13.5 225.5H18M18 225.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="229"><tspan x="36 45 54 63 72 81 90" fill="#cdd6f4">palette</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">none</tspan><tspan x="261 270 279 288 297 306 315 414 423 432 441 450 459 477 486 495 504 513 522 540 549 558 567 576 594 612 621 630 639 648 666 675 684 693 702 711 729 738 747 765 774 783 792 810 819 828 837" fill="#878ca4">defaultdfutilalone,sinceanewerdfutilmayreadwhat</tspan></text>
+<text y="229"><tspan x="36 45 54 63 72 81 90" fill="#cdd6f4">palette</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">none</tspan><tspan x="261 270 279 288 297 306 315 414 423 432 441 450 468 477 486 495 513 522 531 549 558 567 576 594 603 612 621 630 639 648 666 675 684 693 702 711 729 738 747 756 765 774 792 801 810 819 828 846" fill="#878ca4">defaultpullsthemandthenupdatesdfutilalone,sincea</tspan></text>
 <path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 234V252M13.5 243.5H18M18 243.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 234V252M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="247"><tspan x="36 45 54 63" fill="#cdd6f4">font</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">none</tspan><tspan x="261 270 279 288 297 306 315 414 423 432 441 459 468 477 495 504 513 522 531 540" fill="#878ca4">defaultthisonecan't.</tspan></text>
+<text y="247"><tspan x="36 45 54 63" fill="#cdd6f4">font</tspan><tspan x="207 216 225 234" fill="#cdd6f4" font-weight="bold">none</tspan><tspan x="261 270 279 288 297 306 315 414 423 432 441 450 468 477 486 495 504 513 531 540 549 567 576 585 594 612 621 630 639 657 666 675 684 702 711 720 738 747 756 765 774 783" fill="#878ca4">defaultnewerdfutilmayreadwhatthisonecan't.</tspan></text>
 <path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M13.5 252V270M13.5 261.5H18M18 261.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
 <path d="M400.5 252V270M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>

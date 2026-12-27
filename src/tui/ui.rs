@@ -2248,7 +2248,7 @@ fn problem_detail(app: &App, index: usize, width: usize) -> Detail {
     let (pill, stops) = match problem.kind {
         ProblemKind::Bad => (
             "config not loaded",
-            "dfutil reads nothing from the config files until every problem is fixed, so there are no tools or dotfiles to list and nothing is applied. Sync still pulls the repos, and the options on this tab can still be changed. U pulls them and then updates dfutil alone, since a newer dfutil may read what this one can't.",
+            "dfutil reads nothing from the config files until every problem is fixed, so there are no tools or dotfiles to list and nothing is applied. Sync still pulls the repos, and every option on this tab but the palette and the font can still be changed. U pulls them and then updates dfutil alone, since a newer dfutil may read what this one can't.",
         ),
         // The update then reads dfutil's own tool definition and no more.
         ProblemKind::Newer if workspace.is_bad() => (
@@ -2780,7 +2780,7 @@ fn button(keys: &'static str, code: KeyCode, label: &str, primary: bool) -> Butt
     }
 }
 
-const HELP: &[(&str, &str)] = &[
+pub(super) const HELP: &[(&str, &str)] = &[
     ("Tabs", ""),
     ("1-5, Tab, Shift-Tab", "show a tab (or click it)"),
     ("To do", "what is waiting: changes, deploys, edits, commits"),
@@ -2808,7 +2808,10 @@ const HELP: &[(&str, &str)] = &[
     ),
     ("v", "preview a template as it renders, or as its source"),
     ("Everywhere", ""),
-    ("a", "apply every planned tool change (asks first)"),
+    (
+        "a",
+        "deploy the dotfiles and apply every planned tool change (asks first)",
+    ),
     ("U", "sync the repos, deploy, and apply (asks first)"),
     ("L", "open the log (or click the job line)"),
     ("q, Esc", "quit; twice while a job runs"),
@@ -2850,10 +2853,14 @@ const HELP: &[(&str, &str)] = &[
     ("o", "open dfutil on this tab, or not"),
     ("Mouse", ""),
     ("click", "select; a tab, key chip, or button runs it"),
-    ("click a line", "open or close it, when it holds others"),
+    (
+        "click a line",
+        "open or close a group, a tool, or a section",
+    ),
+    ("a preset's arrow", "click it to open or close the preset"),
     (
         "double click",
-        "the same as Enter, on a line that holds none",
+        "the same as Enter, on a preset, a package, or a line that holds no others",
     ),
     (
         "scrollbar",
@@ -2880,23 +2887,41 @@ const HELP: &[(&str, &str)] = &[
 /// The keys of a menu, shown in its bottom border.
 const MENU_HINT: &str = " enter runs, esc closes ";
 
+/// The columns the help dialog gives the keys, before what they do.
+const HELP_KEYS: usize = 24;
+
+/// The columns a dialog's border and margin take from its width.
+const DIALOG_EDGES: u16 = 4;
+
+/// The help dialog's lines for a body `width` columns wide. What a key
+/// does wraps under itself when it doesn't fit beside the key.
+pub(super) fn help_lines(width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for (keys, what) in HELP {
+        if what.is_empty() {
+            lines.push(Line::styled(*keys, accent()));
+            continue;
+        }
+        let mut label = format!("  {keys:<22}");
+        for part in wrap(what, width.saturating_sub(HELP_KEYS)) {
+            let label = std::mem::replace(&mut label, " ".repeat(HELP_KEYS));
+            lines.push(Line::from(vec![
+                Span::styled(label, bold()),
+                Span::raw(part),
+            ]));
+        }
+    }
+    lines
+}
+
 fn draw_help(frame: &mut Frame, area: Rect, app: &App, scroll: usize) {
-    let lines: Vec<Line<'static>> = HELP
-        .iter()
-        .map(|(keys, what)| {
-            if what.is_empty() {
-                Line::styled(*keys, accent())
-            } else {
-                Line::from(vec![
-                    Span::styled(format!("  {keys:<22}"), bold()),
-                    Span::raw(*what),
-                ])
-            }
-        })
-        .collect();
+    // Wide enough for the longest line, when the terminal is.
+    let widest = HELP.iter().map(|(_, what)| what.chars().count()).max();
+    let width = ((HELP_KEYS + widest.unwrap_or(0)) as u16 + DIALOG_EDGES).min(area.width);
+    let lines = help_lines(width.saturating_sub(DIALOG_EDGES) as usize);
     let height = lines.len() as u16 + 4;
     let close = [button("esc", KeyCode::Esc, "Close", true)];
-    let body = dialog(frame, area, app, "Keys and mouse", (76, height), &close);
+    let body = dialog(frame, area, app, "Keys and mouse", (width, height), &close);
     scrolled(frame, body, app, lines, scroll);
 }
 
