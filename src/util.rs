@@ -24,6 +24,25 @@ pub fn clean(text: &str) -> String {
     out
 }
 
+/// `clean` for text of more than one line, as a command prints it: line
+/// breaks and tabs stay as they are, and every other control character
+/// becomes a `?`. A carriage return that ends a line stays too, so a diff
+/// of a file with Windows line ends prints as it is; anywhere else it
+/// would let the rest of the line overwrite the start.
+pub fn clean_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let ends_a_line = character == '\r' && characters.peek() == Some(&'\n');
+        match character {
+            '\n' | '\t' => out.push(character),
+            character if character.is_control() && !ends_a_line => out.push('?'),
+            character => out.push(character),
+        }
+    }
+    out
+}
+
 /// Writes `contents` to `path` through a temporary file in the same directory,
 /// so readers never see a half-written file. Creates parent directories.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {

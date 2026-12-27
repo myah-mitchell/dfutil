@@ -6,7 +6,7 @@ use crate::deploy;
 use crate::ops::{self, ApplyReport, Session};
 use crate::paths::{Paths, Scope};
 use crate::plan::{Action, Mode, Options, Plan};
-use crate::util::clean;
+use crate::util::{clean, clean_lines};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
@@ -463,7 +463,7 @@ fn dispatch(
         if !interactive {
             bail!("refusing to make changes without confirmation; pass --yes");
         }
-        print!("{plan_text}Proceed? [y/N] ");
+        print!("{}Proceed? [y/N] ", clean_lines(plan_text));
         std::io::stdout().flush()?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
@@ -932,7 +932,7 @@ impl From<&Session> for ShowConfig {
 }
 
 fn prompt(question: &str, hidden: bool) -> Result<String> {
-    print!("{question}");
+    print!("{}", clean_lines(question));
     std::io::stdout().flush()?;
     let toggle = |flag: &str| {
         std::process::Command::new("stty")
@@ -965,9 +965,11 @@ fn init_prompts(
     if ask_presets && !config.presets.is_empty() {
         println!("Presets:");
         for (name, preset) in &config.presets {
+            // Read from a repo that may have been cloned a moment ago.
             println!(
-                "  {name:<16} {}",
-                preset.description.clone().unwrap_or_default()
+                "  {:<16} {}",
+                clean(name),
+                clean(preset.description.as_deref().unwrap_or_default())
             );
         }
         let current = crate::config::HostConfig::load(host_path)?.presets;
@@ -1002,12 +1004,14 @@ fn init_prompts(
         if definition.default_value().is_some() {
             continue;
         }
+        // Read from a repo that may have been cloned a moment ago, and
+        // asked on one line.
         let description = definition
             .description()
-            .map(|text| format!(" ({text})"))
+            .map(|text| format!(" ({})", clean(text)))
             .unwrap_or_default();
         let value = prompt(
-            &format!("Value for `{name}`{description}, empty to skip: "),
+            &format!("Value for `{}`{description}, empty to skip: ", clean(name)),
             definition.is_secret(),
         )?;
         if !value.is_empty() {
@@ -1230,8 +1234,11 @@ struct Output {
 
 impl Output {
     /// Writes to standard error when `error`, else to standard output.
+    /// What a command prints can quote a release, a repo's commits, a file,
+    /// or a tool's own output, so no control character but a line break or
+    /// a tab gets through to the terminal.
     fn write(&self, error: bool, text: std::fmt::Arguments) {
-        use std::fmt::Write as _;
+        let text = clean_lines(&text.to_string());
         match &self.captured {
             Some(captured) => {
                 let mut captured = captured
@@ -1242,9 +1249,8 @@ impl Output {
                 } else {
                     &mut captured.out
                 };
-                // Writing to a string can't fail.
-                let _ = stream.write_fmt(text);
-                let _ = captured.shown.write_fmt(text);
+                stream.push_str(&text);
+                captured.shown.push_str(&text);
             }
             None if error => eprint!("{text}"),
             None => print!("{text}"),
@@ -1256,12 +1262,23 @@ impl Output {
         self.write(false, format_args!("{text}"));
     }
 
+    /// Prints a value as JSON. The serializer leaves the delete character
+    /// and the C1 controls as they are inside a string, which the writer
+    /// would turn into `?` and so change the value a script reads. They go
+    /// out as `\u` escapes instead, which is the same string to a parser.
     fn print_json(&self, value: serde_json::Value) {
-        say!(
-            self,
-            "{}",
-            serde_json::to_string_pretty(&value).unwrap_or_default()
-        );
+        use std::fmt::Write as _;
+        let serialized = serde_json::to_string_pretty(&value).unwrap_or_default();
+        let mut text = String::with_capacity(serialized.len());
+        for character in serialized.chars() {
+            if character.is_control() && character != '\n' {
+                // Writing to a string can't fail.
+                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            } else {
+                text.push(character);
+            }
+        }
+        say!(self, "{text}");
     }
 
     fn done(&self, changed: bool, message: &str, mut extra: serde_json::Value) {
@@ -1541,6 +1558,42 @@ mod tests {
             assert!(text.contains("1.0.0?[2J -> v1.1.0?[2J"), "{text:?}");
             assert!(text.contains("no release?[2J?found"), "{text:?}");
         }
+    }
+
+    #[test]
+    fn nothing_a_command_prints_carries_a_control_character() {
+        let output = Output {
+            json: false,
+            captured: Some(Mutex::default()),
+        };
+        say!(output, "note: built\rfrom\u{1b}[2J source\u{9b}");
+        warn!(output, "\tproblem\u{7}: two\nlines");
+        // A diff keeps the line ends of the file it is of.
+        output.print("a diff\u{1b}]0;title\u{7}\r\n+\tline\n");
+        let captured = output.captured.unwrap().into_inner().unwrap();
+        assert_eq!(
+            captured.out,
+            "note: built?from?[2J source?\na diff?]0;title?\r\n+\tline\n"
+        );
+        assert_eq!(captured.err, "\tproblem?: two\nlines\n");
+    }
+
+    #[test]
+    fn json_output_keeps_every_character_of_a_value() {
+        let output = Output {
+            json: true,
+            captured: Some(Mutex::default()),
+        };
+        let path = "a\u{7f}b\u{9b}c\u{1b}d\r\ne";
+        output.print_json(json!({ "path": path }));
+        let captured = output.captured.unwrap().into_inner().unwrap();
+        assert!(
+            captured.out.contains(r"a\u007fb\u009bc\u001bd\r\ne"),
+            "{}",
+            captured.out
+        );
+        let read: serde_json::Value = serde_json::from_str(&captured.out).unwrap();
+        assert_eq!(read["path"], path);
     }
 
     #[test]
