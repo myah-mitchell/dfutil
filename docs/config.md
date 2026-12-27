@@ -23,7 +23,7 @@ This page describes the files dfutil reads: `dfutil.toml` in a content repo, pal
 
 A content repo is a git repo with a `dfutil.toml` at its root, a `palettes/` directory, and one directory per dotfile package. Each host has a `host.toml`, by default at `~/.config/dfutil/host.toml`, that points at the repo and records this host's choices.
 
-Where both set something, the host wins: `host.toml`'s `palette`, `font`, `scope`, `build`, and `vars` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
+Where both set something, the host wins: the palette, font, scope, build mode, and variable values in `host.toml` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
 
 dfutil reads every file even when one of them is wrong, and reports what it finds. See [Config problems](#config-problems). Run `dfutil config validate` after editing.
 
@@ -53,7 +53,7 @@ Each message names the file that holds the mistake and the key. A parse error gi
 
 A `[vars]` entry with a key dfutil doesn't know is treated as secret until the key is fixed, so a misspelled `secret` never puts a value on screen.
 
-A bad config is all or nothing: one wrong file means dfutil uses no repo's tools, presets, packages, or variables, so it never acts on half a config. `dfutil status` then lists no tools, and the terminal UI lists the problems first. See [Fix a config problem](../README.md#fix-a-config-problem).
+A bad config is all or nothing: one wrong file means dfutil uses no repo's tools, presets, packages, or variables, so it never acts on half a config. `dfutil status` then lists no tools, and the terminal UI lists the problems first. See [Fix a config problem](settings.md#fix-a-config-problem).
 
 The `[settings]` of the files that did load still apply, so a sync pulls the way the repo asks. When the mistake is elsewhere in the main repo's file, its `[settings]` also applies and the sources it names are still pulled. When the file isn't valid TOML, or the mistake is in `[settings]` itself, a sync pulls with `--ff-only`.
 
@@ -86,7 +86,7 @@ Commands that edit one config file, such as `dfutil var set` and the options on 
 
 ## host.toml
 
-`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments, and so does the terminal UI.
+`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. The commands that change a host's choices, such as `dfutil install` and `dfutil var set`, edit it in place and keep its comments, and so does the terminal UI.
 
 ```toml
 dfutil_version = "0.1.0"    # written by dfutil
@@ -188,7 +188,13 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 
 ### Release downloads
 
-dfutil picks the asset matching the platform's glob, downloads it, and checks it against a published checksum when the release has one: either a `<asset>.sha256` sidecar or a list such as `checksums.txt`, `SHA256SUMS`, or `SHA-256.txt`. A mismatch fails the install. Archives (`.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar`, `.zip`, and single-file `.gz`) are unpacked; anything else is installed as a single file.
+dfutil picks the asset matching the platform's glob, downloads it, and checks it against a published checksum when the release has one. A mismatch fails the install. An archive is unpacked, and anything else is installed as a single file.
+
+| Kind of file | Names |
+| --- | --- |
+| Checksum beside the asset | `<asset>.sha256`, `<asset>.sha256sum`, or `<asset>.sha256.txt` |
+| Checksum list | Such as `checksums.txt`, `SHA256SUMS`, or `SHA-256.txt` |
+| Archive | `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar`, `.zip`, and a single-file `.gz` |
 
 GitHub limits unauthenticated API calls to 60 an hour. dfutil uses `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`, in that order. The token is only sent to `api.github.com`, so release assets in private repos can't be downloaded.
 
@@ -255,11 +261,19 @@ shells = []
 build = "source"  # optional: a preset can ask for source builds
 ```
 
-A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Each selected tool's `packages` then join the selection, except those the host lists in `exclude_packages`. Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
+A host's selection is built up in this order:
+
+1. The host's presets, expanded through `extends`.
+2. Plus the `tools` and `packages` in `host.toml`, minus its excludes.
+3. Plus anything a selected tool `requires`.
+4. Plus `settings.build_requires` when something builds from source, unless the host excludes them.
+5. Plus each selected tool's `packages`, except those the host lists in `exclude_packages`.
+
+Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. A tool that drops out doesn't bring its `packages`. `dfutil status` shows why each tool is selected.
 
 ## packages
 
-A package is a directory in the repo whose contents mirror `$HOME`. `zsh/.zshrc` deploys to `~/.zshrc`, and `zellij/.config/zellij/config.kdl` to `~/.config/zellij/config.kdl`. Declare each one:
+A package is a directory in the repo whose contents mirror `$HOME`. `zsh/.zshrc` deploys to `~/.zshrc`. `zellij/.config/zellij/config.kdl` deploys to `~/.config/zellij/config.kdl`. Declare each one:
 
 ```toml
 [packages.zellij]
@@ -275,11 +289,11 @@ description = "Claude Code settings and skills"
 target = ".claude"
 ```
 
-The `target` is a path under `$HOME`, written without a leading `/` or `~` and with no `..` part. Globs in `.linkignore` stay relative to the package directory.
+The `target` is a path under `$HOME`. It has no leading `/` or `~` and no `..` part. Globs in `.linkignore` stay relative to the package directory.
 
 Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
-The terminal UI's Dotfiles tab creates packages and files and moves existing files into a package. See [Add and edit dotfiles](../README.md#add-and-edit-dotfiles).
+The terminal UI's Dotfiles tab creates packages and files and moves existing files into a package. See [Add and edit dotfiles](dotfiles.md#add-and-edit-dotfiles).
 
 ## Templates and variables
 
@@ -313,11 +327,13 @@ api_token = { description = "Token for the API", secret = true }
 
 A variable can't reuse a built-in name, or start with `palette.` or `font.`. A host value for a name that no `[vars]` declares is left out of the templates, and dfutil notes the file and the name.
 
-The Settings tab of the terminal UI declares and removes variables as well. See [Add and set template variables](../README.md#add-and-set-template-variables).
+The Settings tab of the terminal UI declares and removes variables as well. See [Add and set template variables](settings.md#add-and-set-template-variables).
 
 ### Editing rendered files
 
-Editors write through the symlink into the rendered copy. `dfutil deploy` won't overwrite a rendered file that was edited this way; `dfutil capture` copies the edit back into the template instead. Unchanged lines keep their template text, and in changed lines any text equal to a variable's value is turned back into `{{ name }}`. Capture prints the lines where that happened, so a coincidental match can be checked. It refuses when the template or variables changed since the last render, since the edit can't be mapped safely then. `dfutil sync` and `dfutil update` capture first.
+Editors write through the symlink into the rendered copy. `dfutil deploy` won't overwrite a rendered file that was edited this way; `dfutil capture` copies the edit back into the template instead.
+
+Unchanged lines keep their template text, and in changed lines any text equal to a variable's value is turned back into `{{ name }}`. Capture prints the lines where that happened, so a coincidental match can be checked. It refuses when the template or variables changed since the last render, since the edit can't be mapped safely then. `dfutil sync` and `dfutil update` capture first.
 
 Capture writes to the template that renders to the edited copy. When that template moved, the edit goes into the template that deploys at the same path. While a package can't be read, such as one with a bad `.linkignore` pattern, capture reports each edit and writes nothing. When a plain file has taken the template's place, the edit can't be captured: deploy skips the file and keeps the copy. Put the edit in the plain file yourself, then run `dfutil deploy --force`.
 
@@ -382,14 +398,14 @@ path = "~/work-dotfiles"  # optional; defaults to ~/.local/share/dfutil/sources/
 
 dfutil clones missing sources on `sync` and `update`, using your own git credentials, so a private repo works over SSH or a credential helper. A source's `dfutil.toml` may add tools, presets, packages, variables, and palettes, and set `palette` and `font`. A tool or preset with the same name replaces the main repo's definition whole, and `dfutil config validate` notes it. A package directory present in both repos merges file by file, with the source winning.
 
-Source names use letters, digits, `.`, `_`, and `-`, and can't start with `.`.
+Source names use letters, digits, `.`, `_`, and `-`, and can't start with a dot.
 
 > [!WARNING]
 > A source is trusted as fully as the main repo. Its tools can run shell commands, and its dotfiles land in your home, so `dfutil update` on a schedule runs whatever the source's latest commit says. Only add repos you control.
 
 ## Sync and scheduled updates
 
-`dfutil sync` captures template edits, then for each repo stashes local changes (untracked files included), pulls with `--rebase` (or `--ff-only` under `pull = "ff-only"`), and reapplies the stash. If the pull or the reapply conflicts, the repo is put back exactly as it was and the run reports it, so a scheduled run never leaves conflict markers in live dotfiles.
+`dfutil sync` captures template edits, then for each repo stashes local changes, untracked files included, pulls, and reapplies the stash. The pull is a `--rebase`, or a `--ff-only` under `pull = "ff-only"`. If the pull or the reapply conflicts, the repo is put back exactly as it was and the run reports it, so a scheduled run never leaves conflict markers in live dotfiles.
 
 `dfutil schedule enable` installs a systemd user timer that runs `dfutil update --yes` daily (or weekly). Without a systemd user session it prints an equivalent crontab line to add by hand.
 
@@ -406,4 +422,12 @@ Source names use letters, digits, `.`, `_`, and `-`, and can't start with `.`.
 | `~/.local/state/dfutil/` | Install and deploy records, and the run lock |
 | `~/.cache/dfutil/` | Cached version lookups and downloads |
 
-With `scope = "system"`, tools go under `/usr/local/lib/dfutil/tools`, links under `/usr/local/bin`, and the install record in `/var/lib/dfutil/tools.json`. Dotfiles, init scripts, and the rest stay per user. The XDG base directory variables move the per-user paths as usual.
+With `scope = "system"`, three of these move, and dotfiles, init scripts, and the rest stay per user.
+
+| Path under `scope = "system"` | Holds |
+| --- | --- |
+| `/usr/local/lib/dfutil/tools/` | Installed tools |
+| `/usr/local/bin/` | Links to tool binaries |
+| `/var/lib/dfutil/tools.json` | The install record |
+
+The XDG base directory variables move the per-user paths as usual.
