@@ -261,7 +261,7 @@ pub fn notes_between<'a>(
         return tagged_available();
     };
     // Two builds of one version have no order, and are still two releases.
-    if from == to && build_named(installed) != build_named(available) {
+    if from == to && crate::version::build(installed) != crate::version::build(available) {
         return tagged_available();
     }
     let mut notes: Vec<(Version, &ReleaseNote)> = releases
@@ -479,28 +479,26 @@ fn decide(
 
 /// Script tools record what their version command printed (`1.2.3`), while
 /// the release tag may be `v1.2.3`; treat those as equal. Two builds of one
-/// version (`1.2.3+k3s1` and `v1.2.3+k3s2`) are different releases. A build
-/// only one of the two names decides nothing, since a tool need not print
-/// the build its tag carries. Neither does a build the tool prints its own
-/// way: the tag it was installed from is that release whatever it prints,
-/// so installing it once settles it.
+/// version (`1.2.3+k3s1` and `v1.2.3+k3s2`) are different releases.
+///
+/// The tag the tool was installed from says which build it is, whatever
+/// the tool prints: a tool need not print the build its tag carries, and
+/// may print one of its own. A record without that tag has only what the
+/// tool printed to go by, and there a build only one of the two names
+/// decides nothing.
 fn script_version_matches(record: &ToolRecord, tag: &str) -> bool {
     let parse = crate::version::Version::parse;
+    let build = crate::version::build;
     let reported = record.current.version.as_str();
-    let same_build = match (build_named(tag), build_named(reported)) {
-        (Some(tagged), Some(reported)) => tagged == reported,
-        _ => true,
+    let same_build = match (&record.current.tag, build(tag), build(reported)) {
+        (Some(installed_from), tagged, _) => build(installed_from) == tagged,
+        (None, Some(tagged), Some(reported)) => tagged == reported,
+        (None, _, _) => true,
     };
-    let installed_from_it = record.current.tag.as_deref() == Some(tag);
     record.method == Method::Script
         && parse(tag).is_some()
         && parse(tag) == parse(reported)
-        && (same_build || installed_from_it)
-}
-
-/// The build a version names after its `+`, such as `k3s1` in `v1.2.3+k3s1`.
-fn build_named(version: &str) -> Option<&str> {
-    version.split_once('+').map(|(_, build)| build)
+        && same_build
 }
 
 /// A script tool's version in the spelling of its release tags. The record
@@ -1108,6 +1106,12 @@ mod tests {
         assert!(script_version_matches(&settled, "v1.2.3+1"));
         assert!(!script_version_matches(&settled, "v1.2.3+2"));
         assert!(!script_version_matches(&settled, "v1.2.4+1"));
+        // A tool that prints no build still moves to the next build of
+        // its version.
+        let mut quiet = reported("ripgrep", "0.25.0");
+        quiet.current.tag = Some("v0.25.0+1".into());
+        assert!(script_version_matches(&quiet, "v0.25.0+1"));
+        assert!(!script_version_matches(&quiet, "v0.25.0+2"));
 
         // Only a leading `v` goes back on. A tag spelled another way, or a
         // version that is no number, leaves what the tool reported.

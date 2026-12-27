@@ -251,6 +251,8 @@ A link is only created or replaced when the path is empty, a link into dfutil's 
 
 `latest` and version pins skip prereleases; only a tag prefix pin picks them up. `dfutil apply` upgrades a tool when its pin resolves to a different version than the installed one, and reinstalls it when its definition changed (a new asset glob, say) or the build mode switched.
 
+Between two builds of one version, such as `v1.30.2+k3s1` and `v1.30.2+k3s2`, a pin takes the release published last. Git tags carry no date, so among tags it takes the higher build.
+
 ## presets
 
 ```toml
