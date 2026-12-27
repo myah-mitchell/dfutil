@@ -1,7 +1,7 @@
 //! Command-line interface. Every command has a `--json` form for ansible;
 //! JSON output always carries a top-level `changed` flag.
 
-use crate::config::{BuildMode, PresetDef, ToolDef, ToolKind};
+use crate::config::{BuildMode, PresetDef, ToolDef, ToolKind, Workspace};
 use crate::deploy;
 use crate::ops::{self, ApplyReport, Session};
 use crate::paths::{Paths, Scope};
@@ -79,8 +79,13 @@ pub enum Command {
         #[arg(required = true)]
         tools: Vec<String>,
     },
-    /// Switch a tool back to the version it had before its last install.
-    Rollback { tool: String },
+    /// Switch a tool back to the version it had before its last install,
+    /// or to another version it kept.
+    Rollback {
+        tool: String,
+        /// A kept version to go back to; the newest kept one when left out.
+        version: Option<String>,
+    },
     /// Sync repos, then install whatever changed (what the schedule runs).
     Update,
     /// Manage tool definitions.
@@ -386,8 +391,33 @@ pub fn run(cli: Cli) -> Result<i32> {
     }
 
     let mut session = Session::load(&host_path, cli.home.as_deref(), cli.offline)?;
+    if matches!(command, Command::Tui) {
+        crate::tui::run(session)?;
+        return Ok(0);
+    }
+    for problem in &session.workspace.problems {
+        eprintln!("dfutil: problem: {}", problem.message);
+    }
+    let code = dispatch(command, &mut session, cli.yes, interactive, &output, &log)?;
+    // A config that is bad fails the run, also when the command only looked.
+    Ok(if code == 0 && session.workspace.is_bad() {
+        2
+    } else {
+        code
+    })
+}
+
+/// Runs a command that works on a loaded host.
+fn dispatch(
+    command: Command,
+    session: &mut Session,
+    yes: bool,
+    interactive: bool,
+    output: &Output,
+    log: &(impl Fn(String) + Sync),
+) -> Result<i32> {
     let confirm = |plan_text: &str| -> Result<bool> {
-        if cli.yes {
+        if yes {
             return Ok(true);
         }
         if !interactive {
@@ -401,14 +431,12 @@ pub fn run(cli: Cli) -> Result<i32> {
     };
 
     match command {
-        Command::Init { .. } | Command::Hook(HookCommand::PreCommit { .. }) => unreachable!(),
-        Command::Tui => {
-            crate::tui::run(session)?;
-            Ok(0)
+        Command::Init { .. } | Command::Hook(HookCommand::PreCommit { .. }) | Command::Tui => {
+            unreachable!()
         }
         Command::Status { all } => {
             let plan = session.plan(&Options::default(), all)?;
-            output.plan(&plan, all, &session.workspace.notes);
+            output.plan(&plan, all, &session.workspace);
             Ok(0)
         }
         Command::Plan(args) => {
@@ -431,6 +459,7 @@ pub fn run(cli: Cli) -> Result<i32> {
                     "tools": plan.rows,
                     "dotfiles": deploy_items,
                     "notes": session.workspace.notes,
+                    "problems": session.workspace.problems,
                 }));
             } else {
                 for note in &session.workspace.notes {
@@ -443,7 +472,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         }
         Command::Apply(args) => {
             let options = args.options();
-            if !cli.yes {
+            if !yes {
                 let _locks = session.lock()?;
                 let plan = session.plan(&options, false)?;
                 if !plan.has_changes() && !output.json && args.only.is_some() {
@@ -491,8 +520,8 @@ pub fn run(cli: Cli) -> Result<i32> {
             let report = session.uninstall(&tools, &log)?;
             Ok(output.report(&report))
         }
-        Command::Rollback { tool } => {
-            let version = session.rollback(&tool)?;
+        Command::Rollback { tool, version } => {
+            let version = session.rollback(&tool, version.as_deref())?;
             output.done(
                 true,
                 &format!("{tool} is back on {version}"),
@@ -504,8 +533,8 @@ pub fn run(cli: Cli) -> Result<i32> {
             let report = session.update(&log)?;
             Ok(output.report(&report))
         }
-        Command::Tool(ToolCommand::Add(args)) => tool_add(&mut session, args, &output, &log),
-        Command::Preset(command) => preset(&mut session, command, &output),
+        Command::Tool(ToolCommand::Add(args)) => tool_add(session, args, output, &log),
+        Command::Preset(command) => preset(session, command, output),
         Command::Palette(PaletteCommand::List) => {
             let active = session.workspace.palette_name().map(str::to_string);
             let names: Vec<&String> = session.workspace.palettes.keys().collect();
@@ -561,29 +590,23 @@ pub fn run(cli: Cli) -> Result<i32> {
             Ok(output.report(&report))
         }
         Command::Var(VarCommand::List) => {
-            let vars = crate::deploy::template::workspace_vars(&session.workspace)?;
-            let rows: Vec<serde_json::Value> = session
-                .workspace
-                .config
-                .vars
-                .iter()
-                .map(|(name, definition)| {
-                    let value = vars.get(name).map(|value| if definition.is_secret() { "(secret)".to_string() } else { value.clone() });
-                    json!({ "name": name, "value": value, "secret": definition.is_secret(), "description": definition.description() })
-                })
-                .collect();
+            let rows = var_rows(session)?;
             if output.json {
-                output.print_json(json!({ "changed": false, "vars": rows }));
+                output.print_json(var_list_json(session, &rows));
             } else {
-                for row in &rows {
-                    let value = row["value"].as_str().unwrap_or("(not set)");
-                    println!("{:<24} {value}", row["name"].as_str().unwrap_or_default());
-                }
+                print!("{}", var_list_text(&rows));
             }
             Ok(0)
         }
         Command::Var(VarCommand::Set { name, value }) => {
-            if !session.workspace.config.vars.contains_key(&name) {
+            // A config that is bad lists no variables, so the files say.
+            let workspace = &session.workspace;
+            let declared = if workspace.is_bad() {
+                !workspace.files_declaring_var(&name).is_empty()
+            } else {
+                workspace.config.vars.contains_key(&name)
+            };
+            if !declared {
                 bail!("`{name}` isn't declared in [vars] of dfutil.toml");
             }
             crate::config_edit::host_var(&session.host_path, &name, &value)?;
@@ -753,20 +776,82 @@ pub fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
         Command::Config(ConfigCommand::Validate) => {
-            // Loading already validated; report the notes too.
             output.done(
                 false,
-                &validate_text(&session),
-                json!({ "notes": session.workspace.notes }),
+                &validate_text(session),
+                json!({
+                    "notes": session.workspace.notes,
+                    "problems": session.workspace.problems,
+                }),
             );
             Ok(0)
         }
         Command::Config(ConfigCommand::Show) => {
-            let text = toml::to_string_pretty(&serde_json::to_value(ShowConfig::from(&session))?)?;
-            print!("{text}");
+            print!("{}", shown_config(session)?);
             Ok(0)
         }
     }
+}
+
+/// Printed in place of a secret variable's value.
+const SECRET: &str = "(secret)";
+
+/// Printed in place of a value no config that loaded declares: nothing says
+/// it isn't a secret.
+const HIDDEN: &str = "(hidden)";
+
+/// One row for each declared variable: its name, the value this host
+/// renders with (a secret's is replaced by [`SECRET`], and one that isn't
+/// set is null), whether it is secret, and its description.
+fn var_rows(session: &Session) -> Result<Vec<serde_json::Value>> {
+    let vars = crate::deploy::template::workspace_vars(&session.workspace)?;
+    Ok(session
+        .workspace
+        .config
+        .vars
+        .iter()
+        .map(|(name, definition)| {
+            let value = vars.get(name).map(|value| {
+                if definition.is_secret() {
+                    SECRET.to_string()
+                } else {
+                    value.clone()
+                }
+            });
+            json!({
+                "name": name,
+                "value": value,
+                "secret": definition.is_secret(),
+                "description": definition.description(),
+            })
+        })
+        .collect())
+}
+
+/// What `var list --json` prints.
+fn var_list_json(session: &Session, rows: &[serde_json::Value]) -> serde_json::Value {
+    json!({
+        "changed": false,
+        "vars": rows,
+        "problems": session.workspace.problems,
+    })
+}
+
+/// What `var list` prints: one line for each variable.
+fn var_list_text(rows: &[serde_json::Value]) -> String {
+    rows.iter()
+        .map(|row| {
+            let value = row["value"].as_str().unwrap_or("(not set)");
+            format!("{:<24} {value}\n", row["name"].as_str().unwrap_or_default())
+        })
+        .collect()
+}
+
+/// What `config show` prints: this host's choices and what they select, as
+/// TOML.
+fn shown_config(session: &Session) -> Result<String> {
+    let shown = serde_json::to_value(ShowConfig::from(session))?;
+    Ok(toml::to_string_pretty(&shown)?)
 }
 
 #[derive(Serialize)]
@@ -781,8 +866,19 @@ struct ShowConfig {
 
 impl From<&Session> for ShowConfig {
     fn from(session: &Session) -> Self {
+        // A variable's value is printed only when a config that loaded
+        // declares it and doesn't mark it secret. A config that is bad
+        // declares none, so every value is hidden then.
+        let mut host = session.workspace.host.clone();
+        for (name, value) in &mut host.vars {
+            match session.workspace.config.vars.get(name) {
+                Some(definition) if !definition.is_secret() => {}
+                Some(_) => *value = SECRET.into(),
+                None => *value = HIDDEN.into(),
+            }
+        }
         Self {
-            host: session.workspace.host.clone(),
+            host,
             selected_tools: session.selection.tools.clone(),
             selected_packages: session.selection.packages.clone(),
             shells: session.selection.shells.clone(),
@@ -878,14 +974,22 @@ fn init_prompts(
     Ok(())
 }
 
+/// The problems themselves are already on stderr, from the load.
 fn validate_text(session: &Session) -> String {
-    let mut text = format!(
-        "configuration is valid: {} tools, {} presets, {} packages, {} palettes",
-        session.workspace.config.tools.len(),
-        session.workspace.config.presets.len(),
-        session.workspace.config.packages.len(),
-        session.workspace.palettes.len()
-    );
+    let mut text = if session.workspace.is_bad() {
+        match session.workspace.problems.len() {
+            1 => "configuration is not valid: 1 problem".to_string(),
+            count => format!("configuration is not valid: {count} problems"),
+        }
+    } else {
+        format!(
+            "configuration is valid: {} tools, {} presets, {} packages, {} palettes",
+            session.workspace.config.tools.len(),
+            session.workspace.config.presets.len(),
+            session.workspace.config.packages.len(),
+            session.workspace.palettes.len()
+        )
+    };
     for note in &session.workspace.notes {
         text.push_str(&format!("\nnote: {note}"));
     }
@@ -922,11 +1026,13 @@ fn tool_add(
     let file = args
         .file
         .unwrap_or_else(|| session.workspace.main_config_file());
+    // A definition can only be checked against a config that loads.
+    session.workspace.checked_for_edit()?;
     crate::config_edit::add_tool(&file, &args.name, &tool)?;
-    if let Err(error) = session.reload() {
-        // Leave the file as it was before the bad definition went in.
+    session.reload()?;
+    if let Err(problem) = session.workspace.checked_for_edit() {
         bail!(
-            "{error:#}\nThe new definition is in {}; fix or remove it.",
+            "{problem:#}\nThe new definition is in {}; fix or remove it.",
             file.display()
         );
     }
@@ -978,13 +1084,20 @@ fn preset(session: &mut Session, command: PresetCommand, output: &Output) -> Res
                 ..PresetDef::default()
             };
             let file = session.workspace.main_config_file();
+            // A preset can only be checked against a config that loads.
+            session.workspace.checked_for_edit()?;
             crate::config_edit::add_preset(&file, &name, &preset)?;
+            session.reload()?;
+            if let Err(problem) = session.workspace.checked_for_edit() {
+                bail!(
+                    "{problem:#}\nThe new preset is in {}; fix or remove it.",
+                    file.display()
+                );
+            }
+            // Only a preset that loads is selected.
             if select {
                 crate::config_edit::host_list(&session.host_path, "presets", &name, true)?;
             }
-            session.reload().with_context(|| {
-                format!("the new preset is in {}; fix or remove it", file.display())
-            })?;
             output.done(
                 true,
                 &format!("added presets.{name} to {}", file.display()),
@@ -992,6 +1105,8 @@ fn preset(session: &mut Session, command: PresetCommand, output: &Output) -> Res
             );
         }
         PresetCommand::Select { name } => {
+            // A config that is bad lists no presets to look the name up in.
+            session.workspace.checked_for_edit()?;
             if !session.workspace.config.presets.contains_key(&name) {
                 bail!("no preset named `{name}`");
             }
@@ -1022,6 +1137,15 @@ fn hook_pre_commit(
     repo: &std::path::Path,
 ) -> Result<i32> {
     let workspace = crate::config::Workspace::load(host_path, home)?;
+    // Which values are secret comes from the config, so one that didn't load
+    // can't vouch for the commit.
+    if workspace.is_bad() {
+        eprintln!("dfutil: commit blocked; the config has a problem, so secrets can't be checked:");
+        for problem in &workspace.problems {
+            eprintln!("  {}", problem.message);
+        }
+        return Ok(1);
+    }
     let secrets = crate::deploy::template::secret_values(&workspace);
     let leaks = crate::gitops::staged_leaks(repo, &secrets)?;
     if leaks.is_empty() {
@@ -1060,9 +1184,14 @@ impl Output {
         }
     }
 
-    fn plan(&self, plan: &Plan, all: bool, notes: &[String]) {
+    fn plan(&self, plan: &Plan, all: bool, workspace: &Workspace) {
         if self.json {
-            self.print_json(json!({ "changed": false, "tools": plan.rows, "notes": notes }));
+            self.print_json(json!({
+                "changed": false,
+                "tools": plan.rows,
+                "notes": workspace.notes,
+                "problems": workspace.problems,
+            }));
             return;
         }
         println!(
@@ -1089,7 +1218,7 @@ impl Output {
                 status
             );
         }
-        for note in notes {
+        for note in &workspace.notes {
             println!("note: {note}");
         }
     }
@@ -1136,7 +1265,8 @@ impl Output {
             for note in &report.notes {
                 println!("note: {note}");
             }
-            if !report.changed() && !report.failed() {
+            // A config that can't be applied is not up to date.
+            if !report.changed() && !report.failed() && report.problems.is_empty() {
                 println!("everything is up to date");
             }
         }
@@ -1219,4 +1349,271 @@ fn capture_text(edit: &deploy::Edited, dry_run: bool) -> String {
         (None, None) => {}
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch home with a repo holding one variable and a host that
+    /// points at it. Returns the home and the two config files.
+    fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("dotfiles");
+        std::fs::create_dir_all(&repo).unwrap();
+        let config = repo.join("dfutil.toml");
+        std::fs::write(&config, "[vars]\neditor = \"nvim\"\n").unwrap();
+        let host = home.path().join(".config/dfutil/host.toml");
+        let quiet = |_: String| {};
+        ops::init(&host, home.path(), "~/dotfiles", None, vec![], None, &quiet).unwrap();
+        (home, host, config)
+    }
+
+    fn run_in(home: &std::path::Path, host: &std::path::Path, arguments: &[&str]) -> Result<i32> {
+        let mut command = vec![
+            "dfutil".to_string(),
+            "--offline".to_string(),
+            "--yes".to_string(),
+            "--home".to_string(),
+            home.display().to_string(),
+            "--host-config".to_string(),
+            host.display().to_string(),
+        ];
+        command.extend(arguments.iter().map(|argument| argument.to_string()));
+        run(Cli::parse_from(command))
+    }
+
+    #[test]
+    fn a_config_that_is_bad_fails_every_command_and_stops_the_ones_that_change() {
+        let (home, host, config) = setup();
+        for command in [&["status"][..], &["config", "validate"], &["apply"]] {
+            assert_eq!(
+                run_in(home.path(), &host, command).unwrap(),
+                0,
+                "{command:?}"
+            );
+        }
+
+        std::fs::write(&config, "[vars\n").unwrap();
+        // Looking still works, and says the run failed.
+        for command in [&["status"][..], &["plan"], &["config", "validate"]] {
+            assert_eq!(
+                run_in(home.path(), &host, command).unwrap(),
+                2,
+                "{command:?}"
+            );
+        }
+        // Changing is refused outright.
+        for command in [&["apply"][..], &["deploy"], &["update"]] {
+            let error = run_in(home.path(), &host, command).unwrap_err().to_string();
+            assert!(
+                error.contains("nothing is applied until this is fixed"),
+                "{command:?}: {error}"
+            );
+        }
+        // A sync pulls what it can and reports the run as failed.
+        assert_eq!(run_in(home.path(), &host, &["sync"]).unwrap(), 2);
+
+        // A file from a newer dfutil alone doesn't fail a command that looks.
+        std::fs::write(&config, "dfutil_version = \"999.0.0\"\n").unwrap();
+        assert_eq!(run_in(home.path(), &host, &["status"]).unwrap(), 0);
+        assert!(run_in(home.path(), &host, &["apply"]).is_err());
+    }
+
+    /// A host with a plain variable it overrides, one it leaves unset, a
+    /// secret, and a value no config declares.
+    fn setup_with_vars() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (home, host, config) = setup();
+        std::fs::write(
+            &config,
+            r#"[vars]
+editor = "nvim"
+git_email = { description = "Commit email" }
+token = { secret = true, description = "API token" }
+"#,
+        )
+        .unwrap();
+        for (name, value) in [
+            ("editor", "hx"),
+            ("token", "hunter2-token"),
+            ("stale", "left-behind"),
+        ] {
+            crate::config_edit::host_var(&host, name, value).unwrap();
+        }
+        (home, host, config)
+    }
+
+    #[test]
+    fn var_list_shows_each_variable_and_never_a_secret() {
+        let (home, host, config) = setup_with_vars();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                json!({ "name": "editor", "value": "hx", "secret": false, "description": null }),
+                json!({ "name": "git_email", "value": null, "secret": false, "description": "Commit email" }),
+                json!({ "name": "token", "value": "(secret)", "secret": true, "description": "API token" }),
+            ]
+        );
+        assert_eq!(
+            var_list_text(&rows),
+            format!(
+                "{:<24} hx\n{:<24} (not set)\n{:<24} (secret)\n",
+                "editor", "git_email", "token"
+            )
+        );
+        let listed = var_list_json(&session, &rows);
+        assert_eq!(listed["changed"], json!(false));
+        assert_eq!(listed["vars"], json!(rows));
+        assert_eq!(listed["problems"], json!([]));
+        assert!(!listed.to_string().contains("hunter2"));
+        assert_eq!(run_in(home.path(), &host, &["var", "list"]).unwrap(), 0);
+        assert_eq!(
+            run_in(home.path(), &host, &["--json", "var", "list"]).unwrap(),
+            0
+        );
+
+        // A default is listed until the host sets its own value, and a
+        // secret is hidden wherever its value comes from.
+        std::fs::write(
+            &config,
+            "[vars]\neditor = \"nvim\"\ntoken = { secret = true, value = \"fallback-token\" }\n",
+        )
+        .unwrap();
+        std::fs::write(&host, "repo = \"~/dotfiles\"\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert_eq!(rows[0]["value"], json!("nvim"));
+        assert_eq!(rows[1]["value"], json!("(secret)"));
+        assert!(!var_list_text(&rows).contains("fallback"));
+
+        // A config that is bad declares no variable: the list is empty, the
+        // problem is in the JSON, and the command fails.
+        std::fs::write(&config, "[vars\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let rows = var_rows(&session).unwrap();
+        assert!(rows.is_empty() && var_list_text(&rows).is_empty());
+        let listed = var_list_json(&session, &rows);
+        assert_eq!(listed["problems"].as_array().map(Vec::len), Some(1));
+        assert_eq!(listed["problems"][0]["kind"], json!("bad"));
+        assert_eq!(run_in(home.path(), &host, &["var", "list"]).unwrap(), 2);
+    }
+
+    #[test]
+    fn config_show_prints_no_value_that_may_be_a_secret() {
+        let (home, host, config) = setup_with_vars();
+        let shown = |session: &Session| {
+            let text = shown_config(session).unwrap();
+            assert!(
+                !text.contains("hunter2") && !text.contains("left-behind"),
+                "{text}"
+            );
+            let table: toml::Table = text.parse().unwrap();
+            table["host"]["vars"].clone()
+        };
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let vars = shown(&session);
+        assert_eq!(vars["editor"].as_str(), Some("hx"));
+        assert_eq!(vars["token"].as_str(), Some("(secret)"));
+        // No config declares it, so nothing says it isn't a secret.
+        assert_eq!(vars["stale"].as_str(), Some("(hidden)"));
+        // The file itself keeps the values.
+        let text = std::fs::read_to_string(&host).unwrap();
+        assert!(text.contains("hunter2-token"), "{text}");
+
+        // A config that is bad declares nothing, so every value is hidden.
+        std::fs::write(&config, "[vars\n").unwrap();
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let vars = shown(&session);
+        for name in ["editor", "token", "stale"] {
+            assert_eq!(vars[name].as_str(), Some("(hidden)"), "{name}");
+        }
+        assert_eq!(run_in(home.path(), &host, &["config", "show"]).unwrap(), 2);
+    }
+
+    #[test]
+    fn an_edit_that_breaks_the_config_says_so() {
+        let (home, host, config) = setup();
+        let good = std::fs::read_to_string(&config).unwrap();
+        let failure = |arguments: &[&str]| {
+            let error = run_in(home.path(), &host, arguments).unwrap_err();
+            format!("{error:#}")
+        };
+
+        // A preset of a tool nobody defines goes in, and the run says so.
+        let error = failure(&["preset", "create", "extra", "--tools", "nope"]);
+        assert!(error.contains("unknown tool `nope`"), "{error}");
+        assert!(error.contains("fix or remove it"), "{error}");
+
+        // The config is bad now. What has to be checked against it says why
+        // it can't be, and writes nothing.
+        let broken = std::fs::read_to_string(&config).unwrap();
+        let host_before = std::fs::read_to_string(&host).unwrap();
+        for command in [
+            &["preset", "select", "extra"][..],
+            &["preset", "create", "more"],
+            &["tool", "add", "thing", "--repo", "example/thing"],
+        ] {
+            let error = failure(command);
+            assert!(
+                error.contains("the config doesn't load"),
+                "{command:?}: {error}"
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), broken);
+            assert_eq!(std::fs::read_to_string(&host).unwrap(), host_before);
+        }
+        // A declared variable's value is still set, and an undeclared one
+        // still isn't.
+        assert_eq!(
+            run_in(home.path(), &host, &["var", "set", "editor", "vim"]).unwrap(),
+            2
+        );
+        let host_text = std::fs::read_to_string(&host).unwrap();
+        assert!(host_text.contains("editor = \"vim\""), "{host_text}");
+        let error = failure(&["var", "set", "nope", "x"]);
+        assert!(error.contains("isn't declared"), "{error}");
+
+        std::fs::write(&config, &good).unwrap();
+        assert_eq!(run_in(home.path(), &host, &["status"]).unwrap(), 0);
+
+        // A tool with a pin that can't be read goes in the same way.
+        let error = failure(&[
+            "tool",
+            "add",
+            "thing",
+            "--repo",
+            "example/thing",
+            "--pin",
+            "1*2",
+        ]);
+        assert!(error.contains("fix or remove it"), "{error}");
+
+        // A preset that doesn't load is not selected on this host.
+        std::fs::write(&config, &good).unwrap();
+        let error = failure(&["preset", "create", "extra", "--tools", "nope", "--select"]);
+        assert!(error.contains("unknown tool `nope`"), "{error}");
+        let host_text = std::fs::read_to_string(&host).unwrap();
+        assert!(!host_text.contains("extra"), "{host_text}");
+    }
+
+    #[test]
+    fn the_commit_hook_refuses_while_the_config_is_bad() {
+        let (home, host, config) = setup();
+        let repo = home.path().join("dotfiles");
+        let git = |arguments: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "{arguments:?}");
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", "dfutil.toml"]);
+        assert_eq!(hook_pre_commit(&host, Some(home.path()), &repo).unwrap(), 0);
+
+        std::fs::write(&config, "[vars\n").unwrap();
+        assert_eq!(hook_pre_commit(&host, Some(home.path()), &repo).unwrap(), 1);
+    }
 }

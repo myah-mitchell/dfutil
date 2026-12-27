@@ -86,6 +86,7 @@ impl Selection {
         }
 
         selection.drop_unmet_requirements(workspace, &mut skipped, &mut notes);
+        selection.add_tool_packages(workspace);
 
         let platform = &workspace.platform;
         selection.packages.retain(|name| {
@@ -128,6 +129,22 @@ impl Selection {
                     .or_default()
                     .push(format!("required by {tool_name}"));
             }
+        }
+    }
+
+    /// Adds the dotfile packages of every selected tool, except those the
+    /// host excludes.
+    fn add_tool_packages(&mut self, workspace: &Workspace) {
+        for name in &self.tools {
+            let Some(tool) = workspace.config.tools.get(name) else {
+                continue;
+            };
+            self.packages.extend(
+                tool.packages
+                    .iter()
+                    .filter(|package| !workspace.host.exclude_packages.contains(package))
+                    .cloned(),
+            );
         }
     }
 
@@ -470,6 +487,62 @@ mod tests {
         let selection = Selection::compute(&workspace).unwrap();
         assert_eq!(selection.tools.iter().collect::<Vec<_>>(), ["ripgrep"]);
         assert!(selection.packages.is_empty());
+    }
+
+    /// SAMPLE with a `rg-config` package linked to the ripgrep tool.
+    fn with_tool_package() -> String {
+        SAMPLE
+            .replace("[packages]\n", "[packages]\nrg-config = {}\n")
+            .replace("pin = \"14\"", "pin = \"14\"\npackages = [\"rg-config\"]")
+    }
+
+    #[test]
+    fn selected_tools_bring_their_packages() {
+        let home = tempfile::tempdir().unwrap();
+        let host = HostConfig {
+            tools: vec!["ripgrep".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &with_tool_package(), host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert_eq!(selection.packages.iter().collect::<Vec<_>>(), ["rg-config"]);
+    }
+
+    #[test]
+    fn unselected_tools_bring_no_packages() {
+        let home = tempfile::tempdir().unwrap();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            exclude_tools: vec!["ripgrep".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &with_tool_package(), host.clone()).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.packages.contains("rg-config"));
+
+        // Nor does a tool that drops out for want of a release asset.
+        let repo = with_tool_package().replace("assets.linux-x86_64", "assets.linux-aarch64");
+        let host = HostConfig {
+            exclude_tools: Vec::new(),
+            ..host
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(!selection.packages.contains("rg-config"));
+    }
+
+    #[test]
+    fn excluded_packages_stay_out_of_tool_packages() {
+        let home = tempfile::tempdir().unwrap();
+        let host = HostConfig {
+            presets: vec!["base".into()],
+            exclude_packages: vec!["rg-config".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &with_tool_package(), host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(!selection.packages.contains("rg-config"));
     }
 
     #[test]

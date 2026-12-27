@@ -44,7 +44,6 @@ impl Platform {
 /// A platform condition. Every field that is set must match; an empty
 /// condition always matches.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct When {
     /// Operating systems this applies to (`linux`, `macos`).
     #[serde(

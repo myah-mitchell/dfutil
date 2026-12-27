@@ -49,6 +49,8 @@ assets.linux-aarch64 = "starship-aarch64-unknown-linux-musl.tar.gz"
 init.zsh = "starship init zsh"
 init.bash = "starship init bash"
 init.nushell = "starship init nu"
+# The prompt config is deployed wherever this tool is selected.
+packages = ["starship"]
 
 [tools.zoxide]
 description = "Smarter cd"

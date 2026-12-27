@@ -2,17 +2,19 @@
 //! state lock for its duration, so a scheduled update and an open TUI never
 //! write at once.
 
-use crate::config::{HostConfig, Workspace};
+use crate::config::{
+    BuildMode, HostConfig, Problem, ProblemKind, SELF_TOOL, VERSION, Workspace, written_by,
+};
 use crate::deploy;
 use crate::fonts;
 use crate::gitops::{self, SyncReport, SyncResult};
 use crate::plan::{self, Mode, Options, Plan};
 use crate::remote::Remote;
 use crate::selection::Selection;
-use crate::state::{self, DeployState, Lock, ToolState};
+use crate::state::{self, DeployState, Lock, Method, ToolState};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,11 +33,20 @@ pub struct Session {
 /// Progress callback.
 pub type Log<'a> = &'a (dyn Fn(String) + Sync);
 
+/// Works out what the host selects. A config that is bad selects nothing.
+fn select(workspace: &mut Workspace) -> Result<Selection> {
+    if workspace.is_bad() {
+        return Ok(Selection::default());
+    }
+    let selection = Selection::compute(workspace)?;
+    workspace.notes.extend(selection.notes.iter().cloned());
+    Ok(selection)
+}
+
 impl Session {
     pub fn load(host_path: &Path, home_override: Option<&Path>, offline: bool) -> Result<Self> {
         let mut workspace = Workspace::load(host_path, home_override)?;
-        let selection = Selection::compute(&workspace)?;
-        workspace.notes.extend(selection.notes.iter().cloned());
+        let selection = select(&mut workspace)?;
         let ttl = Duration::from_secs(workspace.config.settings.cache_ttl.unwrap_or(3600));
         let remote = Remote::new(&workspace.paths.cache_dir, ttl, offline);
         Ok(Self {
@@ -50,11 +61,21 @@ impl Session {
     /// Re-reads every config file (after a sync or an edit).
     pub fn reload(&mut self) -> Result<()> {
         self.workspace = Workspace::load(&self.host_path, self.home_override.as_deref())?;
-        self.selection = Selection::compute(&self.workspace)?;
-        self.workspace
-            .notes
-            .extend(self.selection.notes.iter().cloned());
+        self.selection = select(&mut self.workspace)?;
         Ok(())
+    }
+
+    /// Refuses while the config has a problem. `only` names the tools a run
+    /// is held to: a file from a newer dfutil still lets dfutil install its
+    /// own update, since that is the fix.
+    pub(crate) fn check(&self, only: Option<&BTreeSet<String>>) -> Result<()> {
+        let own_update = !self.workspace.is_bad()
+            && only
+                .is_some_and(|only| !only.is_empty() && only.iter().all(|name| name == SELF_TOOL));
+        if own_update {
+            return Ok(());
+        }
+        self.workspace.checked()
     }
 
     /// Takes the state locks every changing operation holds.
@@ -79,7 +100,13 @@ impl Session {
 
     /// Plans tool changes. With `everything`, also looks up versions of
     /// tools that aren't selected, for listing.
+    ///
+    /// A config that is bad plans nothing: with no tools known, every
+    /// installed tool would look like one to remove.
     pub fn plan(&self, options: &Options, everything: bool) -> Result<Plan> {
+        if self.workspace.is_bad() {
+            return Ok(Plan { rows: Vec::new() });
+        }
         let state = self.tool_state()?;
         let mut names =
             plan::names_to_resolve(&self.workspace, &self.selection, &state, everything);
@@ -103,9 +130,16 @@ impl Session {
         ))
     }
 
+    /// What the updates waiting in `plan` bring, by tool name. A tool
+    /// resolved from GitHub releases is answered from the response cache.
+    pub fn release_notes(&self, plan: &Plan) -> BTreeMap<String, plan::Notes> {
+        plan::release_notes(&self.workspace, &self.remote, plan, LOOKUP_THREADS)
+    }
+
     /// Installs, upgrades, and removes tools per `options`, then deploys
     /// dotfiles unless `options.only` restricts the run to some tools.
     pub fn apply(&self, options: &Options, log: Log) -> Result<ApplyReport> {
+        self.check(options.only.as_ref())?;
         let _locks = self.lock()?;
         let plan = self.plan(options, false)?;
         self.apply_plan(&plan, options.only.is_none(), log)
@@ -113,6 +147,11 @@ impl Session {
 
     /// Applies an already computed plan (the TUI shows it first).
     pub fn apply_plan(&self, plan: &Plan, with_deploy: bool, log: Log) -> Result<ApplyReport> {
+        // Every tool the run covers counts, changed or not: `post_apply`
+        // runs for those with nothing to change as well.
+        let covered = plan.rows.iter().filter(|row| row.in_scope);
+        let covered: BTreeSet<String> = covered.map(|row| row.name.clone()).collect();
+        self.check((!with_deploy).then_some(&covered))?;
         if plan.has_changes() {
             self.workspace.paths.check_writable()?;
         }
@@ -135,13 +174,21 @@ impl Session {
             dotfiles,
             sync: Vec::new(),
             notes: self.workspace.notes.clone(),
+            problems: self.workspace.problems.clone(),
         })
     }
 
+    /// Deploys dotfiles, or with `dry_run` lists what a deploy would do. A
+    /// config that is bad lists nothing: with no packages known, every
+    /// deployed file would look like one to remove.
     pub fn deploy(&self, options: &deploy::Options) -> Result<Vec<deploy::Item>> {
         let _locks = if options.dry_run {
+            if self.workspace.is_bad() {
+                return Ok(Vec::new());
+            }
             Vec::new()
         } else {
+            self.check(None)?;
             self.lock()?
         };
         self.deploy_locked(options)
@@ -158,9 +205,14 @@ impl Session {
 
     /// Maps in-place edits of rendered files back onto their templates.
     pub fn capture(&self, write: bool) -> Result<Vec<deploy::Edited>> {
+        if write {
+            self.check(None)?;
+        } else if self.workspace.is_bad() {
+            return Ok(Vec::new());
+        }
         let _locks = if write { self.lock()? } else { Vec::new() };
         let mut state = self.deploy_state()?;
-        let edited = deploy::capture_all(&self.workspace, &mut state, write)?;
+        let edited = deploy::capture_all(&self.workspace, &self.selection, &mut state, write)?;
         if write {
             state::save(&self.workspace.paths.deploy_state, &state)?;
         }
@@ -170,44 +222,85 @@ impl Session {
     /// Clones missing sources, captures template edits, pulls every repo
     /// (stashing and reapplying local changes), reloads the config, and
     /// redeploys dotfiles.
+    ///
+    /// While the config has a problem, a sync only clones and pulls, which
+    /// is how a fix made on another host arrives. It deploys afterward when
+    /// the pull left no problem.
     pub fn sync(&mut self, log: Log) -> Result<ApplyReport> {
         let _locks = self.lock()?;
         self.sync_locked(log)
     }
 
     fn sync_locked(&mut self, log: Log) -> Result<ApplyReport> {
-        gitops::clone_missing(&self.workspace, &log)?;
+        if let Err(error) = gitops::clone_missing(&self.workspace, &log) {
+            // The pull may bring the fix for a config that doesn't load, so
+            // a source that can't be cloned doesn't stop it.
+            if !self.workspace.is_bad() {
+                return Err(error);
+            }
+            log(format!("{error:#}"));
+        }
         self.reload()?;
-        let mut state = self.deploy_state()?;
-        let captured = deploy::capture_all(&self.workspace, &mut state, true)?;
-        state::save(&self.workspace.paths.deploy_state, &state)?;
-        for edited in &captured {
-            match &edited.problem {
-                None => log(format!(
-                    "captured edits to {} into {}",
-                    edited.target.display(),
-                    edited.template.display()
-                )),
-                Some(problem) => log(format!("{}: {problem}", edited.target.display())),
+        if self.workspace.problems.is_empty() {
+            let mut state = self.deploy_state()?;
+            let captured = deploy::capture_all(&self.workspace, &self.selection, &mut state, true)?;
+            state::save(&self.workspace.paths.deploy_state, &state)?;
+            for edited in &captured {
+                match &edited.problem {
+                    None => log(format!(
+                        "captured edits to {} into {}",
+                        edited.target.display(),
+                        edited.template.display()
+                    )),
+                    Some(problem) => log(format!("{}: {problem}", edited.target.display())),
+                }
             }
         }
         let sync = gitops::sync_all(&self.workspace);
         self.reload()?;
-        let dotfiles = self.deploy_locked(&deploy::Options::default())?;
+        let dotfiles = match self.workspace.checked() {
+            Ok(()) => self.deploy_locked(&deploy::Options::default())?,
+            Err(problem) => {
+                log(format!("pulled only: {problem}"));
+                Vec::new()
+            }
+        };
         Ok(ApplyReport {
             tools: Vec::new(),
             resolve_errors: Vec::new(),
             dotfiles,
             sync,
             notes: self.workspace.notes.clone(),
+            problems: self.workspace.problems.clone(),
         })
     }
 
     /// The scheduled job: sync, then install whatever changed.
+    ///
+    /// While a config file is from a newer dfutil, or the config doesn't
+    /// load, the only thing installed is dfutil's own update: the newer
+    /// dfutil is what reads the file, and may read what this one can't.
     pub fn update(&mut self, log: Log) -> Result<ApplyReport> {
         let _locks = self.lock()?;
         let mut report = self.sync_locked(log)?;
-        let plan = self.plan(&Options::default(), false)?;
+        let mut options = Options::default();
+        if !self.workspace.problems.is_empty() {
+            for line in report.sync.iter().map(describe_sync) {
+                log(line);
+            }
+            if self.workspace.is_bad() {
+                return self.update_alone(report, log);
+            }
+            if !self.selection.tools.contains(SELF_TOOL) {
+                bail!(
+                    "{}; this host doesn't install dfutil as a tool, so update it by hand",
+                    self.workspace.problems[0].message
+                );
+            }
+            log(format!("updating only {SELF_TOOL}"));
+            options.only = Some(BTreeSet::from([SELF_TOOL.to_string()]));
+        }
+        let plan = self.plan(&options, false)?;
         let state = self.tool_state()?;
         if plan.has_changes() {
             self.workspace.paths.check_writable()?;
@@ -221,9 +314,98 @@ impl Session {
         Ok(report)
     }
 
+    /// dfutil's own update from a config that doesn't load. Its tool
+    /// definition is read on its own and nothing else of the config is
+    /// used, so the update happens only where the tool state says dfutil is
+    /// installed as a tool: which tools the host selects wasn't read.
+    fn update_alone(&self, mut report: ApplyReport, log: Log) -> Result<ApplyReport> {
+        let Err(refused) = self.workspace.checked() else {
+            return Ok(report);
+        };
+        // Installing a newer dfutil by hand is the way out only when a file
+        // says a newer one wrote it.
+        let newer = |problem: &Problem| problem.kind == ProblemKind::Newer;
+        let newer = self.workspace.problems.iter().any(newer);
+        let state = self.tool_state()?;
+        let Some(installed) = state.tools.get(SELF_TOOL) else {
+            if newer {
+                bail!(
+                    "{refused:#}; {SELF_TOOL} isn't installed as a tool on this host, so update it by hand"
+                );
+            }
+            return Err(refused);
+        };
+        let mut alone = match self.workspace.for_own_update() {
+            Ok(alone) => alone,
+            Err(unread) if newer => bail!(
+                "{refused:#}; {SELF_TOOL} can't be updated alone either ({unread:#}), so update it by hand"
+            ),
+            Err(_) => return Err(refused),
+        };
+        // Whether dfutil builds from source can be a preset's choice, and
+        // the presets weren't read, so it installs the way it is installed.
+        alone.host.build = Some(match installed.method {
+            Method::Cargo => BuildMode::Source,
+            _ => BuildMode::Prebuilt,
+        });
+        // The update already happened when a newer dfutil is installed than
+        // the one that is running.
+        let running_older = written_by(&installed.current.version)
+            .zip(written_by(VERSION))
+            .is_some_and(|(installed, running)| installed > running);
+        log(format!(
+            "the config doesn't load, so only {SELF_TOOL} is updated, from its definition in {}",
+            alone.tool_origins[SELF_TOOL].display()
+        ));
+        let own_update = BTreeSet::from([SELF_TOOL.to_string()]);
+        let selection = Selection {
+            tools: own_update.clone(),
+            ..Selection::default()
+        };
+        let options = Options {
+            only: Some(own_update.clone()),
+            ..Options::default()
+        };
+        let resolved = plan::resolve_all(&alone, &self.remote, &own_update, LOOKUP_THREADS);
+        let mut plan = plan::build(&alone, &selection, &state, &resolved, &options);
+        // `only` already leaves every other tool the state lists as it is;
+        // this makes sure no row for one reaches the install.
+        plan.rows.retain(|row| row.name == SELF_TOOL);
+        if plan.has_changes() {
+            alone.paths.check_writable()?;
+        }
+        let held = plan.rows.iter().any(|row| row.held);
+        let installed = installed.current.version.clone();
+        let (_, tools) = plan::apply_alone(&alone, &plan, &self.remote, state, log)?;
+        report.resolve_errors = plan
+            .errors()
+            .map(|row| format!("{}: {}", row.name, row.error.clone().unwrap_or_default()))
+            .collect();
+        if tools.iter().any(|outcome| outcome.ok) {
+            log(format!(
+                "{SELF_TOOL} is updated; run the update again with the new {SELF_TOOL}"
+            ));
+        } else if tools.is_empty() && report.resolve_errors.is_empty() {
+            log(if running_older {
+                format!(
+                    "{SELF_TOOL} {installed} is installed and this is {VERSION}; run the installed one and update again"
+                )
+            } else if held {
+                format!(
+                    "the newest {SELF_TOOL} is held back after a rollback, so the config has to be fixed"
+                )
+            } else {
+                format!("there is no update for {SELF_TOOL}, so the config has to be fixed")
+            });
+        }
+        report.tools = tools;
+        Ok(report)
+    }
+
     /// One-off install: adds tools to this host's `tools` (or drops them
     /// from `exclude_tools`) and installs just those.
     pub fn install(&mut self, names: &[String], log: Log) -> Result<ApplyReport> {
+        self.check(Some(&names.iter().cloned().collect()))?;
         for name in names {
             if !self.workspace.config.tools.contains_key(name) {
                 bail!("unknown tool `{name}`; add it with `dfutil tool add` first");
@@ -253,6 +435,7 @@ impl Session {
     /// Removes tools from this host: drops them from `tools`, and excludes
     /// them when a preset still selects them.
     pub fn uninstall(&mut self, names: &[String], log: Log) -> Result<ApplyReport> {
+        self.check(None)?;
         // Refusing (another tool still needs one) puts host.toml back as it was.
         let original = std::fs::read(&self.host_path)
             .with_context(|| format!("reading {}", self.host_path.display()))?;
@@ -284,15 +467,17 @@ impl Session {
         )
     }
 
-    /// Switches a tool back to the version it had before its last install.
-    pub fn rollback(&self, name: &str) -> Result<String> {
+    /// Switches a tool back to a version it kept: the one before its last
+    /// install, or the one named `version`.
+    pub fn rollback(&self, name: &str, version: Option<&str>) -> Result<String> {
+        self.check(None)?;
         let _locks = self.lock()?;
         let mut state = self.tool_state()?;
         let record = state
             .tools
             .get(name)
             .with_context(|| format!("{name} isn't installed"))?;
-        let rolled = crate::install::rollback(&self.workspace.paths, name, record)?;
+        let rolled = crate::install::rollback(&self.workspace.paths, name, record, version)?;
         let version = rolled.current.version.clone();
         state.tools.insert(name.to_string(), rolled);
         state::save(&self.workspace.paths.tool_state, &state)?;
@@ -301,6 +486,7 @@ impl Session {
 
     /// Switches the palette and re-renders templates.
     pub fn set_palette(&mut self, name: &str) -> Result<Vec<deploy::Item>> {
+        self.check(None)?;
         if !self.workspace.palettes.contains_key(name) {
             bail!(
                 "no palette named `{name}`; available: {}",
@@ -321,6 +507,7 @@ impl Session {
     /// failed install puts `host.toml` back, so templates never name a font
     /// that isn't there.
     pub fn set_font(&mut self, name: &str, log: Log) -> Result<ApplyReport> {
+        self.check(None)?;
         let font = fonts::find(name).with_context(|| fonts::unknown(name))?;
         let original = std::fs::read(&self.host_path)
             .with_context(|| format!("reading {}", self.host_path.display()))?;
@@ -356,6 +543,7 @@ impl Session {
             notes.push(format!("font: {reason}"));
             return Ok(ApplyReport {
                 notes,
+                problems: self.workspace.problems.clone(),
                 ..ApplyReport::default()
             });
         }
@@ -390,6 +578,8 @@ pub struct ApplyReport {
     pub dotfiles: Vec<deploy::Item>,
     pub sync: Vec<SyncReport>,
     pub notes: Vec<String>,
+    /// What is wrong with the config as the run left it.
+    pub problems: Vec<Problem>,
 }
 
 impl ApplyReport {
@@ -571,6 +761,551 @@ tools = ["hello"]
         assert!(!session.tool_state().unwrap().tools.contains_key("extra"));
 
         assert!(session.install(&["nope".into()], &quiet).is_err());
+    }
+
+    #[test]
+    fn a_config_that_is_bad_is_read_and_nothing_is_applied() {
+        let (home, host) = setup();
+        let config = home.path().join("dotfiles/dfutil.toml");
+        let good = format!("{REPO}packages = [\"zsh\"]\n\n[packages.zsh]\n");
+        std::fs::create_dir_all(home.path().join("dotfiles/zsh")).unwrap();
+        std::fs::write(home.path().join("dotfiles/zsh/.zshrc"), "# zsh\n").unwrap();
+        std::fs::write(&config, &good).unwrap();
+        let quiet = |_: String| {};
+        let session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        let installed = home.path().join(".local/bin/hello");
+        let linked = home.path().join(".zshrc");
+        assert!(installed.exists() && linked.exists());
+        let host_before = std::fs::read_to_string(&host).unwrap();
+
+        // The file stops being TOML: dfutil still loads, with nothing in it.
+        std::fs::write(&config, format!("{good}[presets.base\n")).unwrap();
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        assert!(session.workspace.is_bad());
+        // Nothing is planned or listed, so nothing looks like it should go.
+        assert!(
+            session
+                .plan(&Options::default(), true)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let dry_run = deploy::Options {
+            dry_run: true,
+            force: false,
+        };
+        assert!(session.deploy(&dry_run).unwrap().is_empty());
+        assert!(session.capture(false).unwrap().is_empty());
+
+        let empty = Plan { rows: Vec::new() };
+        let refused = [
+            session.apply(&Options::default(), &quiet).map(drop),
+            session.apply_plan(&empty, true, &quiet).map(drop),
+            session.deploy(&deploy::Options::default()).map(drop),
+            session.capture(true).map(drop),
+            session.install(&["hello".into()], &quiet).map(drop),
+            session.install(&[SELF_TOOL.into()], &quiet).map(drop),
+            session.uninstall(&["hello".into()], &quiet).map(drop),
+            session.rollback("hello", None).map(drop),
+            session.set_palette("dark").map(drop),
+            session.set_font("Hack", &quiet).map(drop),
+            session.update(&quiet).map(drop),
+        ];
+        for (index, result) in refused.into_iter().enumerate() {
+            let error = result
+                .expect_err("refused while the config is bad")
+                .to_string();
+            assert!(
+                error.contains("nothing is applied until this is fixed")
+                    && error.contains("dfutil.toml: line "),
+                "{index}: {error}"
+            );
+        }
+        assert!(installed.exists() && linked.exists());
+        assert_eq!(std::fs::read_to_string(&host).unwrap(), host_before);
+
+        // A sync still runs, and deploys nothing.
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |line: String| lines.lock().unwrap().push(line);
+        let report = session.sync(&log).unwrap();
+        assert!(report.dotfiles.is_empty());
+        let lines = lines.into_inner().unwrap().join("\n");
+        assert!(lines.contains("pulled only:"), "{lines}");
+        assert!(linked.exists());
+
+        // Fixed, everything works again, without a new session.
+        std::fs::write(&config, &good).unwrap();
+        session.reload().unwrap();
+        assert!(session.workspace.problems.is_empty());
+        let report = session.apply(&Options::default(), &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+    }
+
+    /// A config with dfutil and one other tool, both with a zsh init line.
+    /// `own` is the rest of dfutil's definition and `rest` whatever follows.
+    fn config_with_own_tool(stamp: &str, hello: &str, own: &str, rest: &str) -> String {
+        format!(
+            r#"{stamp}
+[tools.hello]
+kind = "script"
+install = "true"
+version = "echo {hello}"
+init = {{ zsh = "echo hello-init" }}
+
+[tools.{SELF_TOOL}]
+kind = "script"
+install = "true"
+{own}
+
+[presets.base]
+tools = ["hello", "{SELF_TOOL}"]
+shells = ["zsh"]
+{rest}"#
+        )
+    }
+
+    #[test]
+    fn a_config_that_doesnt_load_still_updates_dfutil_alone() {
+        let (home, host) = setup();
+        let config = home.path().join("dotfiles/dfutil.toml");
+        // Versions older than the running dfutil, as an installed one is.
+        let own = |version: &str| {
+            format!("version = \"echo {version}\"\ninit = {{ zsh = \"echo own-init-{version}\" }}")
+        };
+        std::fs::write(
+            &config,
+            config_with_own_tool("", "1.0.0", &own("0.0.1"), ""),
+        )
+        .unwrap();
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |line: String| lines.lock().unwrap().push(line);
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.apply(&Options::default(), &log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        let installed = |session: &Session, name: &str| {
+            let state = session.tool_state().unwrap();
+            state
+                .tools
+                .get(name)
+                .map(|record| record.current.version.clone())
+        };
+        let init_dir = session.workspace.paths.init_dir.clone();
+        let init = |name: &str| std::fs::read_to_string(init_dir.join(name)).unwrap();
+        assert!(init("init.zsh").contains("hello.zsh") && init("init.zsh").contains("dfutil.zsh"));
+
+        // A newer file this dfutil can't load: a kind it doesn't know. Its
+        // own definition is read alone, without what it requires.
+        let newer = "dfutil_version = \"999.0.0\"";
+        let unknown_kind = "[tools.later]\nkind = \"brew\"\n";
+        let own_newer = format!(
+            "{}\nrequires = [\"later\"]\npackages = [\"nothing\"]",
+            own("0.0.2")
+        );
+        std::fs::write(
+            &config,
+            config_with_own_tool(newer, "5.0.0", &own_newer, unknown_kind),
+        )
+        .unwrap();
+        let report = session.update(&log).unwrap();
+        assert!(session.workspace.is_bad());
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(report.tools.len(), 1, "{report:?}");
+        assert!(!report.problems.is_empty() && report.dotfiles.is_empty());
+        assert_eq!(installed(&session, SELF_TOOL).as_deref(), Some("0.0.2"));
+        // Nothing else moved, and every tool's shell line is still there.
+        assert_eq!(installed(&session, "hello").as_deref(), Some("1.0.0"));
+        assert!(init("init.zsh").contains("hello.zsh") && init("init.zsh").contains("dfutil.zsh"));
+        assert_eq!(init("hello.zsh"), "hello-init\n");
+        assert_eq!(init("dfutil.zsh"), "own-init-0.0.2\n");
+        assert!(!init_dir.join("dfutil.bash").exists());
+        let said = |lines: &std::sync::Mutex<Vec<String>>, text: &str| {
+            let found = lines.lock().unwrap().iter().any(|line| line.contains(text));
+            lines.lock().unwrap().clear();
+            found
+        };
+        assert!(said(&lines, "run the update again"));
+        let state = session.tool_state().unwrap();
+        let recorded = state.tools[SELF_TOOL].fingerprint.clone();
+
+        // With nothing newer to install, the config is what needs fixing.
+        let report = session.update(&log).unwrap();
+        assert!(report.tools.is_empty() && !report.failed(), "{report:?}");
+        assert!(said(&lines, "there is no update for dfutil"));
+        // The install is recorded as the whole definition's, so the config
+        // that loads later doesn't install the same version again.
+        let whole: crate::config::RepoConfig =
+            toml::from_str(&config_with_own_tool("", "5.0.0", &own_newer, "")).unwrap();
+        assert_eq!(recorded, whole.tools[SELF_TOOL].fingerprint());
+
+        // Everything else stays refused.
+        for refused in [
+            session.install(&[SELF_TOOL.into()], &log).map(drop),
+            session.apply(&Options::default(), &log).map(drop),
+        ] {
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains("nothing is applied"), "{error}");
+        }
+
+        // A definition that fails a check every tool passes isn't installed,
+        // and neither is one this dfutil can't read or one for another
+        // platform.
+        let outside = format!("{}\nbins = [\"dfutil=../../outside\"]", own("0.0.3"));
+        let unreadable = format!("{}\nassets = \"not-a-table\"", own("0.0.3"));
+        let elsewhere = format!("{}\nwhen = {{ os = \"plan9\" }}", own("0.0.3"));
+        for definition in [outside, unreadable, elsewhere] {
+            std::fs::write(
+                &config,
+                config_with_own_tool(newer, "5.0.0", &definition, unknown_kind),
+            )
+            .unwrap();
+            let error = format!("{:#}", session.update(&log).unwrap_err());
+            assert!(
+                error.contains("written by dfutil 999.0.0")
+                    && error.contains("can't be updated alone")
+                    && error.contains("by hand"),
+                "{error}"
+            );
+            // What a file holds isn't repeated, only where it is wrong.
+            assert!(!error.contains("not-a-table"), "{error}");
+            assert_eq!(installed(&session, SELF_TOOL).as_deref(), Some("0.0.2"));
+        }
+
+        // A config that is plainly wrong, with no newer stamp, gets the same
+        // try, and with no definition to read only says what is wrong.
+        std::fs::write(
+            &config,
+            config_with_own_tool("", "5.0.0", &own("0.0.4"), unknown_kind),
+        )
+        .unwrap();
+        let report = session.update(&log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(installed(&session, SELF_TOOL).as_deref(), Some("0.0.4"));
+        assert_eq!(installed(&session, "hello").as_deref(), Some("1.0.0"));
+        std::fs::write(&config, format!("{REPO}{unknown_kind}")).unwrap();
+        let error = format!("{:#}", session.update(&log).unwrap_err());
+        assert!(
+            error.contains("nothing is applied") && !error.contains("by hand"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_own_update_goes_by_what_is_installed_and_what_can_be_read() {
+        let (home, host) = setup();
+        let config = home.path().join("dotfiles/dfutil.toml");
+        let unknown_kind = "[tools.later]\nkind = \"brew\"\n";
+        let newer = "dfutil_version = \"999.0.0\"";
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |line: String| lines.lock().unwrap().push(line);
+        let said = |lines: &std::sync::Mutex<Vec<String>>, text: &str| {
+            let found = lines.lock().unwrap().iter().any(|line| line.contains(text));
+            lines.lock().unwrap().clear();
+            found
+        };
+        // dfutil has no init line yet, and requires another tool.
+        let own = "version = \"echo 0.0.1\"\nrequires = [\"hello\"]";
+        std::fs::write(&config, config_with_own_tool("", "1.0.0", own, "")).unwrap();
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        let report = session.apply(&Options::default(), &log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        let init_dir = session.workspace.paths.init_dir.clone();
+        let version = |session: &Session| {
+            let state = session.tool_state().unwrap();
+            state.tools[SELF_TOOL].current.version.clone()
+        };
+
+        // A config that stops loading changes nothing about a dfutil that
+        // is current: what it requires is still part of its recipe.
+        std::fs::write(
+            &config,
+            config_with_own_tool("", "1.0.0", own, unknown_kind),
+        )
+        .unwrap();
+        let report = session.update(&log).unwrap();
+        assert!(report.tools.is_empty() && !report.failed(), "{report:?}");
+        assert!(said(&lines, "there is no update for dfutil"));
+
+        // An init line that is new gets its script, for every shell it has
+        // one for: which shells this host uses wasn't read.
+        let with_init = |version: &str, zsh: &str| {
+            format!(
+                "version = \"echo {version}\"\ninit = {{ zsh = \"{zsh}\", bash = \"echo own-bash\" }}"
+            )
+        };
+        std::fs::write(
+            &config,
+            config_with_own_tool(
+                "",
+                "1.0.0",
+                &with_init("0.0.2", "echo own-zsh"),
+                unknown_kind,
+            ),
+        )
+        .unwrap();
+        let report = session.update(&log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        let script = init_dir.join("dfutil.zsh");
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "own-zsh\n");
+        let bash = std::fs::read_to_string(init_dir.join("dfutil.bash")).unwrap();
+        assert_eq!(bash, "own-bash\n");
+        assert!(!init_dir.join("dfutil.nu").exists());
+
+        // An init command that fails once is run again by the next update,
+        // with the definition as it was.
+        let marker = home.path().join("ran-once");
+        let once = format!(
+            "[ -e {0} ] || {{ touch {0}; exit 1; }}; echo again",
+            marker.display()
+        );
+        std::fs::write(
+            &config,
+            config_with_own_tool("", "1.0.0", &with_init("0.0.3", &once), unknown_kind),
+        )
+        .unwrap();
+        let report = session.update(&log).unwrap();
+        assert!(report.failed() && marker.exists(), "{report:?}");
+        let report = session.update(&log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "again\n");
+        let aggregate = std::fs::read_to_string(init_dir.join("init.zsh")).unwrap();
+        assert!(aggregate.contains("hello.zsh") && aggregate.contains("dfutil.zsh"));
+
+        // A source's definition wins over the main repo's, as it does in a
+        // config that loads, though the main file that names the source
+        // doesn't load.
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let source = "[sources.work]\nurl = \"https://example.com/work.git\"\npath = \"~/work\"\n";
+        let in_source = |version: &str| {
+            format!(
+                "[tools.{SELF_TOOL}]\nkind = \"script\"\ninstall = \"true\"\nversion = \"echo {version}\"\n"
+            )
+        };
+        std::fs::write(work.join("dfutil.toml"), in_source("0.0.5")).unwrap();
+        let main = config_with_own_tool(
+            newer,
+            "1.0.0",
+            &with_init("0.0.4", "echo again"),
+            &format!("{unknown_kind}{source}"),
+        );
+        std::fs::write(&config, &main).unwrap();
+        session.reload().unwrap();
+        lines.lock().unwrap().clear();
+        session.update(&log).unwrap();
+        assert_eq!(version(&session), "0.0.5");
+        assert!(said(&lines, "work/dfutil.toml"));
+
+        // Which definition wins is unknown while a repo's file can't be read
+        // at all, the list of sources can't, or a source isn't cloned, so
+        // nothing is installed. The sync still pulls what it can.
+        let uncloned = format!(
+            "{main}[sources.zeta]\nurl = \"{}\"\n",
+            home.path().join("no-such-repo.git").display()
+        );
+        std::fs::write(&config, uncloned).unwrap();
+        session.reload().unwrap();
+        let report = session.sync(&log).unwrap();
+        assert!(report.dotfiles.is_empty() && !report.problems.is_empty());
+        assert!(said(&lines, "cloning source `zeta`"));
+        let error = format!("{:#}", session.update(&log).unwrap_err());
+        assert!(
+            error.contains("source `zeta` isn't cloned") && error.contains("by hand"),
+            "{error}"
+        );
+        std::fs::write(&config, &main).unwrap();
+        session.reload().unwrap();
+        std::fs::write(work.join("dfutil.toml"), "[tools.dfutil\n").unwrap();
+        let error = format!("{:#}", session.update(&log).unwrap_err());
+        assert!(
+            error.contains("isn't valid TOML") && error.contains("by hand"),
+            "{error}"
+        );
+        std::fs::write(work.join("dfutil.toml"), in_source("0.0.6")).unwrap();
+        let untyped = main.replace("url = \"https://example.com/work.git\"", "url = 5");
+        assert_ne!(untyped, main);
+        std::fs::write(&config, untyped).unwrap();
+        let error = format!("{:#}", session.update(&log).unwrap_err());
+        assert!(
+            error.contains("sources: can't be read") && error.contains("by hand"),
+            "{error}"
+        );
+        assert_eq!(version(&session), "0.0.5");
+
+        // A host that leaves dfutil out doesn't get it updated either.
+        std::fs::write(&config, &main).unwrap();
+        crate::config_edit::host_list(&host, "exclude_tools", SELF_TOOL, true).unwrap();
+        let error = format!("{:#}", session.update(&log).unwrap_err());
+        assert!(
+            error.contains("exclude_tools") && error.contains("by hand"),
+            "{error}"
+        );
+        crate::config_edit::host_list(&host, "exclude_tools", SELF_TOOL, false).unwrap();
+
+        // A dfutil newer than the running one is already installed: the
+        // update happened, and the one to run is the installed one.
+        std::fs::write(work.join("dfutil.toml"), in_source("999.0.0")).unwrap();
+        session.update(&log).unwrap();
+        lines.lock().unwrap().clear();
+        let report = session.update(&log).unwrap();
+        assert!(report.tools.is_empty(), "{report:?}");
+        assert!(said(&lines, "999.0.0 is installed and this is"));
+    }
+
+    #[test]
+    fn a_host_without_dfutil_as_a_tool_is_told_to_update_by_hand() {
+        let (home, host) = setup();
+        let config = home.path().join("dotfiles/dfutil.toml");
+        let own = "version = \"echo 2.0.0\"";
+        let unknown_kind = "[tools.later]\nkind = \"brew\"\n";
+        let quiet = |_: String| {};
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+
+        // The config selects dfutil, but nothing says so that can be read:
+        // the tool state is what counts, and it has no dfutil.
+        let newer = "dfutil_version = \"999.0.0\"";
+        std::fs::write(
+            &config,
+            config_with_own_tool(newer, "1.0.0", own, unknown_kind),
+        )
+        .unwrap();
+        let error = format!("{:#}", session.update(&quiet).unwrap_err());
+        assert!(
+            error.contains("written by dfutil 999.0.0")
+                && error.contains("isn't installed as a tool")
+                && error.contains("by hand"),
+            "{error}"
+        );
+        // A report says what is wrong with the config, for `--json`.
+        let report = session.sync(&quiet).unwrap();
+        assert_eq!(report.problems.len(), 2, "{:?}", report.problems);
+
+        std::fs::write(
+            &config,
+            config_with_own_tool("", "1.0.0", own, unknown_kind),
+        )
+        .unwrap();
+        let error = format!("{:#}", session.update(&quiet).unwrap_err());
+        assert!(
+            error.contains("nothing is applied") && !error.contains("by hand"),
+            "{error}"
+        );
+        assert!(session.tool_state().unwrap().tools.is_empty());
+    }
+
+    #[test]
+    fn a_file_from_a_newer_dfutil_only_lets_dfutil_update_itself() {
+        let (home, host) = setup();
+        let config = home.path().join("dotfiles/dfutil.toml");
+        let own_tool = |version: &str| {
+            format!(
+                "dfutil_version = \"999.0.0\"\n{}\n[tools.{SELF_TOOL}]\nkind = \"script\"\ninstall = \"true\"\nversion = \"echo {version}\"\n",
+                REPO.replace(
+                    "tools = [\"hello\"]",
+                    &format!("tools = [\"hello\", \"{SELF_TOOL}\"]")
+                )
+            )
+        };
+        std::fs::write(&config, own_tool("9.9.9")).unwrap();
+        let quiet = |_: String| {};
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        assert!(!session.workspace.is_bad() && !session.workspace.problems.is_empty());
+        let installed = |session: &Session, name: &str| {
+            let state = session.tool_state().unwrap();
+            state
+                .tools
+                .get(name)
+                .map(|record| record.current.version.clone())
+        };
+
+        // Everything is read: the plan lists both tools.
+        let plan = session.plan(&Options::default(), false).unwrap();
+        assert_eq!(plan.changes().count(), 2);
+        let dry_run = deploy::Options {
+            dry_run: true,
+            force: false,
+        };
+        session.deploy(&dry_run).unwrap();
+
+        let refused = [
+            session.apply(&Options::default(), &quiet).map(drop),
+            session.apply_plan(&plan, false, &quiet).map(drop),
+            session.deploy(&deploy::Options::default()).map(drop),
+            session.capture(true).map(drop),
+            session.install(&["hello".into()], &quiet).map(drop),
+            session
+                .install(&[SELF_TOOL.into(), "hello".into()], &quiet)
+                .map(drop),
+            session.uninstall(&["hello".into()], &quiet).map(drop),
+            session.rollback(SELF_TOOL, None).map(drop),
+            session.set_font("Hack", &quiet).map(drop),
+        ];
+        for (index, result) in refused.into_iter().enumerate() {
+            let error = result
+                .expect_err("refused while a file is newer")
+                .to_string();
+            assert!(
+                error.contains("written by dfutil 999.0.0"),
+                "{index}: {error}"
+            );
+        }
+        assert_eq!(installed(&session, "hello"), None);
+        assert_eq!(installed(&session, SELF_TOOL), None);
+
+        // dfutil itself installs, alone.
+        let report = session.install(&[SELF_TOOL.into()], &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert_eq!(installed(&session, SELF_TOOL).as_deref(), Some("9.9.9"));
+        assert_eq!(installed(&session, "hello"), None);
+
+        // An update pulls, then updates dfutil and nothing else.
+        std::fs::write(&config, own_tool("9.9.10")).unwrap();
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |line: String| lines.lock().unwrap().push(line);
+        let report = session.update(&log).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert!(report.dotfiles.is_empty());
+        let lines = lines.into_inner().unwrap().join("\n");
+        assert!(
+            lines.contains(&format!("updating only {SELF_TOOL}")),
+            "{lines}"
+        );
+        assert_eq!(installed(&session, SELF_TOOL).as_deref(), Some("9.9.10"));
+        assert_eq!(installed(&session, "hello"), None);
+
+        // A host that doesn't install dfutil as a tool is told to do it by hand.
+        std::fs::write(
+            &config,
+            own_tool("9.9.10").replace(&format!(", \"{SELF_TOOL}\"]"), "]"),
+        )
+        .unwrap();
+        let error = session.update(&quiet).unwrap_err().to_string();
+        assert!(error.contains("by hand"), "{error}");
+
+        // A plan that covers no tool, or another tool with nothing to
+        // change, is no update of dfutil: `post_apply` would still run.
+        std::fs::write(&config, own_tool("9.9.10")).unwrap();
+        session.reload().unwrap();
+        let covering = |names: &[&str]| Options {
+            only: Some(names.iter().map(|name| name.to_string()).collect()),
+            ..Options::default()
+        };
+        let none = session.plan(&covering(&[]), false).unwrap();
+        assert!(!none.has_changes());
+        let both = session
+            .plan(&covering(&[SELF_TOOL, "hello"]), false)
+            .unwrap();
+        for plan in [&none, &both] {
+            let error = session.apply_plan(plan, false, &quiet).unwrap_err();
+            assert!(
+                error.to_string().contains("written by dfutil 999.0.0"),
+                "{error}"
+            );
+        }
+        let own = session.plan(&covering(&[SELF_TOOL]), false).unwrap();
+        assert!(!own.has_changes());
+        session.apply_plan(&own, false, &quiet).unwrap();
     }
 
     #[test]
@@ -826,7 +1561,7 @@ post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
         cache_font_release(home.path(), "v1.1.0");
         let report = session.apply(&Options::default(), &quiet).unwrap();
         assert!(!report.failed(), "{report:?}");
-        assert_eq!(session.rollback("nerd-font").unwrap(), "v1.0.0");
+        assert_eq!(session.rollback("nerd-font", None).unwrap(), "v1.0.0");
         assert_eq!(
             std::fs::read_to_string(fonts.join("HackNerdFont-Regular.ttf")).unwrap(),
             "v1.0.0"

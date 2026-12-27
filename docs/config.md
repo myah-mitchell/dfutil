@@ -5,6 +5,7 @@ This page describes the files dfutil reads: `dfutil.toml` in a content repo, pal
 ## Contents
 
 - [Files and precedence](#files-and-precedence)
+- [Config problems](#config-problems)
 - [host.toml](#hosttoml)
 - [settings](#settings)
 - [tools](#tools)
@@ -24,13 +25,71 @@ A content repo is a git repo with a `dfutil.toml` at its root, a `palettes/` dir
 
 Where both set something, the host wins: `host.toml`'s `palette`, `font`, `scope`, `build`, and `vars` override the repo's `[settings]` and `[vars]` defaults. A [secondary source](#secondary-sources) layers its own `dfutil.toml` over the main one.
 
-Config load fails on any unknown key, unknown reference (a preset naming a tool that doesn't exist, say), or bad pin. Each error names the file and key. Run `dfutil config validate` after editing.
+dfutil reads every file even when one of them is wrong, and reports what it finds. See [Config problems](#config-problems). Run `dfutil config validate` after editing.
+
+### Version stamp
+
+`dfutil.toml` and `host.toml` each carry a top-level `dfutil_version` key that names the dfutil release that last edited the file:
+
+```toml
+dfutil_version = "0.1.0"
+```
+
+dfutil writes the key whenever it creates or edits either file, and never lowers it. The rest of the file stays as it is, comments included. A file without the key loads as usual, so you never have to add it by hand. A value that isn't a version, such as `"latest"`, is a bad config.
+
+A host whose dfutil is older than a file's stamp applies nothing until its dfutil is as new as the file, except dfutil's own update. See [Config problems](#config-problems).
+
+## Config problems
+
+dfutil starts whatever state the config files are in, with one exception: it stops when it can't read `host.toml` at all. What it finds in the files falls into three groups.
+
+| Finding | Examples | Effect |
+| --- | --- | --- |
+| Note | A key or section dfutil doesn't know. A `[vars]` value in `host.toml` for a variable that no `dfutil.toml` declares | Listed and ignored. Nothing is blocked |
+| Newer file | A `dfutil_version` later than the dfutil running | Nothing is applied except dfutil's own update |
+| Bad config | A file that doesn't parse, a value of the wrong type, an empty `repo`, a preset naming a tool that doesn't exist, a bad pin | No tool, preset, package, or variable from any `dfutil.toml` is used, and nothing is applied except dfutil's own update |
+
+Each message names the file that holds the mistake and the key. A parse error gives the line and column and never repeats the line's text or the value, since either may hold a secret.
+
+A `[vars]` entry with a key dfutil doesn't know is treated as secret until the key is fixed, so a misspelled `secret` never puts a value on screen.
+
+A bad config is all or nothing: one wrong file means dfutil uses no repo's tools, presets, packages, or variables, so it never acts on half a config. `dfutil status` then lists no tools, and the terminal UI lists the problems first. See [Fix a config problem](../README.md#fix-a-config-problem).
+
+The `[settings]` of the files that did load still apply, so a sync pulls the way the repo asks. When the mistake is elsewhere in the main repo's file, its `[settings]` also applies and the sources it names are still pulled. When the file isn't valid TOML, or the mistake is in `[settings]` itself, a sync pulls with `--ff-only`.
+
+A file from a newer dfutil often uses a key or value this dfutil can't load, and the config is then bad as well as newer. On any bad config, `dfutil update` reads the `[tools.dfutil]` table on its own and installs dfutil's update from it. No other tool changes and no dotfile is deployed.
+
+Run `dfutil update` again once dfutil is updated: the newer dfutil may load what the older one can't. When there is no update to install, the config itself has to be fixed.
+
+Every command prints the problems on standard error before it runs. `dfutil config validate` and `dfutil status` print the notes as well. With `--json`, the commands that report on the config, install, or sync list the problems under `problems`. The two that print the notes list them under `notes`.
+
+| Command | A file from a newer dfutil | A bad config |
+| --- | --- | --- |
+| `status`, `plan`, `config validate`, and the other commands that only read | Runs | Runs, then exits with status `2` |
+| `sync` | Pulls the repos, and deploys only when no problem remains | Pulls the repos, and deploys only when the pull fixed the config |
+| `update` | Pulls the repos, then installs dfutil's own update and nothing else | Pulls the repos. Applies when the pull fixed the config, and otherwise installs dfutil's own update and nothing else |
+| `apply`, `install`, `reinstall`, `uninstall`, `rollback`, `deploy`, `capture`, `palette set`, `font set` | Refuses, except `apply --only dfutil` and `install dfutil` | Refuses |
+| The pre-commit hook | Checks the commit | Refuses the commit |
+
+dfutil's own update needs dfutil to be a tool on this host. Past a file from a newer dfutil, the host has to select a tool named `dfutil`. On a bad config, all of these have to hold:
+
+- The tool is installed already, and `exclude_tools` in `host.toml` doesn't list it.
+- Every source is cloned and every `dfutil.toml` is valid TOML. The last repo that has a `[tools.dfutil]` table supplies it, as in a config that loads.
+- That table passes the checks every tool definition passes, apart from the tools in its `requires`, which aren't installed.
+- The keys the update goes by can each be read on their own. In `host.toml` they say where the repo and the sources are, which scope to install into, and how many versions to keep. In the main `dfutil.toml` they are the options and the sources.
+
+The update installs dfutil the way it is installed, prebuilt or built from source. Its shell init scripts are generated for every shell its definition has an `init` line for.
+
+Otherwise `dfutil update` reports the problem and installs nothing. When a newer dfutil wrote the file, install that dfutil by hand.
+
+Commands that edit one config file, such as `dfutil var set` and the options on the terminal UI's Settings tab, keep working on a file that still parses. `dfutil tool add`, `dfutil preset create`, and `dfutil preset select` check names against the whole config, so they refuse while it is bad. An edit never creates a `dfutil.toml` that isn't there.
 
 ## host.toml
 
-`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments.
+`dfutil init` writes this file with mode `0600`, since it can hold secret variable values. `dfutil install`, `uninstall`, `preset select`, `palette set`, `font set`, and `var set` edit it in place and keep its comments, and so does the terminal UI.
 
 ```toml
+dfutil_version = "0.1.0"    # written by dfutil
 repo = "~/.dotfiles"
 presets = ["base", "claude"]
 tools = ["jq"]              # added on top of the presets
@@ -41,6 +100,9 @@ scope = "user"              # or "system"
 build = "prebuilt"          # or "source"
 palette = "latte"
 font = "FiraCode"
+start_tab = "todo"          # or "tools", "presets", "dotfiles", "settings"
+tools_group = "status"      # or "preset", "category", "name"
+keep_versions = 1           # older versions of each tool to keep
 
 [vars]
 git_email = "you@example.com"
@@ -51,6 +113,7 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 
 | Key | Meaning |
 | --- | --- |
+| `dfutil_version` | The dfutil release that last edited the file. dfutil writes it. See [Version stamp](#version-stamp) |
 | `repo` | Path to the main content repo checkout. `~` is expanded, and a relative path is relative to your home directory |
 | `presets` | Presets selected on this host |
 | `tools`, `exclude_tools` | Tools added to or removed from the preset selection |
@@ -59,6 +122,9 @@ url = "git@git.example.com:<you>/<work-dotfiles>.git"
 | `build` | `source` builds tools that have a `crate` with `cargo install`; `prebuilt` downloads release assets |
 | `palette` | Active palette name |
 | `font` | [Nerd Font](#nerd-fonts) this host uses |
+| `start_tab` | Tab the terminal UI opens on: `tools` (the default), `todo`, `presets`, `dotfiles`, or `settings`. Pressing `o` on the To do tab sets it to `todo` or removes it |
+| `tools_group` | How the Tools tab groups tools when the terminal UI opens: `status` (the default), `preset`, `category`, or `name` |
+| `keep_versions` | How many older versions of each tool stay installed for `dfutil rollback`. The default is `1`, and `0` keeps none. A tool drops the versions over this number the next time it is installed or upgraded |
 | `vars` | Template variable values for this host |
 | `sources` | Secondary sources for this host only, in the same form as the repo's `[sources]` |
 
@@ -78,6 +144,8 @@ build_requires = ["rustup"]  # tools every source build needs
 ```
 
 Shell names are `zsh`, `bash`, and `nushell`. Presets can add more shells.
+
+`pull` and `cache_ttl` have no host override. The Settings tab of the terminal UI edits both in place and keeps the file's comments.
 
 `build_requires` names tools that source builds need, such as a Rust toolchain. They're selected, with the reason *needed for source builds*, only when a selected tool builds from source: a `kind = "cargo"` tool, or a tool with a `crate` under `build = "source"`. They install before those builds, and a failed one skips them. A host that excludes one, say to use a system toolchain, doesn't get it. A prebuilt host never gets them.
 
@@ -112,6 +180,7 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 | `links` | Other files to link, as `"<path under the prefix>" = "<path in the release>"`. A tool with `links` and no `bins` links no binary |
 | `init.<shell>` | A command whose output is the tool's shell init script, such as `"starship init zsh"` |
 | `requires` | Tools that must be installed first, selected on every host that selects this tool. An npm tool requires `node` |
+| `packages` | Dotfile [packages](#packages) deployed along with the tool, on every host that selects it |
 | `post_install` | A command run with `sh -c` after every install |
 | `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, after dotfiles are deployed, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
 | `when` | Restricts the tool to a platform: `os`, `arch`, and `wsl = true` or `false` |
@@ -186,7 +255,7 @@ shells = []
 build = "source"  # optional: a preset can ask for source builds
 ```
 
-A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
+A host's selection is its presets, expanded through `extends`, plus `host.toml`'s `tools` and `packages`, minus its excludes, plus anything a selected tool `requires`, plus `settings.build_requires` when something builds from source (unless the host excludes them). Each selected tool's `packages` then join the selection, except those the host lists in `exclude_packages`. Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. `dfutil status` shows why each tool is selected.
 
 ## packages
 
@@ -210,9 +279,11 @@ The `target` is a path under `$HOME`, written without a leading `/` or `~` and w
 
 Every file is symlinked, one file at a time. A `.linkignore` in the package lists globs to skip, one per line, with `#` comments. If a real file is already at a target path, it's moved to `<target>.bak.<timestamp>` first. A link into a content repo checkout is replaced without a backup, since it points at the same dotfiles. Links dfutil made earlier whose source file is gone are removed on the next deploy.
 
+The terminal UI's Dotfiles tab creates packages and files and moves existing files into a package. See [Add and edit dotfiles](../README.md#add-and-edit-dotfiles).
+
 ## Templates and variables
 
-A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/.gitconfig.tmpl` deploys to `~/.gitconfig`. The rendered copy lives under `~/.local/share/dfutil/rendered/`, and the link in `$HOME` points there.
+A file whose name ends `.tmpl` is rendered and the `.tmpl` suffix dropped: `git/.gitconfig.tmpl` deploys to `~/.gitconfig`. The rendered copy lives under `~/.local/share/dfutil/rendered/`, and the link in `$HOME` points there. A deploy removes every file in that directory that no template renders to, such as the copy of a template that moved or was deleted. `dfutil deploy --dry-run` lists them first. A package can't deploy a file to that directory or over one of its parents.
 
 ```text
 [user]
@@ -240,15 +311,19 @@ git_email = { description = "Email for git commits" }
 api_token = { description = "Token for the API", secret = true }
 ```
 
-A variable can't reuse a built-in name, or start with `palette.` or `font.`.
+A variable can't reuse a built-in name, or start with `palette.` or `font.`. A host value for a name that no `[vars]` declares is left out of the templates, and dfutil notes the file and the name.
+
+The Settings tab of the terminal UI declares and removes variables as well. See [Add and set template variables](../README.md#add-and-set-template-variables).
 
 ### Editing rendered files
 
 Editors write through the symlink into the rendered copy. `dfutil deploy` won't overwrite a rendered file that was edited this way; `dfutil capture` copies the edit back into the template instead. Unchanged lines keep their template text, and in changed lines any text equal to a variable's value is turned back into `{{ name }}`. Capture prints the lines where that happened, so a coincidental match can be checked. It refuses when the template or variables changed since the last render, since the edit can't be mapped safely then. `dfutil sync` and `dfutil update` capture first.
 
+Capture writes to the template that renders to the edited copy. When that template moved, the edit goes into the template that deploys at the same path. While a package can't be read, such as one with a bad `.linkignore` pattern, capture reports each edit and writes nothing. When a plain file has taken the template's place, the edit can't be captured: deploy skips the file and keeps the copy. Put the edit in the plain file yourself, then run `dfutil deploy --force`.
+
 ### Secret variables
 
-A `secret = true` variable's value is never printed. `dfutil hook install` adds a pre-commit hook to every content repo that blocks a commit whose staged changes contain a secret value of four or more characters.
+A `secret = true` variable's value is never printed. `dfutil var list` and `dfutil config show` print `(secret)` in its place. `dfutil config show` also prints `(hidden)` for a `host.toml` value that no config declares, which is every value while the config is bad. `dfutil hook install` adds a pre-commit hook to every content repo that blocks a commit whose staged changes contain a secret value of four or more characters.
 
 ## Palettes
 
@@ -265,7 +340,7 @@ accent = "#cba6f7"
 
 ## Nerd Fonts
 
-`font` names the [Nerd Font](https://www.nerdfonts.com/font-downloads) to use, in the repo's `[settings]` or a host's `host.toml`. `dfutil font list` shows every name with the family it installs, and `dfutil font set FiraCode` installs a font on this host and re-renders every template. In the terminal UI, press `f` in the Dotfiles panel.
+`font` names the [Nerd Font](https://www.nerdfonts.com/font-downloads) to use, in the repo's `[settings]` or a host's `host.toml`. `dfutil font list` shows every name with the family it installs, and `dfutil font set FiraCode` installs a font on this host and re-renders every template. In the terminal UI, press `f` on the Dotfiles tab.
 
 Setting `font` defines a tool called `nerd-font`, so a preset can install it on the hosts that want it:
 
@@ -323,7 +398,7 @@ Source names use letters, digits, `.`, `_`, and `-`, and can't start with `.`.
 | Path | Holds |
 | --- | --- |
 | `~/.config/dfutil/host.toml` | This host's choices |
-| `~/.local/share/dfutil/tools/<tool>/<version>/` | Installed tools, current and previous version |
+| `~/.local/share/dfutil/tools/<tool>/<version>/` | Installed tools: the version in use and the older ones kept for a rollback |
 | `~/.local/bin/` | Links to tool binaries |
 | `~/.local/share/dfutil/rendered/` | Rendered templates |
 | `~/.local/share/dfutil/init/` | Shell init scripts; source `init.zsh`, `init.bash`, or `init.nu` |
