@@ -231,7 +231,7 @@ pub fn select<'a, T>(
             .filter(|item| candidate(item).tag.starts_with(prefix.as_str()))
             .enumerate()
             // Newest by publication time, then by version (git tags carry no
-            // time), then provider order.
+            // time), then by build, then provider order.
             .max_by(|(left_index, left), (right_index, right)| {
                 let left_time = candidate(left).published_at.as_deref().unwrap_or("");
                 let right_time = candidate(right).published_at.as_deref().unwrap_or("");
@@ -241,6 +241,7 @@ pub fn select<'a, T>(
                         Version::parse(&candidate(left).tag)
                             .cmp(&Version::parse(&candidate(right).tag))
                     })
+                    .then_with(|| build_order(candidate(left), candidate(right)))
                     .then_with(|| right_index.cmp(left_index))
             })
             .map(|(_, item)| item),
@@ -261,6 +262,8 @@ pub fn select<'a, T>(
     }
 }
 
+/// The highest version; between builds of one version, the newer one (see
+/// `build_order`); otherwise the one the provider lists first.
 fn newest_by_version<'a, T>(
     items: &[&'a T],
     candidate: &impl Fn(&T) -> &Candidate,
@@ -269,13 +272,39 @@ fn newest_by_version<'a, T>(
         .iter()
         .enumerate()
         .max_by(|(left_index, left), (right_index, right)| {
-            let left_version = Version::parse(&candidate(left).tag);
-            let right_version = Version::parse(&candidate(right).tag);
-            left_version
-                .cmp(&right_version)
+            let (left, right) = (candidate(left), candidate(right));
+            Version::parse(&left.tag)
+                .cmp(&Version::parse(&right.tag))
+                .then_with(|| build_order(left, right))
                 .then_with(|| right_index.cmp(left_index))
         })
         .map(|(_, item)| *item)
+}
+
+/// The build a version names after its `+`, such as `k3s1` in `v1.2.3+k3s1`.
+pub fn build(version: &str) -> Option<&str> {
+    version.split_once('+').map(|(_, build)| build)
+}
+
+/// Orders two releases of one version that name different builds
+/// (`v1.2.3+k3s1`, `v1.2.3+k3s2`): the one published last is the newer,
+/// then the one with the higher build, numbers by value (`k3s10` is above
+/// `k3s9`). A provider's order alone would let a lower build replace a
+/// higher one. Releases that name the same build, or none, are equal here
+/// and stay in the provider's order.
+fn build_order(left: &Candidate, right: &Candidate) -> Ordering {
+    let (left_build, right_build) = (build(&left.tag), build(&right.tag));
+    if left_build == right_build {
+        return Ordering::Equal;
+    }
+    let published = match (&left.published_at, &right.published_at) {
+        (Some(left), Some(right)) => left.cmp(right),
+        _ => Ordering::Equal,
+    };
+    published.then_with(|| match (left_build, right_build) {
+        (Some(left), Some(right)) => natural_cmp(left, right),
+        _ => Ordering::Equal,
+    })
 }
 
 /// Pulls the first version-looking token out of a command's output, such as
@@ -375,6 +404,43 @@ mod tests {
         assert_eq!(pick("13.9.1", &releases), None);
         assert_eq!(pick("tag:nightly", &releases), Some("nightly"));
         assert_eq!(pick("v15*", &releases), Some("v15.0.0-rc1"));
+    }
+
+    #[test]
+    fn between_builds_of_one_version_the_later_or_higher_one_is_chosen() {
+        // Git tags carry no time and come in no useful order.
+        let undated = |tags: &[&str]| -> Vec<Candidate> {
+            tags.iter()
+                .map(|tag| Candidate {
+                    tag: tag.to_string(),
+                    prerelease: false,
+                    published_at: None,
+                })
+                .collect()
+        };
+        let tags = undated(&["v1.30.2+k3s9", "v1.30.2+k3s10", "v1.30.1+k3s11"]);
+        for pin in ["latest", "1.30", "v1.30*"] {
+            assert_eq!(pick(pin, &tags), Some("v1.30.2+k3s10"), "{pin}");
+        }
+        // A tag that names no build keeps the provider's order.
+        let tags = undated(&["v1.30.2", "v1.30.2+k3s1"]);
+        assert_eq!(pick("latest", &tags), Some("v1.30.2"));
+
+        // A release's date says more than its build does.
+        let releases = vec![
+            release("v1.30.2+k3s1", false, "2026-10-01"),
+            release("v1.30.2+build.b", false, "2026-11-01"),
+            release("v1.30.2+build.c", false, "2026-10-15"),
+        ];
+        assert_eq!(pick("latest", &releases), Some("v1.30.2+build.b"));
+
+        // Two tags of one version that differ by something other than a
+        // build keep the provider's order, whatever their dates.
+        let releases = vec![
+            release("cli-v1.2.3", false, "2026-10-01"),
+            release("server-v1.2.3", false, "2026-11-01"),
+        ];
+        assert_eq!(pick("latest", &releases), Some("cli-v1.2.3"));
     }
 
     #[test]

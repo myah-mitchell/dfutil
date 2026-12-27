@@ -39,6 +39,10 @@ pub struct InstalledVersion {
     pub install_dir: Option<PathBuf>,
     /// Links dfutil created for this version (bin links and `links` entries).
     pub links: Vec<PathBuf>,
+    /// The release tag a script tool was installed from. Its `version` is
+    /// what the tool reported, which need not spell the tag out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
 }
 
 /// Everything dfutil knows about one installed tool.
@@ -248,6 +252,7 @@ mod tests {
                     version: "14.1.0".into(),
                     install_dir: Some("/x".into()),
                     links: vec!["/bin/rg".into()],
+                    tag: None,
                 },
                 previous: None,
                 older: Vec::new(),
@@ -267,11 +272,13 @@ mod tests {
         // a file written without the key loads, and reads the same to a
         // dfutil that doesn't know the key.
         assert!(!std::fs::read_to_string(&path).unwrap().contains("older"));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("tag"));
 
         let version = |version: &str| InstalledVersion {
             version: version.into(),
             install_dir: None,
             links: vec![],
+            tag: None,
         };
         let record = state.tools.get_mut("rg").unwrap();
         record.set_kept(vec![

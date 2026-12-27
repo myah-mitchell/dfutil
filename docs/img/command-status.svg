@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="240" viewBox="0 0 910 240" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The output of dfutil status: each tool with its installed and available versions and why it is selected</title>
+<rect width="910" height="240" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="0" fill="#a6e3a1" font-weight="bold">$</tspan><tspan x="18 27 36 45 54 63 81 90 99 108 117 126" fill="#cdd6f4" font-weight="bold">dfutilstatus</tspan></text>
+<text y="31"><tspan x="0 9 18 27 189 198 207 216 225 234 243 252 279 288 297 306 315 324 333 342 351 450 459 468 477 486 495 504 513 522 621 630 639 720 729 738 747 756 765" fill="#cdd6f4">TOOLSELECTEDINSTALLEDAVAILABLEPINSTATUS</tspan></text>
+<text y="49"><tspan x="0 9 18 189 198 207 279 288 297 306 315 324 333 450 459 468 477 486 495 504 621 630 639 648 657 666 720 729" fill="#cdd6f4">batyesv0.25.0v0.25.0latestok</tspan></text>
+<text y="67"><tspan x="0 9 18 27 36 189 198 207 279 288 297 306 315 324 450 459 468 477 486 495 621 630 639 648 657 666 720 729" fill="#cdd6f4">deltayes0.18.20.18.2latestok</tspan></text>
+<text y="85"><tspan x="0 9 189 198 207 279 288 297 306 315 324 333 450 459 468 477 486 495 504 621 630 639 648 657 666 720 729" fill="#cdd6f4">fdyesv10.2.0v10.2.0latestok</tspan></text>
+<text y="103"><tspan x="0 9 18 27 36 45 54 189 198 207 279 450 459 468 477 486 495 504 621 630 639 648 657 666 720 729 738 747 756 765 774 783 801 810 819" fill="#cdd6f4">lazygityes-v0.52.0latestinstall:not</tspan></text>
+<text y="121"><tspan x="0 9 18 27 36 45 54 63 72" fill="#cdd6f4">installed</tspan></text>
+<text y="139"><tspan x="0 9 18 27 36 45 189 198 207 279 288 297 306 315 324 333 450 459 468 477 486 495 504 621 630 639 648 657 666 720 729" fill="#cdd6f4">neovimyesv0.11.2v0.11.2latestok</tspan></text>
+<text y="157"><tspan x="0 9 18 27 36 45 54 189 198 207 279 288 297 306 315 324 450 459 468 477 486 495 621 630 639 648 657 666 720 729 738 747 756 765 774 783 801 810 819 828 837 846 864 873" fill="#cdd6f4">ripgrepyes14.1.115.1.0latestupgrade:14.1.1-&gt;</tspan></text>
+<text y="175"><tspan x="0 9 18 27 36 45" fill="#cdd6f4">15.1.0</tspan></text>
+<text y="193"><tspan x="0 9 18 27 36 45 54 63 189 198 207 279 288 297 306 315 324 333 450 459 468 477 486 495 504 621 630 639 648 657 666 720 729" fill="#cdd6f4">starshipyesv1.23.0v1.23.0latestok</tspan></text>
+<text y="211"><tspan x="0 9 18 27 36 45 189 198 207 279 288 297 306 315 324 450 459 468 477 486 495 621 630 639 648 657 666 720 729" fill="#cdd6f4">zoxideyesv0.9.8v0.9.8latestok</tspan></text>
+</g>
+</g>
+</svg>

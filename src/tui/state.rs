@@ -1434,20 +1434,7 @@ fn in_path(entry: &Entry, needle: &str) -> bool {
 /// What stands in for a secret variable's value anywhere it would be shown.
 pub const MASKED: &str = "********";
 
-/// Strips control characters from text that came from outside (log output,
-/// diffs, config descriptions), so it can't move the cursor or inject escape
-/// sequences into the terminal. Tabs become four spaces.
-pub fn clean(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '\t' => out.push_str("    "),
-            character if character.is_control() => out.push('?'),
-            character => out.push(character),
-        }
-    }
-    out
-}
+pub use crate::util::clean;
 
 /// What a planned action is called in the UI.
 pub fn action_label(action: Action) -> &'static str {

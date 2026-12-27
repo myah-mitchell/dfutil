@@ -1,11 +1,47 @@
-//! Small helpers shared across modules: atomic writes, hashing, and running
-//! external commands with readable errors.
+//! Small helpers shared across modules: atomic writes, hashing, running
+//! external commands with readable errors, and making outside text safe to
+//! print.
 
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+/// Strips control characters from text that came from outside (log output,
+/// diffs, config descriptions, release tags), so it can't move the cursor or
+/// inject escape sequences into the terminal. Tabs become four spaces. It
+/// is for one line: a line break is a control character too.
+pub fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\t' => out.push_str("    "),
+            character if character.is_control() => out.push('?'),
+            character => out.push(character),
+        }
+    }
+    out
+}
+
+/// `clean` for text of more than one line, as a command prints it: line
+/// breaks and tabs stay as they are, and every other control character
+/// becomes a `?`. A carriage return that ends a line stays too, so a diff
+/// of a file with Windows line ends prints as it is; anywhere else it
+/// would let the rest of the line overwrite the start.
+pub fn clean_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let ends_a_line = character == '\r' && characters.peek() == Some(&'\n');
+        match character {
+            '\n' | '\t' => out.push(character),
+            character if character.is_control() && !ends_a_line => out.push('?'),
+            character => out.push(character),
+        }
+    }
+    out
+}
 
 /// Writes `contents` to `path` through a temporary file in the same directory,
 /// so readers never see a half-written file. Creates parent directories.

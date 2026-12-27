@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="456" viewBox="0 0 928 456" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The form that declares a new template variable</title>
+<rect width="928" height="456" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="540" y="0" width="108" height="18" fill="#f5c2e7"/>
+<rect x="513" y="18" width="99" height="18" fill="#bac2de"/>
+<rect x="396" y="126" width="9" height="18" fill="#cdd6f4"/>
+<rect x="81" y="288" width="108" height="18" fill="#f5c2e7"/>
+<rect x="198" y="288" width="108" height="18" fill="#585b70"/>
+<rect x="315" y="288" width="144" height="18" fill="#585b70"/>
+<rect x="9" y="306" width="54" height="18" fill="#585b70"/>
+<rect x="414" y="360" width="126" height="18" fill="#f5c2e7"/>
+<rect x="549" y="360" width="144" height="18" fill="#585b70"/>
+<rect x="702" y="360" width="90" height="18" fill="#585b70"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="108 117 135 144" fill="#cdd6f4">Todo</tspan><tspan x="162" fill="#f9e2af">3</tspan><tspan x="198" fill="#878ca4">2</tspan><tspan x="216 225 234 243 252" fill="#cdd6f4">Tools</tspan><tspan x="270" fill="#f9e2af">2</tspan><tspan x="306" fill="#878ca4">3</tspan><tspan x="324 333 342 351 360 369 378" fill="#cdd6f4">Presets</tspan><tspan x="414" fill="#878ca4">4</tspan><tspan x="432 441 450 459 468 477 486 495" fill="#cdd6f4">Dotfiles</tspan><tspan x="513" fill="#f9e2af">3</tspan><tspan x="549 567 576 585 594 603 612 621 630" fill="#45475a" font-weight="bold">5Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M99 27.5H108M108 27.5H117M117 27.5H126M126 27.5H135M135 27.5H144M144 27.5H153M153 27.5H162M162 27.5H171M171 27.5H180M180 27.5H189M189 27.5H198M198 27.5H207M207 27.5H216M216 27.5H225M225 27.5H234M234 27.5H243M243 27.5H252M252 27.5H261M261 27.5H270M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M621 27.5H630M630 27.5H639M639 27.5H648M648 27.5H657M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54 63 72 81" fill="#f5c2e7" font-weight="bold">Settings</tspan><tspan x="414 423 432 441 450 459 468 477 486 495" fill="#585b70" font-weight="bold">$api_token</tspan><tspan x="522 531 540 549 567 576 585 594" fill="#45475a" font-weight="bold">fromhost</tspan></text>
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 27 36 45 54 63 72" fill="#878ca4">/filter</tspan><tspan x="414 423 432 441 450 468 477 486 504 513 522 540 549 558 567 585 594 603" fill="#cdd6f4">TokenfortheworkAPI</tspan></text>
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54 63" fill="#cdd6f4" font-weight="bold">Repos</tspan><tspan x="90" fill="#878ca4">2</tspan></text>
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="36" fill="#a6e3a1">●</tspan><tspan x="54 63 72 81" fill="#cdd6f4">main</tspan><tspan x="153 162 180 189" fill="#878ca4">↓0↑0</tspan><tspan x="207 216" fill="#f9e2af">±3</tspan><tspan x="414 423 432 441 450" fill="#878ca4">Value</tspan><tspan x="531 540 549 558 567 576 585 594" fill="#cdd6f4">********</tspan></text>
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="36" fill="#f5c2e7">◷</tspan><tspan x="54 63 72 81 90 99 108 117" fill="#cdd6f4">schedule</tspan><tspan x="144 153 162 414 423 432 441 450 459" fill="#878ca4">offSecret</tspan><tspan x="531 540 549 558 576 585 594 603 621 630 639 657 666 684 693 702 720 729 738 747 756" fill="#cdd6f4">yes,keptoutoftherepos</tspan></text>
+<path d="M4.5 108V126M67.5 126V122Q67.5 117.5 72 117.5H72M198 117.5H207M207 117.5H216M216 117.5H225M225 117.5H234M234 117.5H243M243 117.5H252M252 117.5H261M261 117.5H270M270 117.5H279M279 117.5H288M288 117.5H297M297 117.5H306M306 117.5H315M315 117.5H324M324 117.5H333M333 117.5H342M342 117.5H351M351 117.5H360M360 117.5H369M369 117.5H378M378 117.5H387M387 117.5H396M396 117.5H405M405 117.5H414M414 117.5H423M423 117.5H432M432 117.5H441M441 117.5H450M450 117.5H459M459 117.5H468M468 117.5H477M477 117.5H486M486 117.5H495M495 117.5H504M504 117.5H513M513 117.5H522M522 117.5H531M531 117.5H540M540 117.5H549M549 117.5H558M558 117.5H567M567 117.5H576M576 117.5H585M585 117.5H594M594 117.5H603M603 117.5H612M612 117.5H621M621 117.5H630M630 117.5H639M639 117.5H648M648 117.5H657M657 117.5H666M666 117.5H675M675 117.5H684M684 117.5H693M693 117.5H702M702 117.5H711M711 117.5H720M720 117.5H729M729 117.5H738M738 117.5H747M747 117.5H756M756 117.5H765M765 117.5H774M774 117.5H783M783 117.5H792M792 117.5H801M801 117.5H810M810 117.5H819M819 117.5H828M832.5 126V122Q832.5 117.5 828 117.5H828" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54" fill="#cdd6f4" font-weight="bold">Opti</tspan><tspan x="81 90 99 117 126 135 144 153 162 171 180" fill="#f5c2e7" font-weight="bold">Newvariable</tspan></text>
+<path d="M4.5 126V144M67.5 126V144M832.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 126V144M13.5 135.5H18M18 135.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="36 45 54" fill="#cdd6f4">sta</tspan><tspan x="81" fill="#f5c2e7">›</tspan><tspan x="99 108 117 126" fill="#cdd6f4" font-weight="bold">name</tspan><tspan x="306 315 324 333 342 351 360 369 378 387" fill="#cdd6f4">work_email</tspan><tspan x="846 855" fill="#878ca4">or</tspan></text>
+<path d="M4.5 144V162M67.5 144V162M832.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 144V162M13.5 153.5H18M18 153.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="36 45 54" fill="#cdd6f4">too</tspan><tspan x="99 108 117 126 135 144 153 162 171 180 189 846" fill="#878ca4">descriptionx</tspan></text>
+<path d="M4.5 162V180M67.5 162V180M832.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 162V180M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="36 45 54" fill="#cdd6f4">old</tspan><tspan x="99 108 117 126 135 144 306 324" fill="#878ca4">secret[]</tspan></text>
+<path d="M4.5 180V198M67.5 180V198M832.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 180V198M13.5 189.5H18M18 189.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="193"><tspan x="36 45 54" fill="#cdd6f4">pal</tspan><tspan x="99 108 117 126 135" fill="#878ca4">value</tspan></text>
+<path d="M4.5 198V216M67.5 198V216M832.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 198V216M13.5 207.5H18M18 207.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="36 45 54" fill="#cdd6f4">fon</tspan></text>
+<path d="M4.5 216V234M67.5 216V234M832.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 216V234M13.5 225.5H18M18 225.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="229"><tspan x="36 45 54" fill="#cdd6f4">sco</tspan><tspan x="81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 234 243 252 270 279 297 306 315 324 333 342 351 360 369 387 396 405 414 423 441 450 468 477 486 495 513 522" fill="#878ca4">letters,digits,and_;templateswrite{{name}}</tspan></text>
+<path d="M4.5 234V252M67.5 234V252M832.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 234V252M13.5 243.5H18M18 243.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 234V252" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="247"><tspan x="36 45 54" fill="#cdd6f4">bui</tspan></text>
+<path d="M4.5 252V270M67.5 252V270M832.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 252V270M13.5 261.5H18M18 261.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 252V270" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="36 45 54" fill="#cdd6f4">pul</tspan></text>
+<path d="M4.5 270V288M67.5 270V288M832.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 270V279.5M13.5 279.5H18M18 279.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M895.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="283"><tspan x="36 45 54" fill="#cdd6f4">cac</tspan></text>
+<path d="M4.5 288V306M67.5 288V306M832.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="301"><tspan x="9" fill="#878ca4">▾</tspan><tspan x="27 36 45 54" fill="#cdd6f4" font-weight="bold">Vari</tspan><tspan x="90 99 108 117 126 144 153 162 171" fill="#45475a" font-weight="bold">enterSave</tspan><tspan x="207 216 225" fill="#f5c2e7" font-weight="bold">esc</tspan><tspan x="243 252 261 270 279 288" fill="#cdd6f4">Cancel</tspan><tspan x="324 333 342" fill="#f5c2e7" font-weight="bold">tab</tspan><tspan x="360 369 378 387 405 414 423 432 441" fill="#cdd6f4">Nextfield</tspan></text>
+<path d="M4.5 306V324M67.5 306V311Q67.5 315.5 72 315.5H72M72 315.5H81M81 315.5H90M90 315.5H99M99 315.5H108M108 315.5H117M117 315.5H126M126 315.5H135M135 315.5H144M144 315.5H153M153 315.5H162M162 315.5H171M171 315.5H180M180 315.5H189M189 315.5H198M198 315.5H207M207 315.5H216M216 315.5H225M225 315.5H234M234 315.5H243M243 315.5H252M252 315.5H261M261 315.5H270M270 315.5H279M279 315.5H288M288 315.5H297M297 315.5H306M306 315.5H315M315 315.5H324M324 315.5H333M333 315.5H342M342 315.5H351M351 315.5H360M360 315.5H369M369 315.5H378M378 315.5H387M387 315.5H396M396 315.5H405M405 315.5H414M414 315.5H423M423 315.5H432M432 315.5H441M441 315.5H450M450 315.5H459M459 315.5H468M468 315.5H477M477 315.5H486M486 315.5H495M495 315.5H504M504 315.5H513M513 315.5H522M522 315.5H531M531 315.5H540M540 315.5H549M549 315.5H558M558 315.5H567M567 315.5H576M576 315.5H585M585 315.5H594M594 315.5H603M603 315.5H612M612 315.5H621M621 315.5H630M630 315.5H639M639 315.5H648M648 315.5H657M657 315.5H666M666 315.5H675M675 315.5H684M684 315.5H693M693 315.5H702M702 315.5H711M711 315.5H720M720 315.5H729M729 315.5H738M738 315.5H747M747 315.5H756M756 315.5H765M765 315.5H774M774 315.5H783M783 315.5H792M792 315.5H801M801 315.5H810M810 315.5H819M819 315.5H828M832.5 306V311Q832.5 315.5 828 315.5H828" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 306V324M13.5 315.5H18M18 315.5H27" fill="none" stroke="#9ea4bf" stroke-width="1"/>
+<path d="M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="319"><tspan x="36" fill="#9ea4bf" font-weight="bold">$</tspan><tspan x="54" fill="#cdd6f4" font-weight="bold">a</tspan></text>
+<path d="M4.5 324V342M391.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 324V342M13.5 333.5H18M18 333.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 324V342M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="337"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 117 135 144 153 162" fill="#cdd6f4">editor=nvim</tspan><tspan x="189 198 207 216 225 234 243" fill="#878ca4">default</tspan></text>
+<path d="M4.5 342V360M391.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 342V360M13.5 351.5H18M18 351.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 342V360M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="355"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 108 117 126 144 162 171 180 189 198 207 216 225 234 243" fill="#cdd6f4">git_email=demo@exam…</tspan><tspan x="270 279 288 297" fill="#878ca4">host</tspan></text>
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 360V369.5M13.5 369.5H18M18 369.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="36" fill="#878ca4">$</tspan><tspan x="54 63 72 81 90 99 108 117 135 153 162 171 180 198 207 216 225" fill="#cdd6f4">git_name=DemoUser</tspan><tspan x="252 261 270 279" fill="#878ca4">host</tspan><tspan x="423 441 450 459 468 486 495 504 513 522" fill="#45475a" font-weight="bold">eEditvalue</tspan><tspan x="558" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="576 585 594 612 621 630 639 648 657 666 675" fill="#cdd6f4">Newvariable</tspan><tspan x="711" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="729 738 747 756 765 774" fill="#cdd6f4">Remove</tspan></text>
+<path d="M4.5 378V383Q4.5 387.5 9 387.5H9M9 387.5H18M18 387.5H27M27 387.5H36M36 387.5H45M45 387.5H54M54 387.5H63M63 387.5H72M72 387.5H81M81 387.5H90M90 387.5H99M99 387.5H108M108 387.5H117M117 387.5H126M126 387.5H135M135 387.5H144M144 387.5H153M153 387.5H162M162 387.5H171M171 387.5H180M180 387.5H189M189 387.5H198M198 387.5H207M207 387.5H216M216 387.5H225M225 387.5H234M234 387.5H243M243 387.5H252M252 387.5H261M261 387.5H270M270 387.5H279M279 387.5H288M288 387.5H297M297 387.5H306M306 387.5H315M315 387.5H324M324 387.5H333M333 387.5H342M342 387.5H351M351 387.5H360M360 387.5H369M369 387.5H378M378 387.5H387M391.5 378V383Q391.5 387.5 387 387.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 378V383Q400.5 387.5 405 387.5H405M405 387.5H414M414 387.5H423M423 387.5H432M432 387.5H441M441 387.5H450M450 387.5H459M459 387.5H468M468 387.5H477M477 387.5H486M486 387.5H495M495 387.5H504M504 387.5H513M513 387.5H522M522 387.5H531M531 387.5H540M540 387.5H549M549 387.5H558M558 387.5H567M567 387.5H576M576 387.5H585M585 387.5H594M594 387.5H603M603 387.5H612M612 387.5H621M621 387.5H630M630 387.5H639M639 387.5H648M648 387.5H657M657 387.5H666M666 387.5H675M675 387.5H684M684 387.5H693M693 387.5H702M702 387.5H711M711 387.5H720M720 387.5H729M729 387.5H738M738 387.5H747M747 387.5H756M756 387.5H765M765 387.5H774M774 387.5H783M783 387.5H792M792 387.5H801M801 387.5H810M810 387.5H819M819 387.5H828M828 387.5H837M837 387.5H846M846 387.5H855M855 387.5H864M864 387.5H873M873 387.5H882M882 387.5H891M895.5 378V383Q895.5 387.5 891 387.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="409"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+<text y="427"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144" fill="#f5c2e7" font-weight="bold">e</tspan><tspan x="162 171 180 189 207 216 225 234 243" fill="#878ca4">editvalue</tspan><tspan x="270" fill="#f5c2e7" font-weight="bold">n</tspan><tspan x="288 297 306 324 333 342 351 360 369 378 387" fill="#878ca4">newvariable</tspan><tspan x="414" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="432 441 450 459 468 477" fill="#878ca4">remove</tspan><tspan x="504" fill="#f5c2e7" font-weight="bold">/</tspan><tspan x="522 531 540 549 558 567" fill="#878ca4">filter</tspan><tspan x="594" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="612 621 630 648 657 666 675 684 693 702" fill="#878ca4">allactions</tspan><tspan x="729" fill="#f5c2e7" font-weight="bold">a</tspan><tspan x="747 756 765 774 783 801 810 819 837 846 855" fill="#878ca4">applyall(2)</tspan></text>
+</g>
+</g>
+</svg>

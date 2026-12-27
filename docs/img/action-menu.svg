@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="456" viewBox="0 0 928 456" role="img">
+<!-- Drawn by src/images.rs: change the code, then run `DFUTIL_WRITE_IMAGES=1 cargo test images`. -->
+<title>The menu Enter opens on a tool, listing the actions that apply to it</title>
+<rect width="928" height="456" rx="8" fill="#1e1e2e"/>
+<g transform="translate(14 12)">
+<g shape-rendering="crispEdges">
+<rect x="189" y="0" width="99" height="18" fill="#f5c2e7"/>
+<rect x="486" y="18" width="162" height="18" fill="#f9e2af"/>
+<rect x="63" y="36" width="72" height="18" fill="#f5c2e7"/>
+<rect x="9" y="90" width="378" height="18" fill="#585b70"/>
+<rect x="54" y="126" width="225" height="18" fill="#585b70"/>
+<rect x="414" y="216" width="180" height="18" fill="#f5c2e7"/>
+<rect x="603" y="216" width="117" height="18" fill="#585b70"/>
+<rect x="729" y="216" width="117" height="18" fill="#585b70"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="15" xml:space="preserve">
+<text y="13"><tspan x="9 18 27 36 45 54" fill="#f5c2e7" font-weight="bold">dfutil</tspan><tspan x="90" fill="#878ca4">1</tspan><tspan x="108 117 135 144" fill="#cdd6f4">Todo</tspan><tspan x="162" fill="#f9e2af">3</tspan><tspan x="198 216 225 234 243 252 270" fill="#45475a" font-weight="bold">2Tools2</tspan><tspan x="306" fill="#878ca4">3</tspan><tspan x="324 333 342 351 360 369 378" fill="#cdd6f4">Presets</tspan><tspan x="414" fill="#878ca4">4</tspan><tspan x="432 441 450 459 468 477 486 495" fill="#cdd6f4">Dotfiles</tspan><tspan x="513" fill="#f9e2af">3</tspan><tspan x="549" fill="#878ca4">5</tspan><tspan x="567 576 585 594 603 612 621 630" fill="#cdd6f4">Settings</tspan><tspan x="684 693 702 711 720 729 738" fill="#878ca4">palette</tspan><tspan x="756 765 774 783 792" fill="#f5c2e7">mocha</tspan><tspan x="810" fill="#878ca4">▾</tspan><tspan x="837" fill="#f5c2e7" font-weight="bold">?</tspan><tspan x="855 864 873 882" fill="#878ca4">help</tspan></text>
+<path d="M4.5 36V32Q4.5 27.5 9 27.5H9M270 27.5H279M279 27.5H288M288 27.5H297M297 27.5H306M306 27.5H315M315 27.5H324M324 27.5H333M333 27.5H342M342 27.5H351M351 27.5H360M360 27.5H369M369 27.5H378M378 27.5H387M391.5 36V32Q391.5 27.5 387 27.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V32Q400.5 27.5 405 27.5H405M657 27.5H666M666 27.5H675M675 27.5H684M684 27.5H693M693 27.5H702M702 27.5H711M711 27.5H720M720 27.5H729M729 27.5H738M738 27.5H747M747 27.5H756M756 27.5H765M765 27.5H774M774 27.5H783M783 27.5H792M792 27.5H801M801 27.5H810M810 27.5H819M819 27.5H828M828 27.5H837M837 27.5H846M846 27.5H855M855 27.5H864M864 27.5H873M873 27.5H882M882 27.5H891M895.5 36V32Q895.5 27.5 891 27.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="31"><tspan x="18 27 36 45 54" fill="#f5c2e7" font-weight="bold">Tools</tspan><tspan x="72 90 99 108 117 126 135 144" fill="#9f809d">9tool(s)</tspan><tspan x="171 189 198 216 225 234 243 252" fill="#f9e2af">2toapply</tspan><tspan x="414 423 432 441 450 459 468" fill="#585b70" font-weight="bold">ripgrep</tspan><tspan x="495 504 513 522 531 540 558 567 576 585 594 603 612 621 630" fill="#45475a" font-weight="bold">updateavailable</tspan></text>
+<path d="M4.5 36V54M391.5 36V54" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 36V54M895.5 36V54" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="49"><tspan x="9 18 27 36 45" fill="#878ca4">group</tspan><tspan x="72 81 90 99 108 117" fill="#45475a" font-weight="bold">status</tspan><tspan x="144 153 162 171 180 189 216 225 234 243 252 261 270 279 306 315 324 333" fill="#878ca4">presetcategoryname</tspan><tspan x="414 423 432 441 459 468 477 486 495 504 513 522 531 549 558 567 576" fill="#cdd6f4">Fastrecursivegrep</tspan></text>
+<path d="M4.5 54V72M391.5 54V72" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 54V72M895.5 54V72" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="67"><tspan x="9" fill="#f5c2e7">▾</tspan><tspan x="27 36 45 54 63 81 90 99 108 117 126 135 144 153" fill="#cdd6f4" font-weight="bold">Needsattention</tspan><tspan x="171" fill="#878ca4">2</tspan></text>
+<path d="M4.5 72V90M391.5 72V90" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 72V90M13.5 81.5H18M18 81.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 72V90M895.5 72V90" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="85"><tspan x="36 54" fill="#878ca4">[]</tspan><tspan x="72" fill="#89b4fa">+</tspan><tspan x="90 99 108 117 126 135 144" fill="#cdd6f4">lazygit</tspan><tspan x="162" fill="#f5c2e7">▸</tspan><tspan x="306 324 333 342 351 360 369 378" fill="#89b4fa">→v0.52.0</tspan><tspan x="414 423 432 441 450 459 468 477 486" fill="#878ca4">Installed</tspan><tspan x="531 540 549 558 567 576 594 603 612 621 630 639 648 657" fill="#cdd6f4">14.1.1(script)</tspan></text>
+<path d="M4.5 90V108M391.5 90V108" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 90V99.5M13.5 99.5H18M18 99.5H27" fill="none" stroke="#9ea4bf" stroke-width="1"/>
+<path d="M400.5 90V108M895.5 90V108" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="103"><tspan x="36 54" fill="#9ea4bf" font-weight="bold">[]</tspan><tspan x="72" fill="#f9e2af" font-weight="bold">↑</tspan><tspan x="90 99 108 117 126 135 144" fill="#cdd6f4" font-weight="bold">ripgrep</tspan><tspan x="162" fill="#f5c2e7" font-weight="bold">▸</tspan><tspan x="252 261 270 279 288 297 315 333 342 351 360 369 378" fill="#f9e2af" font-weight="bold">14.1.1→15.1.0</tspan><tspan x="414 423 432 441 450 459 468 477 486" fill="#878ca4">Available</tspan><tspan x="531 540 549 558 567 576 594 603 612 621 630 639 648 657" fill="#f9e2af">15.1.0(script)</tspan></text>
+<path d="M4.5 108V126M49.5 126V122Q49.5 117.5 54 117.5H54M135 117.5H144M144 117.5H153M153 117.5H162M162 117.5H171M171 117.5H180M180 117.5H189M189 117.5H198M198 117.5H207M207 117.5H216M216 117.5H225M225 117.5H234M234 117.5H243M243 117.5H252M252 117.5H261M261 117.5H270M270 117.5H279M283.5 126V122Q283.5 117.5 279 117.5H279M391.5 108V126" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 108V126M895.5 108V126" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="121"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 36" fill="#cdd6f4" font-weight="bold">Up</tspan><tspan x="63 72 81 90 99 108 117" fill="#f5c2e7" font-weight="bold">ripgrep</tspan><tspan x="414 423 432" fill="#878ca4">Pin</tspan><tspan x="531 540 549 558 567 576" fill="#cdd6f4">latest</tspan></text>
+<path d="M4.5 126V144M49.5 126V144M283.5 126V144M391.5 126V144" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 126V144M895.5 126V144" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="139"><tspan x="9" fill="#f5c2e7">▸</tspan><tspan x="27 36" fill="#cdd6f4" font-weight="bold">No</tspan><tspan x="63" fill="#f5c2e7" font-weight="bold">u</tspan><tspan x="126 135 144 153 162 171 189 198 216 225 234 243 252 261" fill="#cdd6f4" font-weight="bold">Updateto15.1.0</tspan><tspan x="414 423 432 441" fill="#878ca4">Plan</tspan><tspan x="531 540 549 558 567 576 585 603 612 621 630 639 648 657 675 684 702 711 720 729 738 747 756" fill="#cdd6f4">upgrade(14.1.1-&gt;15.1.0)</tspan></text>
+<path d="M4.5 144V162M49.5 144V162M283.5 144V162M391.5 144V162" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 144V162M895.5 144V162" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="157"><tspan x="9" fill="#f5c2e7">▾</tspan><tspan x="27 36" fill="#cdd6f4" font-weight="bold">Ot</tspan><tspan x="63" fill="#f5c2e7" font-weight="bold">r</tspan><tspan x="126 135 144 153 162 171 180 189 198" fill="#cdd6f4">Reinstall</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Selected</tspan><tspan x="531 540 549 558 576 585 603 612 621 630" fill="#cdd6f4">yes,bybase</tspan></text>
+<path d="M4.5 162V180M49.5 162V180M283.5 162V180M391.5 162V180" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M13.5 162V171.5M13.5 171.5H18M18 171.5H27" fill="none" stroke="#878ca4" stroke-width="1"/>
+<path d="M400.5 162V180M895.5 162V180" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="175"><tspan x="36" fill="#f5c2e7">▸</tspan><tspan x="63" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="126 135 144 153 162 171 180 189 198" fill="#cdd6f4">Uninstall</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Category</tspan><tspan x="531 540 549 558 567 576" fill="#cdd6f4">search</tspan></text>
+<path d="M4.5 180V198M49.5 180V198M283.5 180V198M391.5 180V198" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 180V198M895.5 180V198" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="193"><tspan x="63 72 81 90 99" fill="#f5c2e7" font-weight="bold">space</tspan><tspan x="126 135 144 153" fill="#cdd6f4">Mark</tspan><tspan x="414 423 432 441 450 459 468 477" fill="#878ca4">Checksum</tspan><tspan x="531 540 549 567 576 585 594 603 612 621 630" fill="#cdd6f4">notverified</tspan></text>
+<path d="M4.5 198V216M49.5 198V216M283.5 198V216M391.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 198V216M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="211"><tspan x="63" fill="#f5c2e7" font-weight="bold">→</tspan><tspan x="126 135 144 153" fill="#cdd6f4">Open</tspan></text>
+<path d="M4.5 216V234M49.5 216V221Q49.5 225.5 54 225.5H54M270 225.5H279M283.5 216V221Q283.5 225.5 279 225.5H279M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 216V234M895.5 216V234" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="229"><tspan x="63 72 81 90 99 117 126 135 144 153 171 180 189 207 216 225 234 243 252" fill="#9f809d">enterruns,esccloses</tspan><tspan x="423 441 450 459 468 477 486 504 513 531 540 549 558 567 576" fill="#45475a" font-weight="bold">uUpdateto15.1.0</tspan><tspan x="612" fill="#f5c2e7" font-weight="bold">r</tspan><tspan x="630 639 648 657 666 675 684 693 702" fill="#cdd6f4">Reinstall</tspan><tspan x="738" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="756 765 774 783 792 801 810 819 828" fill="#cdd6f4">Uninstall</tspan></text>
+<path d="M4.5 234V252M391.5 234V252" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 234V239Q400.5 243.5 405 243.5H405M405 243.5H414M414 243.5H423M423 243.5H432M432 243.5H441M441 243.5H450M450 243.5H459M459 243.5H468M468 243.5H477M477 243.5H486M486 243.5H495M495 243.5H504M504 243.5H513M513 243.5H522M522 243.5H531M531 243.5H540M540 243.5H549M549 243.5H558M558 243.5H567M567 243.5H576M576 243.5H585M585 243.5H594M594 243.5H603M603 243.5H612M612 243.5H621M621 243.5H630M630 243.5H639M639 243.5H648M648 243.5H657M657 243.5H666M666 243.5H675M675 243.5H684M684 243.5H693M693 243.5H702M702 243.5H711M711 243.5H720M720 243.5H729M729 243.5H738M738 243.5H747M747 243.5H756M756 243.5H765M765 243.5H774M774 243.5H783M783 243.5H792M792 243.5H801M801 243.5H810M810 243.5H819M819 243.5H828M828 243.5H837M837 243.5H846M846 243.5H855M855 243.5H864M864 243.5H873M873 243.5H882M882 243.5H891M895.5 234V239Q895.5 243.5 891 243.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 252V270M391.5 252V270" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 270V266Q400.5 261.5 405 261.5H405M693 261.5H702M702 261.5H711M711 261.5H720M720 261.5H729M729 261.5H738M738 261.5H747M747 261.5H756M756 261.5H765M765 261.5H774M774 261.5H783M783 261.5H792M792 261.5H801M801 261.5H810M810 261.5H819M819 261.5H828M828 261.5H837M837 261.5H846M846 261.5H855M855 261.5H864M864 261.5H873M873 261.5H882M882 261.5H891M895.5 270V266Q895.5 261.5 891 261.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="265"><tspan x="414 423 432 441 450 459 468 486 495 504 513 522" fill="#585b70" font-weight="bold">Releasenotes</tspan><tspan x="540 549 558 567 576 585 603 612 630 639 648 657 666 675" fill="#404255">14.1.1to15.1.0</tspan></text>
+<path d="M4.5 270V288M391.5 270V288" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 270V288" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M895.5 270V288" fill="none" stroke="#bac2de" stroke-width="3"/>
+<text y="283"><tspan x="414 432 441 450 459 468 477 504 513 522 531 540 549 558 567 576 585" fill="#89b4fa">#15.1.02026-10-22</tspan></text>
+<path d="M4.5 288V306M391.5 288V306" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 288V306M895.5 288V306" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 306V324M391.5 306V324" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 306V324M895.5 306V324" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="319"><tspan x="414 423 441 450 459 468 477" fill="#89b4fa">##Added</tspan></text>
+<path d="M4.5 324V342M391.5 324V342" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 324V342M895.5 324V342" fill="none" stroke="#585b70" stroke-width="1"/>
+<path d="M4.5 342V360M391.5 342V360" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 342V360M895.5 342V360" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="355"><tspan x="414" fill="#cdd6f4">-</tspan><tspan x="432 441 450 459 468 477 486 495 504 513 522 531 540 549 558 567 576 585 594 603" fill="#a6e3a1">`--hyperlink-format`</tspan><tspan x="621 630 639 648 657 675 684 693 711 720 729 738 756 765 783 801 810 819 828 837 846 855 864" fill="#cdd6f4">takesthenameofaterminal</tspan></text>
+<path d="M4.5 360V378M391.5 360V378" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 360V378M895.5 360V378" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="373"><tspan x="432 441 459 468 477 486 504 513 531 549 558 567 576 585 594 603 612" fill="#cdd6f4">aswellasapattern.</tspan></text>
+<path d="M4.5 378V383Q4.5 387.5 9 387.5H9M9 387.5H18M18 387.5H27M27 387.5H36M36 387.5H45M45 387.5H54M54 387.5H63M63 387.5H72M72 387.5H81M81 387.5H90M90 387.5H99M99 387.5H108M108 387.5H117M117 387.5H126M126 387.5H135M135 387.5H144M144 387.5H153M153 387.5H162M162 387.5H171M171 387.5H180M180 387.5H189M189 387.5H198M198 387.5H207M207 387.5H216M216 387.5H225M225 387.5H234M234 387.5H243M243 387.5H252M252 387.5H261M261 387.5H270M270 387.5H279M279 387.5H288M288 387.5H297M297 387.5H306M306 387.5H315M315 387.5H324M324 387.5H333M333 387.5H342M342 387.5H351M351 387.5H360M360 387.5H369M369 387.5H378M378 387.5H387M391.5 378V383Q391.5 387.5 387 387.5H387" fill="none" stroke="#f5c2e7" stroke-width="1"/>
+<path d="M400.5 378V383Q400.5 387.5 405 387.5H405M405 387.5H414M414 387.5H423M423 387.5H432M432 387.5H441M441 387.5H450M450 387.5H459M459 387.5H468M468 387.5H477M477 387.5H486M486 387.5H495M495 387.5H504M504 387.5H513M513 387.5H522M522 387.5H531M531 387.5H540M540 387.5H549M549 387.5H558M558 387.5H567M567 387.5H576M576 387.5H585M585 387.5H594M594 387.5H603M603 387.5H612M612 387.5H621M621 387.5H630M630 387.5H639M639 387.5H648M648 387.5H657M657 387.5H666M666 387.5H675M895.5 378V383Q895.5 387.5 891 387.5H891" fill="none" stroke="#585b70" stroke-width="1"/>
+<text y="391"><tspan x="684 693 702 720 729 747 756 783 792 801 819 828 837 846 855 864 873" fill="#404255">1-6of24J/Kscrolls</tspan></text>
+<text y="409"><tspan x="9 27 36 45 54 72 81 90 99 108 117 126 135 144 162 171 180 189 198 207 216 225 243 261 270 279 288 297 306 315 333 342 351 360 378 396 414 423 432 441 450 459 468 477 486 495 513 522 531 540 549 558 576 585 603 612 621 630 639 657 675 693 702 720 738 747 756 765 774 792 801 810 819 837 846 855 864 873 891" fill="#878ca4">2toolchange(s)planned,aappliesthem·1dotfile(s)editedinplace·Loraclickhereshows…</tspan></text>
+<text y="427"><tspan x="9 18 27 36 45" fill="#f5c2e7" font-weight="bold">enter</tspan><tspan x="63 72 81 90 99 108 117" fill="#878ca4">actions</tspan><tspan x="144 153 162 171 180" fill="#f5c2e7" font-weight="bold">space</tspan><tspan x="198 207 216 225" fill="#878ca4">mark</tspan><tspan x="252" fill="#f5c2e7" font-weight="bold">u</tspan><tspan x="270 279 288 297 306 315" fill="#878ca4">update</tspan><tspan x="342" fill="#f5c2e7" font-weight="bold">x</tspan><tspan x="360 369 378 387 396 405 414 423 432" fill="#878ca4">uninstall</tspan><tspan x="459" fill="#f5c2e7" font-weight="bold">g</tspan><tspan x="477 486 495 504 513" fill="#878ca4">group</tspan><tspan x="540" fill="#f5c2e7" font-weight="bold">/</tspan><tspan x="558 567 576 585 594 603" fill="#878ca4">filter</tspan><tspan x="630" fill="#f5c2e7" font-weight="bold">:</tspan><tspan x="648 657 666 684 693 702 711 720 729 738" fill="#878ca4">allactions</tspan><tspan x="765" fill="#f5c2e7" font-weight="bold">a</tspan><tspan x="783 792 801 810 819 837 846 855 873 882 891" fill="#878ca4">applyall(2)</tspan></text>
+</g>
+</g>
+</svg>

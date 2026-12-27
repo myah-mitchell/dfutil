@@ -8,8 +8,23 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Keeps a test's git apart from whoever runs the tests. Their own config
+/// changes what git prints, and inside a git hook the variables git exports
+/// point every command at the repo being committed to.
+#[cfg(test)]
+pub(crate) fn apart_from_the_developer(command: &mut Command) {
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+}
+
 fn git(repo: &Path) -> Command {
     let mut command = Command::new("git");
+    #[cfg(test)]
+    apart_from_the_developer(&mut command);
     command
         .arg("-C")
         .arg(repo)
@@ -52,6 +67,8 @@ pub fn clone_missing(workspace: &Workspace, log: &dyn Fn(String)) -> Result<Vec<
             std::fs::create_dir_all(parent)?;
         }
         let mut command = Command::new("git");
+        #[cfg(test)]
+        apart_from_the_developer(&mut command);
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", "--quiet"]);
@@ -134,7 +151,7 @@ pub fn outgoing(workspace: &Workspace) -> Vec<Outgoing> {
                 ..Outgoing::default()
             };
             if let Err(error) = (|| -> Result<()> {
-                result.status = lines(&run(&root.path, &["status", "--short"])?);
+                result.status = changed_files(&root.path)?;
                 result.diff = run(&root.path, &["diff", "--no-ext-diff", "--no-color", "HEAD"])?;
                 for untracked in lines(&run(
                     &root.path,
@@ -185,6 +202,14 @@ fn upstream(repo: &Path) -> Result<String> {
     )
     .map(|text| text.trim().to_string())
     .context("the current branch has no upstream to compare with")
+}
+
+/// The files of a repo that differ from its last commit, one line each as
+/// `git status` lists them. The porcelain format is the same under any
+/// config, where `--short` grows a branch line with `status.branch` set.
+fn changed_files(repo: &Path) -> Result<Vec<String>> {
+    let status = run(repo, &["status", "--porcelain", "--untracked-files=normal"])?;
+    Ok(lines(&status))
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -427,7 +452,9 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn git_in(dir: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        apart_from_the_developer(&mut command);
+        let output = command
             .arg("-C")
             .arg(dir)
             .args([
@@ -486,6 +513,18 @@ pub(crate) mod tests {
         std::fs::write(seed.join("a.txt"), text).unwrap();
         git_in(seed, &["commit", "--quiet", "-am", "change"]);
         git_in(seed, &["push", "--quiet"]);
+    }
+
+    #[test]
+    fn the_changed_files_are_the_same_whatever_the_git_config_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_upstream, _seed, clone) = repos(dir.path());
+        git_in(&clone, &["config", "status.branch", "true"]);
+        git_in(&clone, &["config", "status.showUntrackedFiles", "no"]);
+        git_in(&clone, &["config", "status.relativePaths", "false"]);
+        std::fs::write(clone.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(clone.join("new.txt"), "new\n").unwrap();
+        assert_eq!(changed_files(&clone).unwrap(), [" M a.txt", "?? new.txt"]);
     }
 
     #[test]

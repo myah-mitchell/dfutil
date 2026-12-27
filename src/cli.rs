@@ -6,6 +6,7 @@ use crate::deploy;
 use crate::ops::{self, ApplyReport, Session};
 use crate::paths::{Paths, Scope};
 use crate::plan::{Action, Mode, Options, Plan};
+use crate::util::{clean, clean_lines};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
@@ -13,6 +14,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -308,20 +310,57 @@ fn parse_kind(text: &str) -> Result<ToolKind, String> {
         .map_err(|_| "expected github, cargo, npm, uv, or script".to_string())
 }
 
+/// Prints a line to a command's standard output.
+macro_rules! say {
+    ($output:expr, $($argument:tt)*) => {
+        $output.write(false, format_args!("{}\n", format_args!($($argument)*)))
+    };
+}
+
+/// Prints a line to a command's standard error.
+macro_rules! warn {
+    ($output:expr, $($argument:tt)*) => {
+        $output.write(true, format_args!("{}\n", format_args!($($argument)*)))
+    };
+}
+
 /// Runs the CLI; returns the process exit code.
 pub fn run(cli: Cli) -> Result<i32> {
+    let output = Output {
+        json: cli.json,
+        captured: None,
+    };
+    execute(cli, &output)
+}
+
+/// Runs the CLI and returns what it printed with its result, in place of
+/// printing it. It never prompts.
+#[cfg(test)]
+pub(crate) fn run_captured(cli: Cli) -> (Result<i32>, Captured) {
+    let output = Output {
+        json: cli.json,
+        captured: Some(Mutex::default()),
+    };
+    let result = execute(cli, &output);
+    let captured = output
+        .captured
+        .and_then(|captured| captured.into_inner().ok());
+    (result, captured.unwrap_or_default())
+}
+
+fn execute(cli: Cli, output: &Output) -> Result<i32> {
     let host_path = cli.host_config.clone().unwrap_or_else(|| match &cli.home {
         Some(home) => Paths::for_home(home, Scope::User).host_config(),
         None => Paths::from_env(Scope::User).host_config(),
     });
-    let output = Output { json: cli.json };
-    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let log_json = cli.json;
-    let log = move |line: String| {
-        if log_json {
-            eprintln!("{line}");
+    let interactive = output.captured.is_none()
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal();
+    let log = |line: String| {
+        if output.json {
+            warn!(output, "{line}");
         } else {
-            println!("{line}");
+            say!(output, "{line}");
         }
     };
 
@@ -366,7 +405,8 @@ pub fn run(cli: Cli) -> Result<i32> {
             .map(|(name, _)| name)
             .collect();
         if !unset.is_empty() && !cli.json {
-            println!(
+            say!(
+                output,
                 "set these template variables before deploying: {} (`dfutil var set <name> <value>`)",
                 unset
                     .iter()
@@ -387,7 +427,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         return Ok(0);
     }
     if let Command::Hook(HookCommand::PreCommit { repo }) = &command {
-        return hook_pre_commit(&host_path, cli.home.as_deref(), repo);
+        return hook_pre_commit(&host_path, cli.home.as_deref(), repo, output);
     }
 
     let mut session = Session::load(&host_path, cli.home.as_deref(), cli.offline)?;
@@ -396,9 +436,9 @@ pub fn run(cli: Cli) -> Result<i32> {
         return Ok(0);
     }
     for problem in &session.workspace.problems {
-        eprintln!("dfutil: problem: {}", problem.message);
+        warn!(output, "dfutil: problem: {}", problem.message);
     }
-    let code = dispatch(command, &mut session, cli.yes, interactive, &output, &log)?;
+    let code = dispatch(command, &mut session, cli.yes, interactive, output, &log)?;
     // A config that is bad fails the run, also when the command only looked.
     Ok(if code == 0 && session.workspace.is_bad() {
         2
@@ -423,7 +463,7 @@ fn dispatch(
         if !interactive {
             bail!("refusing to make changes without confirmation; pass --yes");
         }
-        print!("{plan_text}Proceed? [y/N] ");
+        print!("{}Proceed? [y/N] ", clean_lines(plan_text));
         std::io::stdout().flush()?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
@@ -463,10 +503,10 @@ fn dispatch(
                 }));
             } else {
                 for note in &session.workspace.notes {
-                    println!("note: {note}");
+                    say!(output, "note: {note}");
                 }
-                print!("{}", plan_text(&plan));
-                print!("{}", deploy_text(&deploy_items, true));
+                output.print(&plan_text(&plan));
+                output.print(&deploy_text(&deploy_items, true));
             }
             Ok(if plan.errors().next().is_some() { 1 } else { 0 })
         }
@@ -476,7 +516,7 @@ fn dispatch(
                 let _locks = session.lock()?;
                 let plan = session.plan(&options, false)?;
                 if !plan.has_changes() && !output.json && args.only.is_some() {
-                    println!("nothing to do");
+                    say!(output, "nothing to do");
                     return Ok(0);
                 }
                 if plan.has_changes() && !confirm(&plan_text(&plan))? {
@@ -547,7 +587,7 @@ fn dispatch(
                     } else {
                         " "
                     };
-                    println!("{marker} {name}");
+                    say!(output, "{marker} {name}");
                 }
             }
             Ok(0)
@@ -580,7 +620,7 @@ fn dispatch(
             } else {
                 for font in crate::fonts::FONTS {
                     let marker = if Some(font) == active { "*" } else { " " };
-                    println!("{marker} {:<26} {}", font.name, font.family());
+                    say!(output, "{marker} {:<26} {}", font.name, font.family());
                 }
             }
             Ok(0)
@@ -594,7 +634,7 @@ fn dispatch(
             if output.json {
                 output.print_json(var_list_json(session, &rows));
             } else {
-                print!("{}", var_list_text(&rows));
+                output.print(&var_list_text(&rows));
             }
             Ok(0)
         }
@@ -643,14 +683,14 @@ fn dispatch(
                 let changed = !dry_run && edited.iter().any(|edit| edit.problem.is_none());
                 output.print_json(json!({ "changed": changed, "captured": edited }));
             } else if edited.is_empty() {
-                println!("no rendered files were edited");
+                say!(output, "no rendered files were edited");
             } else {
                 for edit in &edited {
                     let shown = preview
                         .iter()
                         .find(|before| before.target == edit.target && edit.problem.is_none())
                         .unwrap_or(edit);
-                    print!("{}", capture_text(shown, dry_run));
+                    output.print(&capture_text(shown, dry_run));
                 }
             }
             Ok(if edited.iter().any(|edit| edit.problem.is_some()) {
@@ -665,19 +705,20 @@ fn dispatch(
                 output.print_json(json!({ "changed": false, "repos": incoming }));
             } else {
                 for repo in &incoming {
-                    println!("== {} ({})", repo.root, repo.path.display());
+                    say!(output, "== {} ({})", repo.root, repo.path.display());
                     if let Some(problem) = &repo.problem {
-                        println!("  {problem}");
+                        say!(output, "  {problem}");
                     } else if repo.commits.is_empty() {
-                        println!(
+                        say!(
+                            output,
                             "  up to date with {}",
                             repo.upstream.clone().unwrap_or_default()
                         );
                     } else {
                         for commit in &repo.commits {
-                            println!("  {commit}");
+                            say!(output, "  {commit}");
                         }
-                        println!("{}", repo.diff);
+                        say!(output, "{}", repo.diff);
                     }
                 }
             }
@@ -692,21 +733,21 @@ fn dispatch(
                 );
             } else {
                 for edit in &edited {
-                    print!("{}", capture_text(edit, true));
+                    output.print(&capture_text(edit, true));
                 }
                 for repo in &outgoing {
-                    println!("== {} ({})", repo.root, repo.path.display());
+                    say!(output, "== {} ({})", repo.root, repo.path.display());
                     if let Some(problem) = &repo.problem {
-                        println!("  {problem}");
+                        say!(output, "  {problem}");
                     }
                     for line in &repo.status {
-                        println!("  {line}");
+                        say!(output, "  {line}");
                     }
                     for commit in &repo.commits {
-                        println!("  unpushed: {commit}");
+                        say!(output, "  unpushed: {commit}");
                     }
                     if !repo.diff.is_empty() {
-                        println!("{}", repo.diff);
+                        say!(output, "{}", repo.diff);
                     }
                 }
             }
@@ -759,14 +800,16 @@ fn dispatch(
                     if output.json {
                         output.print_json(json!({ "changed": false, "schedule": status }));
                     } else if !status.installed {
-                        println!("no scheduled update");
+                        say!(output, "no scheduled update");
                     } else {
-                        println!("schedule: {}", status.schedule.unwrap_or_default());
-                        println!(
+                        say!(output, "schedule: {}", status.schedule.unwrap_or_default());
+                        say!(
+                            output,
                             "next run: {}",
                             status.next_run.unwrap_or_else(|| "unknown".into())
                         );
-                        println!(
+                        say!(
+                            output,
                             "last result: {}",
                             status.last_result.unwrap_or_else(|| "unknown".into())
                         );
@@ -787,7 +830,7 @@ fn dispatch(
             Ok(0)
         }
         Command::Config(ConfigCommand::Show) => {
-            print!("{}", shown_config(session)?);
+            output.print(&shown_config(session)?);
             Ok(0)
         }
     }
@@ -889,7 +932,7 @@ impl From<&Session> for ShowConfig {
 }
 
 fn prompt(question: &str, hidden: bool) -> Result<String> {
-    print!("{question}");
+    print!("{}", clean_lines(question));
     std::io::stdout().flush()?;
     let toggle = |flag: &str| {
         std::process::Command::new("stty")
@@ -922,9 +965,11 @@ fn init_prompts(
     if ask_presets && !config.presets.is_empty() {
         println!("Presets:");
         for (name, preset) in &config.presets {
+            // Read from a repo that may have been cloned a moment ago.
             println!(
-                "  {name:<16} {}",
-                preset.description.clone().unwrap_or_default()
+                "  {:<16} {}",
+                clean(name),
+                clean(preset.description.as_deref().unwrap_or_default())
             );
         }
         let current = crate::config::HostConfig::load(host_path)?.presets;
@@ -959,12 +1004,14 @@ fn init_prompts(
         if definition.default_value().is_some() {
             continue;
         }
+        // Read from a repo that may have been cloned a moment ago, and
+        // asked on one line.
         let description = definition
             .description()
-            .map(|text| format!(" ({text})"))
+            .map(|text| format!(" ({})", clean(text)))
             .unwrap_or_default();
         let value = prompt(
-            &format!("Value for `{name}`{description}, empty to skip: "),
+            &format!("Value for `{}`{description}, empty to skip: ", clean(name)),
             definition.is_secret(),
         )?;
         if !value.is_empty() {
@@ -1064,7 +1111,7 @@ fn preset(session: &mut Session, command: PresetCommand, output: &Output) -> Res
                     if !preset.extends.is_empty() {
                         line.push_str(&format!("  (extends {})", preset.extends.join(", ")));
                     }
-                    println!("{line}");
+                    say!(output, "{line}");
                 }
             }
         }
@@ -1135,14 +1182,18 @@ fn hook_pre_commit(
     host_path: &std::path::Path,
     home: Option<&std::path::Path>,
     repo: &std::path::Path,
+    output: &Output,
 ) -> Result<i32> {
     let workspace = crate::config::Workspace::load(host_path, home)?;
     // Which values are secret comes from the config, so one that didn't load
     // can't vouch for the commit.
     if workspace.is_bad() {
-        eprintln!("dfutil: commit blocked; the config has a problem, so secrets can't be checked:");
+        warn!(
+            output,
+            "dfutil: commit blocked; the config has a problem, so secrets can't be checked:"
+        );
         for problem in &workspace.problems {
-            eprintln!("  {}", problem.message);
+            warn!(output, "  {}", problem.message);
         }
         return Ok(1);
     }
@@ -1151,25 +1202,83 @@ fn hook_pre_commit(
     if leaks.is_empty() {
         return Ok(0);
     }
-    eprintln!("dfutil: commit blocked; staged changes contain secret template values:");
+    warn!(
+        output,
+        "dfutil: commit blocked; staged changes contain secret template values:"
+    );
     for leak in &leaks {
-        eprintln!("  {}: the value of `{}`", leak.file, leak.var);
+        warn!(output, "  {}: the value of `{}`", leak.file, leak.var);
     }
-    eprintln!("Replace each with `{{{{ <name> }}}}` in a .tmpl file, or unstage it.");
+    warn!(
+        output,
+        "Replace each with `{{{{ <name> }}}}` in a .tmpl file, or unstage it."
+    );
     Ok(1)
 }
 
-/// Human or JSON output.
+/// What a command printed: to each of its streams, and to both in the
+/// order it was written, which is what a terminal shows.
+#[derive(Default)]
+pub(crate) struct Captured {
+    pub out: String,
+    pub err: String,
+    pub shown: String,
+}
+
+/// Human or JSON output, to the process's own streams or kept for a test
+/// to read back.
 struct Output {
     json: bool,
+    captured: Option<Mutex<Captured>>,
 }
 
 impl Output {
+    /// Writes to standard error when `error`, else to standard output.
+    /// What a command prints can quote a release, a repo's commits, a file,
+    /// or a tool's own output, so no control character but a line break or
+    /// a tab gets through to the terminal.
+    fn write(&self, error: bool, text: std::fmt::Arguments) {
+        let text = clean_lines(&text.to_string());
+        match &self.captured {
+            Some(captured) => {
+                let mut captured = captured
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let stream = if error {
+                    &mut captured.err
+                } else {
+                    &mut captured.out
+                };
+                stream.push_str(&text);
+                captured.shown.push_str(&text);
+            }
+            None if error => eprint!("{text}"),
+            None => print!("{text}"),
+        }
+    }
+
+    /// Prints text that carries its own line ends to standard output.
+    fn print(&self, text: &str) {
+        self.write(false, format_args!("{text}"));
+    }
+
+    /// Prints a value as JSON. The serializer leaves the delete character
+    /// and the C1 controls as they are inside a string, which the writer
+    /// would turn into `?` and so change the value a script reads. They go
+    /// out as `\u` escapes instead, which is the same string to a parser.
     fn print_json(&self, value: serde_json::Value) {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).unwrap_or_default()
-        );
+        use std::fmt::Write as _;
+        let serialized = serde_json::to_string_pretty(&value).unwrap_or_default();
+        let mut text = String::with_capacity(serialized.len());
+        for character in serialized.chars() {
+            if character.is_control() && character != '\n' {
+                // Writing to a string can't fail.
+                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            } else {
+                text.push(character);
+            }
+        }
+        say!(self, "{text}");
     }
 
     fn done(&self, changed: bool, message: &str, mut extra: serde_json::Value) {
@@ -1180,7 +1289,7 @@ impl Output {
             }
             self.print_json(extra);
         } else {
-            println!("{message}");
+            say!(self, "{message}");
         }
     }
 
@@ -1194,32 +1303,9 @@ impl Output {
             }));
             return;
         }
-        println!(
-            "{:<20} {:<9} {:<18} {:<18} {:<10} STATUS",
-            "TOOL", "SELECTED", "INSTALLED", "AVAILABLE", "PIN"
-        );
-        for row in &plan.rows {
-            if !all && !row.selected && row.installed.is_none() {
-                continue;
-            }
-            let status = match row.action {
-                Action::Keep => "ok".to_string(),
-                Action::Available => String::new(),
-                Action::Error => format!("error: {}", row.error.clone().unwrap_or_default()),
-                action => format!("{action:?}: {}", row.why).to_lowercase(),
-            };
-            println!(
-                "{:<20} {:<9} {:<18} {:<18} {:<10} {}",
-                row.name,
-                if row.selected { "yes" } else { "" },
-                row.installed.clone().unwrap_or_else(|| "-".into()),
-                row.available.clone().unwrap_or_else(|| "-".into()),
-                row.pin,
-                status
-            );
-        }
+        self.print(&status_text(plan, all));
         for note in &workspace.notes {
-            println!("note: {note}");
+            say!(self, "note: {note}");
         }
     }
 
@@ -1234,7 +1320,7 @@ impl Output {
                 });
             self.print_json(json!({ "changed": changed, "dotfiles": items }));
         } else {
-            print!("{}", deploy_text(items, dry_run));
+            self.print(&deploy_text(items, dry_run));
         }
     }
 
@@ -1250,30 +1336,69 @@ impl Output {
         } else {
             for outcome in &report.tools {
                 let status = if outcome.ok { "ok" } else { "FAILED" };
-                println!(
+                say!(
+                    self,
                     "{status:<7} {:<20} {:?} {}",
-                    outcome.name, outcome.action, outcome.message
+                    outcome.name,
+                    outcome.action,
+                    outcome.message
                 );
             }
             for error in &report.resolve_errors {
-                println!("FAILED  {error}");
+                say!(self, "FAILED  {error}");
             }
             for sync in &report.sync {
-                println!("sync    {}: {}", sync.root, ops::describe_sync(sync));
+                say!(self, "sync    {}: {}", sync.root, ops::describe_sync(sync));
             }
-            print!("{}", deploy_text(&report.dotfiles, false));
+            self.print(&deploy_text(&report.dotfiles, false));
             for note in &report.notes {
-                println!("note: {note}");
+                say!(self, "note: {note}");
             }
             // A config that can't be applied is not up to date.
             if !report.changed() && !report.failed() && report.problems.is_empty() {
-                println!("everything is up to date");
+                say!(self, "everything is up to date");
             }
         }
         i32::from(report.failed())
     }
 }
 
+/// The table `dfutil status` prints: one line per tool that is selected or
+/// installed, or per known tool with `all`. A version, a reason, and an
+/// error can hold text from a release or from a tool's own output, so each
+/// goes through `clean`.
+fn status_text(plan: &Plan, all: bool) -> String {
+    let mut text = format!(
+        "{:<20} {:<9} {:<18} {:<18} {:<10} STATUS\n",
+        "TOOL", "SELECTED", "INSTALLED", "AVAILABLE", "PIN"
+    );
+    for row in &plan.rows {
+        if !all && !row.selected && row.installed.is_none() {
+            continue;
+        }
+        let status = match row.action {
+            Action::Keep => "ok".to_string(),
+            Action::Available => String::new(),
+            Action::Error => format!("error: {}", row.error.clone().unwrap_or_default()),
+            // Only the action is put in lower case: the reason quotes
+            // versions, which keep their spelling.
+            action => format!("{}: {}", format!("{action:?}").to_lowercase(), row.why),
+        };
+        text.push_str(&format!(
+            "{:<20} {:<9} {:<18} {:<18} {:<10} {}\n",
+            row.name,
+            if row.selected { "yes" } else { "" },
+            clean(row.installed.as_deref().unwrap_or("-")),
+            clean(row.available.as_deref().unwrap_or("-")),
+            row.pin,
+            clean(&status)
+        ));
+    }
+    text
+}
+
+/// The changes `dfutil plan` lists and `apply` asks about, cleaned the way
+/// the status table is.
 fn plan_text(plan: &Plan) -> String {
     let mut text = String::new();
     for row in plan.changes() {
@@ -1281,10 +1406,10 @@ fn plan_text(plan: &Plan) -> String {
             "{:<10} {:<20} {}\n",
             format!("{:?}", row.action).to_lowercase(),
             row.name,
-            row.why
+            clean(&row.why)
         ));
         for note in &row.notes {
-            text.push_str(&format!("{:<10} {:<20} note: {note}\n", "", ""));
+            text.push_str(&format!("{:<10} {:<20} note: {}\n", "", "", clean(note)));
         }
     }
     for row in plan.errors() {
@@ -1292,7 +1417,7 @@ fn plan_text(plan: &Plan) -> String {
             "{:<10} {:<20} {}\n",
             "error",
             row.name,
-            row.error.clone().unwrap_or_default()
+            clean(row.error.as_deref().unwrap_or_default())
         ));
     }
     if text.is_empty() {
@@ -1370,6 +1495,16 @@ mod tests {
     }
 
     fn run_in(home: &std::path::Path, host: &std::path::Path, arguments: &[&str]) -> Result<i32> {
+        printed(home, host, arguments).0
+    }
+
+    /// Runs a command in a scratch home and returns its result with what
+    /// it printed.
+    fn printed(
+        home: &std::path::Path,
+        host: &std::path::Path,
+        arguments: &[&str],
+    ) -> (Result<i32>, Captured) {
         let mut command = vec![
             "dfutil".to_string(),
             "--offline".to_string(),
@@ -1380,7 +1515,117 @@ mod tests {
             host.display().to_string(),
         ];
         command.extend(arguments.iter().map(|argument| argument.to_string()));
-        run(Cli::parse_from(command))
+        run_captured(Cli::parse_from(command))
+    }
+
+    #[test]
+    fn the_status_table_and_the_plan_print_no_control_character_from_a_release() {
+        use crate::plan::ToolRow;
+        let escape = "\u{1b}[2J";
+        let row = |name: &str, action: Action| ToolRow {
+            name: name.to_string(),
+            description: None,
+            category: None,
+            selected: true,
+            reasons: Vec::new(),
+            pin: "latest".to_string(),
+            installed: Some(format!("1.0.0{escape}")),
+            installed_method: None,
+            available: Some(format!("v1.1.0{escape}")),
+            method: None,
+            action,
+            why: format!("1.0.0{escape} -> v1.1.0{escape}"),
+            notes: vec![format!("built from source{escape}")],
+            error: Some(format!("no release{escape}\nfound")),
+            verified: false,
+            has_previous: false,
+            kept: Vec::new(),
+            held: false,
+            resolved: None,
+            in_scope: true,
+        };
+        let plan = Plan {
+            rows: vec![row("hello", Action::Upgrade), row("extra", Action::Error)],
+        };
+        for text in [status_text(&plan, false), plan_text(&plan)] {
+            // A line break ends each line and is the only control
+            // character left; the one inside the error is gone.
+            assert!(
+                !text.replace('\n', "").contains(char::is_control),
+                "{text:?}"
+            );
+            assert_eq!(text.lines().count(), 3, "{text:?}");
+            assert!(text.contains("1.0.0?[2J -> v1.1.0?[2J"), "{text:?}");
+            assert!(text.contains("no release?[2J?found"), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_a_command_prints_carries_a_control_character() {
+        let output = Output {
+            json: false,
+            captured: Some(Mutex::default()),
+        };
+        say!(output, "note: built\rfrom\u{1b}[2J source\u{9b}");
+        warn!(output, "\tproblem\u{7}: two\nlines");
+        // A diff keeps the line ends of the file it is of.
+        output.print("a diff\u{1b}]0;title\u{7}\r\n+\tline\n");
+        let captured = output.captured.unwrap().into_inner().unwrap();
+        assert_eq!(
+            captured.out,
+            "note: built?from?[2J source?\na diff?]0;title?\r\n+\tline\n"
+        );
+        assert_eq!(captured.err, "\tproblem?: two\nlines\n");
+    }
+
+    #[test]
+    fn json_output_keeps_every_character_of_a_value() {
+        let output = Output {
+            json: true,
+            captured: Some(Mutex::default()),
+        };
+        let path = "a\u{7f}b\u{9b}c\u{1b}d\r\ne";
+        output.print_json(json!({ "path": path }));
+        let captured = output.captured.unwrap().into_inner().unwrap();
+        assert!(
+            captured.out.contains(r"a\u007fb\u009bc\u001bd\r\ne"),
+            "{}",
+            captured.out
+        );
+        let read: serde_json::Value = serde_json::from_str(&captured.out).unwrap();
+        assert_eq!(read["path"], path);
+    }
+
+    #[test]
+    fn a_command_prints_its_result_and_keeps_problems_on_standard_error() {
+        let (home, host, config) = setup();
+        let (code, shown) = printed(home.path(), &host, &["status"]);
+        assert_eq!(code.unwrap(), 0);
+        assert!(shown.out.starts_with("TOOL "), "{}", shown.out);
+        assert_eq!(shown.err, "");
+
+        let (code, shown) = printed(home.path(), &host, &["sync"]);
+        assert_eq!(code.unwrap(), 0);
+        assert!(
+            shown.out.ends_with("everything is up to date\n"),
+            "{}",
+            shown.out
+        );
+
+        // With --json the result is one JSON value, and nothing else is on
+        // standard output.
+        let (code, shown) = printed(home.path(), &host, &["--json", "status"]);
+        assert_eq!(code.unwrap(), 0);
+        let value: serde_json::Value = serde_json::from_str(&shown.out).unwrap();
+        assert_eq!(value["changed"], json!(false));
+
+        // A config that didn't load is a problem on standard error, and a
+        // run that applied nothing from it doesn't call it up to date.
+        std::fs::write(&config, "[vars\n").unwrap();
+        let (code, shown) = printed(home.path(), &host, &["sync"]);
+        assert_eq!(code.unwrap(), 2);
+        assert!(shown.err.starts_with("dfutil: problem: "), "{}", shown.err);
+        assert!(!shown.out.contains("up to date"), "{}", shown.out);
     }
 
     #[test]
@@ -1602,18 +1847,26 @@ token = { secret = true, description = "API token" }
         let (home, host, config) = setup();
         let repo = home.path().join("dotfiles");
         let git = |arguments: &[&str]| {
-            let status = std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(arguments)
-                .output()
-                .unwrap();
+            let mut command = std::process::Command::new("git");
+            crate::gitops::apart_from_the_developer(&mut command);
+            let status = command.current_dir(&repo).args(arguments).output().unwrap();
             assert!(status.status.success(), "{arguments:?}");
         };
         git(&["init", "--quiet"]);
         git(&["add", "dfutil.toml"]);
-        assert_eq!(hook_pre_commit(&host, Some(home.path()), &repo).unwrap(), 0);
+        let repo_text = repo.display().to_string();
+        let hook = ["hook", "pre-commit", "--repo", &repo_text];
+        let (code, shown) = printed(home.path(), &host, &hook);
+        assert_eq!(code.unwrap(), 0);
+        assert_eq!(shown.err, "");
 
         std::fs::write(&config, "[vars\n").unwrap();
-        assert_eq!(hook_pre_commit(&host, Some(home.path()), &repo).unwrap(), 1);
+        let (code, shown) = printed(home.path(), &host, &hook);
+        assert_eq!(code.unwrap(), 1);
+        assert!(
+            shown.err.starts_with("dfutil: commit blocked"),
+            "{}",
+            shown.err
+        );
     }
 }

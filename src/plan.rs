@@ -242,20 +242,28 @@ fn tool_notes(
 /// out, since a stable pin never installs them. A prefix pin
 /// (`fork-v1.2-*`) follows one family of tags, prereleases included, so
 /// it keeps exactly the tags with its prefix. Versions with no order to go
-/// by (a tag such as `nightly`) leave only the release tagged `available`.
+/// by (a tag such as `nightly`, or two builds of one version) leave only
+/// the release tagged `available`.
 pub fn notes_between<'a>(
     releases: &'a [ReleaseNote],
     installed: &str,
     available: &str,
     pin: &Pin,
 ) -> Vec<&'a ReleaseNote> {
-    let (Some(from), Some(to)) = (Version::parse(installed), Version::parse(available)) else {
-        return releases
+    let tagged_available = || {
+        releases
             .iter()
             .filter(|note| note.candidate.tag == available)
             .take(1)
-            .collect();
+            .collect()
     };
+    let (Some(from), Some(to)) = (Version::parse(installed), Version::parse(available)) else {
+        return tagged_available();
+    };
+    // Two builds of one version have no order, and are still two releases.
+    if from == to && crate::version::build(installed) != crate::version::build(available) {
+        return tagged_available();
+    }
     let mut notes: Vec<(Version, &ReleaseNote)> = releases
         .iter()
         .filter_map(|note| {
@@ -355,6 +363,11 @@ pub fn build(
             match lookup {
                 Some(Ok(resolved)) => {
                     row.available = resolved.version.clone();
+                    if let (Some(record), Some(tag)) = (record, &row.available)
+                        && record.method == Method::Script
+                    {
+                        row.installed = Some(as_tagged(&record.current.version, tag));
+                    }
                     row.method = Some(resolved.method);
                     row.notes = resolved.notes.clone();
                     row.resolved = Some(resolved.clone());
@@ -446,7 +459,7 @@ fn decide(
             Action::Upgrade,
             format!(
                 "{} -> {}",
-                record.current.version,
+                row.installed.as_deref().unwrap_or(&record.current.version),
                 resolved.version.clone().unwrap_or_default()
             ),
         )
@@ -465,12 +478,41 @@ fn decide(
 }
 
 /// Script tools record what their version command printed (`1.2.3`), while
-/// the release tag may be `v1.2.3`; treat those as equal.
+/// the release tag may be `v1.2.3`; treat those as equal. Two builds of one
+/// version (`1.2.3+k3s1` and `v1.2.3+k3s2`) are different releases.
+///
+/// The tag the tool was installed from says which build it is, whatever
+/// the tool prints: a tool need not print the build its tag carries, and
+/// may print one of its own. A record without that tag has only what the
+/// tool printed to go by, and there a build only one of the two names
+/// decides nothing.
 fn script_version_matches(record: &ToolRecord, tag: &str) -> bool {
+    let parse = crate::version::Version::parse;
+    let build = crate::version::build;
+    let reported = record.current.version.as_str();
+    let same_build = match (&record.current.tag, build(tag), build(reported)) {
+        (Some(installed_from), tagged, _) => build(installed_from) == tagged,
+        (None, Some(tagged), Some(reported)) => tagged == reported,
+        (None, _, _) => true,
+    };
     record.method == Method::Script
-        && crate::version::Version::parse(tag).is_some()
-        && crate::version::Version::parse(tag)
-            == crate::version::Version::parse(&record.current.version)
+        && parse(tag).is_some()
+        && parse(tag) == parse(reported)
+        && same_build
+}
+
+/// A script tool's version in the spelling of its release tags. The record
+/// holds what the tool's version command printed, without a leading `v`
+/// (`1.2.3`). When the tool's releases are tagged `v1.2.4`, the `v` goes
+/// back on, so the installed and the available version read alike.
+fn as_tagged(reported: &str, tag: &str) -> String {
+    let is_a_number = |text: &str| text.starts_with(|first: char| first.is_ascii_digit());
+    match tag.chars().next() {
+        Some(prefix @ ('v' | 'V')) if is_a_number(&tag[1..]) && is_a_number(reported) => {
+            format!("{prefix}{reported}")
+        }
+        _ => reported.to_string(),
+    }
 }
 
 /// Outcome of applying one tool.
@@ -796,6 +838,7 @@ mod tests {
                 version: version.into(),
                 install_dir: None,
                 links: vec![],
+                tag: None,
             },
             previous: None,
             older: Vec::new(),
@@ -868,6 +911,15 @@ mod tests {
         // Tags with no order to go by: the release being installed alone.
         assert_eq!(between("v1.0.0", "nightly"), ["nightly"]);
         assert!(between("build-a", "build-b").is_empty());
+
+        // Another build of the installed version is the release being
+        // installed, though no version lies between the two.
+        let builds = [note("v1.30.2+k3s2", false), note("v1.30.2+k3s1", false)];
+        let between = |installed: &str, available: &str| {
+            tags(&notes_between(&builds, installed, available, &Pin::Latest))
+        };
+        assert_eq!(between("v1.30.2+k3s1", "v1.30.2+k3s2"), ["v1.30.2+k3s2"]);
+        assert!(between("v1.30.2+k3s2", "v1.30.2+k3s2").is_empty());
     }
 
     #[test]
@@ -979,6 +1031,97 @@ mod tests {
             .find(|row| row.name == name)
             .unwrap()
             .action
+    }
+
+    #[test]
+    fn a_script_tool_s_version_reads_in_the_spelling_of_its_tags() {
+        let (_home, workspace, selection) = setup(HostConfig {
+            presets: vec!["claude".into()],
+            ..HostConfig::default()
+        });
+        let reported = |name: &str, version: &str| ToolRecord {
+            method: Method::Script,
+            ..record(&workspace, name, version)
+        };
+        let mut state = ToolState::default();
+        state
+            .tools
+            .insert("ripgrep".into(), reported("ripgrep", "14.1.0"));
+        state
+            .tools
+            .insert("node".into(), reported("node", "22.0.0"));
+        state.tools.insert(
+            "ccstatusline".into(),
+            reported("ccstatusline", "1.30.2+k3s1"),
+        );
+        let lookups: BTreeMap<_, _> = [
+            ("ripgrep".to_string(), resolved("v14.1.0", Method::Script)),
+            ("node".to_string(), resolved("v22.1.0", Method::Script)),
+            (
+                "ccstatusline".to_string(),
+                resolved("v1.30.2+k3s2", Method::Script),
+            ),
+        ]
+        .into();
+        let plan = build(
+            &workspace,
+            &selection,
+            &state,
+            &lookups,
+            &Options::default(),
+        );
+        let installed = |name: &str| {
+            let row = plan.rows.iter().find(|row| row.name == name).unwrap();
+            row.installed.clone().unwrap()
+        };
+        let why = |name: &str| {
+            let row = plan.rows.iter().find(|row| row.name == name).unwrap();
+            row.why.clone()
+        };
+        assert_eq!(installed("ripgrep"), "v14.1.0");
+        assert_eq!(action(&plan, "ripgrep"), Action::Keep);
+        // An older version gets the `v` too, in the list and in the reason.
+        assert_eq!(installed("node"), "v22.0.0");
+        assert_eq!(action(&plan, "node"), Action::Upgrade);
+        assert_eq!(why("node"), "v22.0.0 -> v22.1.0");
+        // Another build of the same version is another release.
+        assert_eq!(installed("ccstatusline"), "v1.30.2+k3s1");
+        assert_eq!(action(&plan, "ccstatusline"), Action::Upgrade);
+        assert_eq!(why("ccstatusline"), "v1.30.2+k3s1 -> v1.30.2+k3s2");
+
+        // The same build is not, and neither is a build the tool doesn't
+        // print.
+        let matches =
+            |version: &str, tag: &str| script_version_matches(&reported("ripgrep", version), tag);
+        assert!(matches("1.30.2+k3s1", "v1.30.2+k3s1"));
+        assert!(matches("0.25.0", "v0.25.0+musl"));
+        assert!(matches("0.25.0+musl", "v0.25.0"));
+        assert!(!matches("1.30.2+k3s1", "v1.30.2+k3s2"));
+        assert!(!matches("1.30.1+k3s1", "v1.30.2+k3s1"));
+        // A tool that prints a build of its own is planned once. The tag
+        // it is then installed from is not planned again.
+        assert!(!matches("1.2.3+g1a2b3c", "v1.2.3+1"));
+        let mut settled = reported("ripgrep", "1.2.3+g1a2b3c");
+        settled.current.tag = Some("v1.2.3+1".into());
+        assert!(script_version_matches(&settled, "v1.2.3+1"));
+        assert!(!script_version_matches(&settled, "v1.2.3+2"));
+        assert!(!script_version_matches(&settled, "v1.2.4+1"));
+        // A tool that prints no build still moves to the next build of
+        // its version.
+        let mut quiet = reported("ripgrep", "0.25.0");
+        quiet.current.tag = Some("v0.25.0+1".into());
+        assert!(script_version_matches(&quiet, "v0.25.0+1"));
+        assert!(!script_version_matches(&quiet, "v0.25.0+2"));
+
+        // Only a leading `v` goes back on. A tag spelled another way, or a
+        // version that is no number, leaves what the tool reported.
+        assert_eq!(as_tagged("0.25.0", "v0.25.0+musl"), "v0.25.0");
+        assert_eq!(as_tagged("1.7.0", "V1.7.1"), "V1.7.0");
+        assert_eq!(as_tagged("1.7.1", "jq-1.7.1"), "1.7.1");
+        assert_eq!(as_tagged("1.7.1", "1.7.2"), "1.7.1");
+        assert_eq!(as_tagged("nightly", "v1.7.1"), "nightly");
+        assert_eq!(as_tagged("1.7.1", "vnext"), "1.7.1");
+        assert_eq!(as_tagged("1.7.1", ""), "1.7.1");
     }
 
     #[test]
