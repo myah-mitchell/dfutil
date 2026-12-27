@@ -396,13 +396,13 @@ impl Demo {
     /// the tests and with a fixed author and date, so the commit is the
     /// same commit every time.
     fn git(&self, arguments: &[&str]) {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        crate::gitops::apart_from_the_developer(&mut command);
+        let output = command
             .arg("-C")
             .arg(self.repo())
             .args(["-c", "init.defaultBranch=main"])
             .args(arguments)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Demo User")
             .env("GIT_AUTHOR_EMAIL", "demo@example.com")
             .env("GIT_AUTHOR_DATE", "2026-11-02T09:00:00Z")

@@ -8,8 +8,23 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Keeps a test's git apart from whoever runs the tests. Their own config
+/// changes what git prints, and inside a git hook the variables git exports
+/// point every command at the repo being committed to.
+#[cfg(test)]
+pub(crate) fn apart_from_the_developer(command: &mut Command) {
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+}
+
 fn git(repo: &Path) -> Command {
     let mut command = Command::new("git");
+    #[cfg(test)]
+    apart_from_the_developer(&mut command);
     command
         .arg("-C")
         .arg(repo)
