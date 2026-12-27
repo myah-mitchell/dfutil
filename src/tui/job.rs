@@ -70,7 +70,10 @@ impl JobRequest {
             JobRequest::LoadDotfiles => "checking dotfiles".into(),
             JobRequest::LoadSync => "checking repos for changes".into(),
             JobRequest::LoadSchedule => "reading the update schedule".into(),
-            JobRequest::Apply(plan) => format!("applying {} change(s)", plan.changes().count()),
+            JobRequest::Apply(plan) => match plan.changes().count() {
+                0 => "deploying dotfiles".into(),
+                count => format!("applying {count} change(s)"),
+            },
             JobRequest::Reinstall(names) => format!("reinstalling {}", names.join(", ")),
             JobRequest::Install(names) => format!("installing {}", names.join(", ")),
             JobRequest::Uninstall(names) => format!("uninstalling {}", names.join(", ")),

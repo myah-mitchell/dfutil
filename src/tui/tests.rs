@@ -815,6 +815,51 @@ fn apply_asks_first_and_then_starts_the_confirmed_plan() {
 }
 
 #[test]
+fn applying_with_no_tool_to_change_deploys_the_waiting_dotfiles() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    // Installing the one tool alone leaves its dotfiles to deploy.
+    fixture.select_tool("hello");
+    fixture.ch('u');
+    let request = start_request(fixture.ch('y'));
+    assert!(matches!(request, JobRequest::Install(_)), "{request:?}");
+    fixture.run(request);
+    fixture.settle();
+    let plan = fixture.app.tools.plan.as_ref().unwrap();
+    assert_eq!(plan.changes().count(), 0);
+    assert!(fixture.app.dotfiles.pending() > 0);
+
+    // With nothing to install there is nothing to ask about. It is still
+    // the whole run, so the tools' `post_apply` commands follow the deploy.
+    let request = start_request(fixture.ch('a'));
+    match &request {
+        JobRequest::Apply(plan) => assert_eq!(plan.changes().count(), 0),
+        other => panic!("wrong request: {other:?}"),
+    }
+    assert_eq!(request.label(), "deploying dotfiles");
+    assert!(fixture.app.modal.is_none());
+    fixture.run(request);
+    fixture.settle();
+    assert_eq!(fixture.app.dotfiles.pending(), 0);
+
+    assert!(matches!(fixture.ch('a'), Effect::None));
+    assert!(
+        fixture.status().contains("no dotfile is waiting"),
+        "{}",
+        fixture.status()
+    );
+}
+
+#[test]
+fn the_apply_dialog_says_the_order_the_run_keeps() {
+    let mut fixture = Fixture::new();
+    fixture.settle();
+    fixture.ch('a');
+    let screen = fixture.screen();
+    assert!(screen.contains("Dotfiles are deployed first."), "{screen}");
+}
+
+#[test]
 fn a_second_job_is_refused_while_one_runs() {
     let mut fixture = Fixture::new();
     fixture.settle();
@@ -5602,6 +5647,17 @@ fn a_config_with_a_problem_opens_on_it_and_applies_nothing_until_it_is_fixed() {
         "{}",
         fixture.status()
     );
+    // Applying says the same, not that nothing is left to do.
+    fixture.app.status = None;
+    assert!(matches!(fixture.ch('a'), Effect::None));
+    assert!(
+        fixture
+            .status()
+            .contains("nothing is applied until this is fixed"),
+        "{}",
+        fixture.status()
+    );
+    assert!(fixture.app.modal.is_none());
     fixture.select_setting(SettingsRow::Problem(0));
     // A sync still pulls.
     assert!(matches!(fixture.ch('s'), Effect::Start(JobRequest::Sync)));

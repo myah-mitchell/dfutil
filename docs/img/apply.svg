@@ -192,7 +192,7 @@
 <g class="f3">
 <path d="M4.5 198V216M49.5 198V216M850.5 198V216" fill="none" stroke="#f5c2e7" stroke-width="1"/>
 <path d="M895.5 198V216" fill="none" stroke="#585b70" stroke-width="1"/>
-<text y="211"><tspan x="63 72 81 90 99 108 117 126 144 153 162 180 189 198 207 216 225 234 243 261 270 279 288 297 306 315 324 333 342 351" fill="#cdd6f4">Dotfilesaredeployedafterwards.</tspan></text>
+<text y="211"><tspan x="63 72 81 90 99 108 117 126 144 153 162 180 189 198 207 216 225 234 243 261 270 279 288 297 306" fill="#cdd6f4">Dotfilesaredeployedfirst.</tspan></text>
 </g>
 <g class="f4">
 <path d="M4.5 216V234M391.5 216V234" fill="none" stroke="#f5c2e7" stroke-width="1"/>

@@ -48,7 +48,7 @@ A grouped tree ends with an *Other dotfiles* group, which holds every package th
 
 ## Install, update, and remove tools
 
-`a` applies every planned tool change and deploys the dotfiles. It works on every tab and asks before it starts. See [See what is waiting](terminal-ui.md#see-what-is-waiting).
+`a` deploys the dotfiles and then applies every planned tool change. It works on every tab and asks before it starts. With no tool change planned, it deploys the dotfiles without asking. See [See what is waiting](terminal-ui.md#see-what-is-waiting).
 
 The keys below act on the Tools tab. `u`, `r`, and `x` act on the marked tools, or on the tool under the cursor when none is marked.
 

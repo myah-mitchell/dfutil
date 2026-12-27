@@ -1532,7 +1532,7 @@ impl App {
             KeyCode::Char('v') if self.previews_template() => {
                 self.preview_rendered = !self.preview_rendered;
             }
-            KeyCode::Char('a') => self.apply_all(),
+            KeyCode::Char('a') => return self.apply_all(),
             KeyCode::Char('U') => self.confirm_update(),
             KeyCode::Char(':') => self.open_search(),
             KeyCode::Char('/') => {
@@ -3198,27 +3198,41 @@ impl App {
         self.info(format!("{name} is not in the tools list"));
     }
 
-    fn apply_all(&mut self) {
+    /// Deploys the dotfiles and applies every planned tool change, after
+    /// asking. With no tool to change and dotfiles waiting it runs without
+    /// asking, as `dfutil apply` does: the deploy, then the tools'
+    /// `post_apply` commands.
+    fn apply_all(&mut self) -> Effect {
         if self.refuse_if_busy() {
-            return;
+            return Effect::None;
+        }
+        // A config with a problem plans nothing, which is not the same as
+        // nothing being left to do.
+        if let Some(refused) = self.refusal(&JobRequest::Deploy) {
+            self.fail(refused);
+            return Effect::None;
         }
         let Some(plan) = self.tools.plan.clone() else {
             self.fail("the tool list hasn't loaded yet");
-            return;
+            return Effect::None;
         };
         let count = plan.changes().count();
         if count == 0 {
+            if self.dotfiles.pending() > 0 {
+                return self.start(JobRequest::Apply(plan));
+            }
             let errors = plan.errors().count();
             self.info(if errors > 0 {
                 format!("nothing to apply ({errors} tool(s) could not be looked up)")
             } else {
-                "nothing to apply: every selected tool is up to date".to_string()
+                "nothing to apply: every selected tool is up to date and no dotfile is waiting"
+                    .to_string()
             });
-            return;
+            return Effect::None;
         }
         let mut lines = plan_lines(&plan);
         lines.push(String::new());
-        lines.push("Dotfiles are deployed afterwards.".into());
+        lines.push("Dotfiles are deployed first.".into());
         self.ask(Confirm {
             title: format!("Apply {count} change(s)?"),
             lines,
@@ -3227,6 +3241,7 @@ impl App {
             request: Some(JobRequest::Apply(plan)),
             then: None,
         });
+        Effect::None
     }
 
     /// Installs, upgrades, or keeps the marked or highlighted tools.
