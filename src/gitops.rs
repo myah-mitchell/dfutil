@@ -149,7 +149,7 @@ pub fn outgoing(workspace: &Workspace) -> Vec<Outgoing> {
                 ..Outgoing::default()
             };
             if let Err(error) = (|| -> Result<()> {
-                result.status = lines(&run(&root.path, &["status", "--short"])?);
+                result.status = changed_files(&root.path)?;
                 result.diff = run(&root.path, &["diff", "--no-ext-diff", "--no-color", "HEAD"])?;
                 for untracked in lines(&run(
                     &root.path,
@@ -200,6 +200,14 @@ fn upstream(repo: &Path) -> Result<String> {
     )
     .map(|text| text.trim().to_string())
     .context("the current branch has no upstream to compare with")
+}
+
+/// The files of a repo that differ from its last commit, one line each as
+/// `git status` lists them. The porcelain format is the same under any
+/// config, where `--short` grows a branch line with `status.branch` set.
+fn changed_files(repo: &Path) -> Result<Vec<String>> {
+    let status = run(repo, &["status", "--porcelain", "--untracked-files=normal"])?;
+    Ok(lines(&status))
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -501,6 +509,18 @@ pub(crate) mod tests {
         std::fs::write(seed.join("a.txt"), text).unwrap();
         git_in(seed, &["commit", "--quiet", "-am", "change"]);
         git_in(seed, &["push", "--quiet"]);
+    }
+
+    #[test]
+    fn the_changed_files_are_the_same_whatever_the_git_config_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_upstream, _seed, clone) = repos(dir.path());
+        git_in(&clone, &["config", "status.branch", "true"]);
+        git_in(&clone, &["config", "status.showUntrackedFiles", "no"]);
+        git_in(&clone, &["config", "status.relativePaths", "false"]);
+        std::fs::write(clone.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(clone.join("new.txt"), "new\n").unwrap();
+        assert_eq!(changed_files(&clone).unwrap(), [" M a.txt", "?? new.txt"]);
     }
 
     #[test]
