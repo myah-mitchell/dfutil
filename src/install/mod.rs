@@ -420,6 +420,7 @@ fn install_prebuilt(
             version,
             install_dir: Some(final_dir),
             links,
+            tag: None,
         },
         hash,
         verified,
@@ -695,6 +696,7 @@ fn install_cargo(
         version,
         install_dir: Some(final_dir),
         links,
+        tag: None,
     })
 }
 
@@ -738,6 +740,7 @@ fn install_npm(
         version,
         install_dir: Some(final_dir),
         links,
+        tag: None,
     })
 }
 
@@ -801,6 +804,7 @@ fn install_uv(
         version,
         install_dir: Some(final_dir),
         links,
+        tag: None,
     })
 }
 
@@ -855,6 +859,9 @@ fn install_script(
         version,
         install_dir: None,
         links,
+        // The plan compares the next release with this as well as with
+        // the version: a tool need not print what its tag says.
+        tag: resolved.version.clone(),
     })
 }
 
@@ -1095,6 +1102,45 @@ mod tests {
             error.contains("no tag of owner/plugin matches pin `9.9.9`"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_script_install_records_what_the_tool_reports_and_the_tag_it_came_from() {
+        let home = tempfile::tempdir().unwrap();
+        let (paths, remote) = context_parts(home.path());
+        let log = |_: String| {};
+        let repo_root = home.path().to_path_buf();
+        let platform = Platform::detect();
+        let context = InstallContext {
+            paths: &paths,
+            remote: &remote,
+            platform: &platform,
+            repo_root: &repo_root,
+            repo_roots: &[],
+            keep_versions: 1,
+            log: &log,
+        };
+        let definition =
+            tool("kind = \"script\"\ninstall = \"true\"\nversion = \"echo tool 1.2.3+g1a2b3c\"\n");
+        let install_from = |tag: Option<&str>| {
+            let resolved = Resolved {
+                method: Method::Script,
+                version: tag.map(str::to_string),
+                source: None,
+                asset: None,
+                checksum: None,
+                notes: vec![],
+            };
+            install(&context, "tool", &definition, &resolved, None)
+                .unwrap()
+                .current
+        };
+        // The version stays what the tool printed: `post_apply` gets it as
+        // `DFUTIL_VERSION`. The tag is kept beside it.
+        let installed = install_from(Some("v1.2.3+1"));
+        assert_eq!(installed.version, "1.2.3+g1a2b3c");
+        assert_eq!(installed.tag.as_deref(), Some("v1.2.3+1"));
+        assert_eq!(install_from(None).tag, None);
     }
 
     #[test]

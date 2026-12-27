@@ -228,6 +228,8 @@ pin = "v0.7.1"
 install = "sh scripts/install-zsh-plugin.sh zsh-autosuggestions zsh-users/zsh-autosuggestions \"$DFUTIL_VERSION\""
 ```
 
+The installed version is recorded as the tool reports it, without a leading `v`. `dfutil status` and the terminal UI put the `v` back when the release tags carry one, so the installed and the available version read alike. A tag that names another build after a `+`, such as `v1.30.2+k3s2` over an installed `1.30.2+k3s1`, counts as an upgrade.
+
 ### Platforms without a release asset
 
 A selected `github` tool with no asset glob for this platform is skipped, not installed, and every command prints a note naming it and the asset keys it tried. Under `build = "source"` a tool with a `crate` is built instead. A `when` table keeps a tool out of the selection on other platforms silently, so use one when the tool doesn't belong there at all.

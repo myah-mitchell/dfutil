@@ -5586,6 +5586,7 @@ fn rollback_lists_the_versions_a_tool_kept() {
             version: version.into(),
             install_dir: Some(directory),
             links: vec![link.clone()],
+            tag: None,
         }
     };
     let mut state = fixture.app.session.tool_state().unwrap();
