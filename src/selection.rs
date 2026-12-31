@@ -6,6 +6,9 @@ use anyhow::Result;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The reason a tool in `settings.build_requires` is selected.
+const FOR_SOURCE_BUILDS: &str = "needed for source builds";
+
 /// What this host gets.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct Selection {
@@ -14,6 +17,9 @@ pub struct Selection {
     pub shells: BTreeSet<String>,
     /// Why each tool is selected: preset names, `host`, or `required by <tool>`.
     pub reasons: BTreeMap<String, Vec<String>>,
+    /// Tools left out because another selected tool replaces them, each with
+    /// the tool that does.
+    pub replaced: BTreeMap<String, String>,
     /// Selected tools and packages left out because their `when` doesn't
     /// match, or because a release tool has no asset for this platform.
     pub skipped_for_platform: Vec<String>,
@@ -79,13 +85,17 @@ impl Selection {
                     .reasons
                     .entry(name.clone())
                     .or_default()
-                    .push("needed for source builds".into());
+                    .push(FOR_SOURCE_BUILDS.into());
             }
             selection.add_requirements(workspace, added);
             selection.retain_platform_tools(workspace, build, &mut skipped, &mut notes);
         }
 
         selection.drop_unmet_requirements(workspace, &mut skipped, &mut notes);
+        // Only once it's settled which tools this platform gets, so a tool
+        // stays when its replacement turns out not to install here.
+        selection.drop_replaced(workspace);
+        selection.drop_orphans(workspace, build);
         selection.add_tool_packages(workspace);
 
         let platform = &workspace.platform;
@@ -149,8 +159,8 @@ impl Selection {
     }
 
     /// Drops tools that require a tool no longer selected (one skipped for
-    /// this platform, say), repeating until nothing more drops, then drops
-    /// requirements nothing selected needs any more.
+    /// this platform, say), repeating until nothing more drops. A selected
+    /// tool that replaces the required one will do.
     fn drop_unmet_requirements(
         &mut self,
         workspace: &Workspace,
@@ -167,7 +177,7 @@ impl Selection {
                     let missing = tool
                         .requires
                         .iter()
-                        .find(|required| !self.tools.contains(*required))?;
+                        .find(|required| !self.provides(workspace, required))?;
                     Some((name.clone(), missing.clone()))
                 })
                 .collect();
@@ -182,8 +192,49 @@ impl Selection {
                 ));
             }
         }
-        // A tool selected only because something now dropped required it.
+    }
+
+    /// Whether `name` is selected, or a tool that replaces it is.
+    fn provides(&self, workspace: &Workspace, name: &str) -> bool {
+        self.tools.contains(name)
+            || self
+                .tools
+                .iter()
+                .any(|tool| replaces(&workspace.config.tools, tool).contains(name))
+    }
+
+    /// Drops every tool that another selected tool replaces.
+    fn drop_replaced(&mut self, workspace: &Workspace) {
+        let tools = &workspace.config.tools;
+        for by in &self.tools {
+            for name in replaces(tools, by) {
+                if self.tools.contains(&name) {
+                    // In a chain, the tool at its head is the one that stays.
+                    let replaced_too = self
+                        .tools
+                        .iter()
+                        .any(|other| replaces(tools, other).contains(by));
+                    if !replaced_too {
+                        self.replaced.entry(name).or_insert_with(|| by.clone());
+                    }
+                }
+            }
+        }
+        let replaced = &self.replaced;
+        self.tools.retain(|name| !replaced.contains_key(name));
+    }
+
+    /// Drops tools selected only for something that is no longer selected:
+    /// a tool that required them, or a source build.
+    fn drop_orphans(&mut self, workspace: &Workspace, build: BuildMode) {
         loop {
+            let source_builds = self.tools.iter().any(|name| {
+                workspace
+                    .config
+                    .tools
+                    .get(name)
+                    .is_some_and(|tool| builds_from_source(tool, build))
+            });
             let orphaned: Vec<String> = self
                 .tools
                 .iter()
@@ -191,9 +242,10 @@ impl Selection {
                     let reasons = self.reasons.get(*name).map(Vec::as_slice).unwrap_or(&[]);
                     !reasons.is_empty()
                         && reasons.iter().all(|reason| {
-                            reason
-                                .strip_prefix("required by ")
-                                .is_some_and(|by| !self.tools.contains(by))
+                            (reason == FOR_SOURCE_BUILDS && !source_builds)
+                                || reason
+                                    .strip_prefix("required by ")
+                                    .is_some_and(|by| !self.tools.contains(by))
                         })
                 })
                 .cloned()
@@ -279,9 +331,22 @@ pub fn expand_presets(roots: &[String], presets: &BTreeMap<String, PresetDef>) -
 
 /// Finds a cycle in preset `extends`, returning its path when there is one.
 pub fn find_preset_cycle(presets: &BTreeMap<String, PresetDef>) -> Option<Vec<String>> {
-    fn walk(
+    find_cycle(presets, |preset| &preset.extends)
+}
+
+/// Finds a cycle in tool `replaces`, returning its path when there is one.
+pub fn find_replaces_cycle(tools: &BTreeMap<String, ToolDef>) -> Option<Vec<String>> {
+    find_cycle(tools, |tool| &tool.replaces)
+}
+
+fn find_cycle<T>(
+    entries: &BTreeMap<String, T>,
+    next: impl Fn(&T) -> &[String],
+) -> Option<Vec<String>> {
+    fn walk<T>(
         name: &str,
-        presets: &BTreeMap<String, PresetDef>,
+        entries: &BTreeMap<String, T>,
+        next: &impl Fn(&T) -> &[String],
         stack: &mut Vec<String>,
         done: &mut BTreeSet<String>,
     ) -> Option<Vec<String>> {
@@ -294,9 +359,9 @@ pub fn find_preset_cycle(presets: &BTreeMap<String, PresetDef>) -> Option<Vec<St
             return None;
         }
         stack.push(name.to_string());
-        if let Some(preset) = presets.get(name) {
-            for parent in &preset.extends {
-                if let Some(cycle) = walk(parent, presets, stack, done) {
+        if let Some(entry) = entries.get(name) {
+            for following in next(entry) {
+                if let Some(cycle) = walk(following, entries, next, stack, done) {
                     return Some(cycle);
                 }
             }
@@ -306,9 +371,24 @@ pub fn find_preset_cycle(presets: &BTreeMap<String, PresetDef>) -> Option<Vec<St
         None
     }
     let mut done = BTreeSet::new();
-    presets
+    entries
         .keys()
-        .find_map(|name| walk(name, presets, &mut Vec::new(), &mut done))
+        .find_map(|name| walk(name, entries, &next, &mut Vec::new(), &mut done))
+}
+
+/// Every tool `name` stands in for: those in its `replaces`, and those that
+/// they replace in turn.
+pub fn replaces(tools: &BTreeMap<String, ToolDef>, name: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut queue = vec![name];
+    while let Some(next) = queue.pop() {
+        for replaced in tools.get(next).map_or(&[][..], |tool| &tool.replaces) {
+            if found.insert(replaced.clone()) {
+                queue.push(replaced);
+            }
+        }
+    }
+    found
 }
 
 /// Whether `tool` builds from source under `build`: a cargo tool always, a
@@ -561,5 +641,112 @@ mod tests {
         };
         let workspace = workspace_with(home.path(), &repo, host).unwrap();
         assert_eq!(effective_build_mode(&workspace), BuildMode::Prebuilt);
+    }
+
+    /// SAMPLE with `rg-window`, which replaces ripgrep, in a preset of its own.
+    fn with_replacement(extra: &str) -> String {
+        format!(
+            "{SAMPLE}\n[tools.rg-window]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"ripgrep\"]\n{extra}\n[presets.window]\nextends = [\"base\"]\ntools = [\"rg-window\"]\n"
+        )
+    }
+
+    fn select(repo: &str, host: HostConfig) -> Selection {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = workspace_with(home.path(), repo, host).unwrap();
+        Selection::compute(&workspace).unwrap()
+    }
+
+    fn preset(name: &str) -> HostConfig {
+        HostConfig {
+            presets: vec![name.into()],
+            ..HostConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_replacement_takes_the_tools_place_only_where_it_is_selected() {
+        let repo = with_replacement("");
+        let selection = select(&repo, preset("window"));
+        assert!(selection.tools.contains("rg-window"));
+        assert!(!selection.tools.contains("ripgrep"));
+        assert_eq!(selection.replaced["ripgrep"], "rg-window");
+        assert!(!selection.reasons.contains_key("ripgrep"));
+
+        let selection = select(&repo, preset("base"));
+        assert!(selection.tools.contains("ripgrep"));
+        assert!(selection.replaced.is_empty());
+
+        let host = HostConfig {
+            exclude_tools: vec!["rg-window".into()],
+            ..preset("window")
+        };
+        assert!(select(&repo, host).tools.contains("ripgrep"));
+    }
+
+    #[test]
+    fn a_replacement_that_drops_out_here_leaves_the_tool_in_place() {
+        // Not for this platform, or in need of a tool that isn't.
+        let needy = "requires = [\"mac\"]\n[tools.mac]\nkind = \"script\"\ninstall = \"true\"\nwhen = { os = \"macos\" }";
+        for extra in ["when = { os = \"macos\" }", needy] {
+            let selection = select(&with_replacement(extra), preset("window"));
+            assert!(selection.tools.contains("ripgrep"), "{extra}");
+            assert!(!selection.tools.contains("rg-window"), "{extra}");
+            assert!(selection.replaced.is_empty(), "{extra}");
+        }
+    }
+
+    #[test]
+    fn a_replacement_meets_requirements_on_the_tool_it_replaces() {
+        let needs =
+            "[tools.needs-rg]\nkind = \"script\"\ninstall = \"true\"\nrequires = [\"ripgrep\"]";
+        let host = HostConfig {
+            tools: vec!["needs-rg".into()],
+            ..preset("window")
+        };
+        let repo = with_replacement(needs);
+        // The second repo has no ripgrep for this platform at all.
+        let no_asset = repo.replace("assets.linux-x86_64", "assets.linux-aarch64");
+        for repo in [repo, no_asset] {
+            let selection = select(&repo, host.clone());
+            let tools: Vec<&str> = selection.tools.iter().map(String::as_str).collect();
+            assert_eq!(tools, ["needs-rg", "rg-window"]);
+        }
+    }
+
+    #[test]
+    fn what_only_a_replaced_tool_needed_goes_with_it() {
+        // ripgrep is the one source build, and the one tool that needs `lib`.
+        let repo = with_replacement("[tools.lib]\nkind = \"script\"\ninstall = \"true\"")
+            .replacen(
+                "presets = [\"base\"]\n",
+                "presets = [\"base\"]\nbuild_requires = [\"rustup\"]\n",
+                1,
+            )
+            .replace("[tools.ripgrep]", "[tools.ripgrep]\nrequires = [\"lib\"]")
+            + "\n[tools.rustup]\nkind = \"script\"\ninstall = \"true\"\n";
+        let source = |name: &str| HostConfig {
+            build: Some(BuildMode::Source),
+            ..preset(name)
+        };
+        let selection = select(&repo, source("base"));
+        assert!(selection.tools.contains("rustup") && selection.tools.contains("lib"));
+        let selection = select(&repo, source("window"));
+        let tools: Vec<&str> = selection.tools.iter().map(String::as_str).collect();
+        assert_eq!(tools, ["rg-window"]);
+    }
+
+    #[test]
+    fn the_head_of_a_chain_of_replacements_stays() {
+        let newest =
+            "[tools.a-newest]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"rg-window\"]";
+        let host = HostConfig {
+            tools: vec!["a-newest".into()],
+            ..preset("window")
+        };
+        let selection = select(&with_replacement(newest), host);
+        let tools: Vec<&str> = selection.tools.iter().map(String::as_str).collect();
+        assert_eq!(tools, ["a-newest"]);
+        assert_eq!(selection.replaced["ripgrep"], "a-newest");
+        assert_eq!(selection.replaced["rg-window"], "a-newest");
     }
 }

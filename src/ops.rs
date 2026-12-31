@@ -117,7 +117,9 @@ impl Session {
                 }
             }
             if !everything {
-                names.retain(|name| only.contains(name));
+                let swaps = plan::swaps(&self.workspace, &self.selection, &state);
+                let scope = plan::scope(only, &swaps);
+                names.retain(|name| scope.contains(name));
             }
         }
         let resolved = plan::resolve_all(&self.workspace, &self.remote, &names, LOOKUP_THREADS);
@@ -403,7 +405,8 @@ impl Session {
     }
 
     /// One-off install: adds tools to this host's `tools` (or drops them
-    /// from `exclude_tools`) and installs just those.
+    /// from `exclude_tools`) and installs just those. A tool that another
+    /// selected tool replaces is refused, since selecting it changes nothing.
     pub fn install(&mut self, names: &[String], log: Log) -> Result<ApplyReport> {
         self.check(Some(&names.iter().cloned().collect()))?;
         for name in names {
@@ -411,6 +414,9 @@ impl Session {
                 bail!("unknown tool `{name}`; add it with `dfutil tool add` first");
             }
         }
+        // Refusing puts host.toml back as it was.
+        let original = std::fs::read(&self.host_path)
+            .with_context(|| format!("reading {}", self.host_path.display()))?;
         for name in names {
             crate::config_edit::host_list(&self.host_path, "exclude_tools", name, false)?;
         }
@@ -422,6 +428,13 @@ impl Session {
             }
         }
         self.reload()?;
+        for name in names {
+            if let Some(by) = self.selection.replaced.get(name).cloned() {
+                crate::util::write_atomic(&self.host_path, &original)?;
+                self.reload()?;
+                bail!("{name} is replaced by {by} on this host; uninstall {by} to use it");
+            }
+        }
         let only: BTreeSet<String> = names.iter().cloned().collect();
         self.apply(
             &Options {
@@ -444,7 +457,8 @@ impl Session {
         }
         self.reload()?;
         for name in names {
-            if self.selection.tools.contains(name) {
+            // A replaced tool would come back once its replacement is gone.
+            if self.selection.tools.contains(name) || self.selection.replaced.contains_key(name) {
                 crate::config_edit::host_list(&self.host_path, "exclude_tools", name, true)?;
             }
         }
@@ -1620,5 +1634,60 @@ post_apply = "echo \"$DFUTIL_VERSION\" >> \"$HOME/post-apply.log\"""#,
                 .any(|note| note.contains("exclude_tools"))
         );
         assert!(!fonts.exists());
+    }
+
+    #[test]
+    fn a_replacement_swaps_in_and_out_with_one_command_each() {
+        let (home, host) = setup();
+        // `hello-window` links the same binary as `hello`.
+        let window = r#"
+[tools.hello-window]
+kind = "script"
+install = "mkdir -p \"$DFUTIL_TOOL_DIR\" && printf '#!/bin/sh\necho window\n' > \"$DFUTIL_TOOL_DIR/hello\" && chmod +x \"$DFUTIL_TOOL_DIR/hello\""
+version = "echo 1.0.0"
+bins = ["hello=hello"]
+replaces = ["hello"]
+"#;
+        std::fs::write(
+            home.path().join("dotfiles/dfutil.toml"),
+            format!("{REPO}{window}"),
+        )
+        .unwrap();
+        let quiet = |_: String| {};
+        let mut session = Session::load(&host, Some(home.path()), true).unwrap();
+        session.apply(&Options::default(), &quiet).unwrap();
+        let linked = || std::fs::read_link(home.path().join(".local/bin/hello")).unwrap();
+        assert!(!linked().to_string_lossy().contains("hello-window"));
+
+        let names = ["hello-window".to_string()];
+        let report = session.install(&names, &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert!(linked().to_string_lossy().contains("hello-window"));
+        assert!(!session.tool_state().unwrap().tools.contains_key("hello"));
+        assert_eq!(host_lists(&host), (names.to_vec(), vec![]));
+        let again = session.plan(&Options::default(), false).unwrap();
+        assert!(!again.has_changes());
+
+        // Asking for the replaced tool is refused and changes nothing.
+        let before = std::fs::read(&host).unwrap();
+        let error = session.install(&["hello".into()], &quiet).unwrap_err();
+        assert!(
+            error.to_string().contains("replaced by hello-window"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&host).unwrap(), before);
+
+        let report = session.uninstall(&names, &quiet).unwrap();
+        assert!(!report.failed(), "{report:?}");
+        assert!(!linked().to_string_lossy().contains("hello-window"));
+        assert_eq!(host_lists(&host), (vec![], vec![]));
+
+        // Uninstalling both leaves neither.
+        session.install(&names, &quiet).unwrap();
+        session
+            .uninstall(&["hello".into(), "hello-window".into()], &quiet)
+            .unwrap();
+        assert!(!home.path().join(".local/bin/hello").exists());
+        assert_eq!(host_lists(&host), (vec![], vec!["hello".to_string()]));
     }
 }

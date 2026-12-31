@@ -30,7 +30,8 @@ pub enum Mode {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub mode: Mode,
-    /// Restrict the run to these tools: nothing else is installed or removed.
+    /// Restrict the run to these tools: nothing else is installed or removed,
+    /// apart from the other half of a [`Swap`] with one of them.
     pub only: Option<BTreeSet<String>>,
 }
 
@@ -67,6 +68,8 @@ pub struct ToolRow {
     pub selected: bool,
     /// Why it's selected (preset names, `host`, `required by x`).
     pub reasons: Vec<String>,
+    /// The selected tool that takes this one's place, when one does.
+    pub replaced_by: Option<String>,
     pub pin: String,
     pub installed: Option<String>,
     pub installed_method: Option<Method>,
@@ -309,6 +312,58 @@ pub fn names_to_resolve(
     names
 }
 
+/// One tool making way for another, through `replaces`: a tool for the one
+/// that replaces it, or a replacement that is no longer selected for the
+/// tool it stood in for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swap {
+    pub removed: String,
+    pub installed: String,
+}
+
+/// The swaps this host is due. Both may link the same files, so neither half
+/// is any use without the other.
+pub fn swaps(workspace: &Workspace, selection: &Selection, state: &ToolState) -> Vec<Swap> {
+    let is_installed = |name: &String| state.tools.contains_key(name);
+    let mut swaps: Vec<Swap> = selection
+        .replaced
+        .iter()
+        .filter(|(name, _)| is_installed(name))
+        .map(|(name, by)| Swap {
+            removed: name.clone(),
+            installed: by.clone(),
+        })
+        .collect();
+    for name in state.tools.keys() {
+        if selection.tools.contains(name) || selection.replaced.contains_key(name) {
+            continue;
+        }
+        let back = crate::selection::replaces(&workspace.config.tools, name);
+        swaps.extend(
+            back.into_iter()
+                .filter(|back| selection.tools.contains(back) && !is_installed(back))
+                .map(|back| Swap {
+                    removed: name.clone(),
+                    installed: back,
+                }),
+        );
+    }
+    swaps
+}
+
+/// The tools an `--only` run covers: those it names, and the other half of
+/// each swap one of them is part of.
+pub fn scope(only: &BTreeSet<String>, swaps: &[Swap]) -> BTreeSet<String> {
+    let mut scope = only.clone();
+    for swap in swaps {
+        if only.contains(&swap.removed) || only.contains(&swap.installed) {
+            scope.insert(swap.removed.clone());
+            scope.insert(swap.installed.clone());
+        }
+    }
+    scope
+}
+
 /// Builds the plan. Pure: no network, no file system.
 pub fn build(
     workspace: &Workspace,
@@ -319,7 +374,21 @@ pub fn build(
 ) -> Plan {
     let mut names: BTreeSet<&String> = workspace.config.tools.keys().collect();
     names.extend(state.tools.keys());
-    let in_scope = |name: &str| options.only.as_ref().is_none_or(|only| only.contains(name));
+    let swaps = swaps(workspace, selection, state);
+    let scope = options.only.as_ref().map(|only| scope(only, &swaps));
+    let in_scope = |name: &str| scope.as_ref().is_none_or(|scope| scope.contains(name));
+    // A tool isn't removed for one that can't be looked up, since that would
+    // leave the host with neither.
+    let waits_for = |name: &str| {
+        swaps
+            .iter()
+            .find(|swap| {
+                swap.removed == name
+                    && !state.tools.contains_key(&swap.installed)
+                    && !matches!(resolved.get(&swap.installed), Some(Ok(_)))
+            })
+            .map(|swap| swap.installed.as_str())
+    };
 
     let rows = names
         .into_iter()
@@ -334,6 +403,7 @@ pub fn build(
                 category: tool.and_then(|tool| tool.category.clone()),
                 selected,
                 reasons: selection.reasons.get(name).cloned().unwrap_or_default(),
+                replaced_by: selection.replaced.get(name).cloned(),
                 pin: tool
                     .and_then(|tool| tool.pin().ok())
                     .map(|pin| pin.to_string())
@@ -375,7 +445,13 @@ pub fn build(
                 Some(Err(error)) => row.error = Some(error.clone()),
                 None => {}
             }
-            let (action, why) = decide(name, tool, record, selected, &row, options, in_scope(name));
+            let (action, why) = match waits_for(name) {
+                Some(other) if row.in_scope => (
+                    Action::Keep,
+                    format!("kept until {other} can be installed in its place"),
+                ),
+                _ => decide(name, tool, record, selected, &row, options, in_scope(name)),
+            };
             row.held = action == Action::Keep
                 && record.is_some_and(|record| {
                     record.skip_version.is_some() && record.skip_version == row.available
@@ -409,7 +485,13 @@ fn decide(
     }
     let Some(record) = record else {
         if !selected {
-            return (Action::Available, "not selected".into());
+            return (
+                Action::Available,
+                match &row.replaced_by {
+                    Some(by) => format!("replaced by {by}"),
+                    None => "not selected".into(),
+                },
+            );
         }
         return match &row.resolved {
             Some(_) => (Action::Install, "not installed".into()),
@@ -422,7 +504,13 @@ fn decide(
     if !selected {
         // `--only` names tools to work on; it never removes what it didn't name
         // unless the name is deselected.
-        return (Action::Uninstall, "no longer selected".into());
+        return (
+            Action::Uninstall,
+            match &row.replaced_by {
+                Some(by) => format!("replaced by {by}"),
+                None => "no longer selected".into(),
+            },
+        );
     }
     let Some(resolved) = &row.resolved else {
         return match &row.error {
@@ -770,7 +858,8 @@ fn outcome(row: &ToolRow, result: Result<String>) -> Outcome {
 }
 
 /// What must install before `row`: its `requires`, plus the settings'
-/// `build_requires` when it builds from source.
+/// `build_requires` when it builds from source. A tool that can replace one
+/// of those counts too, since on this host it may be the one that does.
 fn requirements<'a>(workspace: &'a Workspace, row: &ToolRow) -> Vec<&'a String> {
     let Some(tool) = workspace.config.tools.get(&row.name) else {
         return Vec::new();
@@ -786,6 +875,17 @@ fn requirements<'a>(workspace: &'a Workspace, row: &ToolRow) -> Vec<&'a String> 
                 .filter(|name| **name != row.name),
         );
     }
+    let tools = &workspace.config.tools;
+    let stand_ins: Vec<&String> = tools
+        .iter()
+        .filter(|(name, tool)| !tool.replaces.is_empty() && **name != row.name)
+        .filter(|(name, _)| {
+            let replaced = crate::selection::replaces(tools, name);
+            required.iter().any(|name| replaced.contains(*name))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    required.extend(stand_ins);
     required
 }
 
@@ -1332,5 +1432,91 @@ mod tests {
         let first: Vec<&str> = waves[0].iter().map(|row| row.name.as_str()).collect();
         assert!(first.contains(&"node") && !first.contains(&"ccstatusline"));
         assert_eq!(waves[1][0].name, "ccstatusline");
+    }
+
+    #[test]
+    fn a_swap_goes_both_ways_and_waits_for_a_tool_it_cannot_look_up() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = format!(
+            "{SAMPLE}\n[tools.rg-window]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"ripgrep\"]\n"
+        );
+        // Each case: the host's extra tools, the tool installed, and the tool
+        // that takes its place.
+        for (tools, old, new) in [
+            (vec!["rg-window".to_string()], "ripgrep", "rg-window"),
+            (vec![], "rg-window", "ripgrep"),
+        ] {
+            let host = HostConfig {
+                presets: vec!["base".into()],
+                tools,
+                ..HostConfig::default()
+            };
+            let workspace = workspace_with(home.path(), &repo, host).unwrap();
+            let selection = Selection::compute(&workspace).unwrap();
+            let mut state = ToolState::default();
+            state
+                .tools
+                .insert(old.into(), record(&workspace, old, "1.0.0"));
+            let found: BTreeMap<_, _> = [
+                (old.to_string(), resolved("1.0.0", Method::Prebuilt)),
+                (new.to_string(), resolved("1.0.0", Method::Prebuilt)),
+            ]
+            .into();
+            let mut missing = found.clone();
+            missing.insert(new.to_string(), Err("no asset".into()));
+
+            // Naming either half covers both.
+            for only in [None, Some(old), Some(new)] {
+                let options = Options {
+                    mode: Mode::Changed,
+                    only: only.map(|name| [name.to_string()].into()),
+                };
+                let plan = build(&workspace, &selection, &state, &found, &options);
+                assert_eq!(action(&plan, old), Action::Uninstall, "{only:?}");
+                assert_eq!(action(&plan, new), Action::Install, "{only:?}");
+
+                let plan = build(&workspace, &selection, &state, &missing, &options);
+                assert_eq!(action(&plan, old), Action::Keep, "{only:?}");
+                assert_eq!(action(&plan, new), Action::Error, "{only:?}");
+            }
+            let other = Options {
+                mode: Mode::Changed,
+                only: Some(["node".to_string()].into()),
+            };
+            let plan = build(&workspace, &selection, &state, &found, &other);
+            assert!(!plan.has_changes());
+        }
+    }
+
+    #[test]
+    fn a_tool_waits_for_the_replacement_of_what_it_requires() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = format!(
+            "{SAMPLE}\n[tools.z-node]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"node\"]\n"
+        );
+        let host = HostConfig {
+            tools: vec!["ccstatusline".into(), "z-node".into()],
+            ..HostConfig::default()
+        };
+        let workspace = workspace_with(home.path(), &repo, host).unwrap();
+        let selection = Selection::compute(&workspace).unwrap();
+        let lookups: BTreeMap<_, _> = [
+            ("ccstatusline".to_string(), resolved("1", Method::Npm)),
+            ("z-node".to_string(), resolved("1", Method::Script)),
+        ]
+        .into();
+        let plan = build(
+            &workspace,
+            &selection,
+            &ToolState::default(),
+            &lookups,
+            &Options::default(),
+        );
+        let rows: Vec<&ToolRow> = plan.changes().collect();
+        let names: Vec<Vec<&str>> = waves(&workspace, &rows)
+            .iter()
+            .map(|wave| wave.iter().map(|row| row.name.as_str()).collect())
+            .collect();
+        assert_eq!(names, [vec!["z-node"], vec!["ccstatusline"]]);
     }
 }

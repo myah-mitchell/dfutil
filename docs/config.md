@@ -75,7 +75,7 @@ dfutil's own update needs dfutil to be a tool on this host. Past a file from a n
 
 - The tool is installed already, and `exclude_tools` in `host.toml` doesn't list it.
 - Every source is cloned and every `dfutil.toml` is valid TOML. The last repo that has a `[tools.dfutil]` table supplies it, as in a config that loads.
-- That table passes the checks every tool definition passes, apart from the tools in its `requires`, which aren't installed.
+- That table passes the checks every tool definition passes, apart from the tools in its `requires`, which aren't installed, and those in its `replaces`.
 - The keys the update goes by can each be read on their own. In `host.toml` they say where the repo and the sources are, which scope to install into, and how many versions to keep. In the main `dfutil.toml` they are the options and the sources.
 
 The update installs dfutil the way it is installed, prebuilt or built from source. Its shell init scripts are generated for every shell its definition has an `init` line for.
@@ -180,6 +180,7 @@ assets.linux-aarch64 = "ripgrep-*-aarch64-unknown-linux-gnu.tar.gz"
 | `links` | Other files to link, as `"<path under the prefix>" = "<path in the release>"`. A tool with `links` and no `bins` links no binary |
 | `init.<shell>` | A command whose output is the tool's shell init script, such as `"starship init zsh"` |
 | `requires` | Tools that must be installed first, selected on every host that selects this tool. An npm tool requires `node` |
+| `replaces` | Tools this one stands in for. See [Replace one tool with another](#replace-one-tool-with-another) |
 | `packages` | Dotfile [packages](#packages) deployed along with the tool, on every host that selects it |
 | `post_install` | A command run with `sh -c` after every install |
 | `post_apply` | A command run with `sh -c` at the end of every `dfutil apply` or `update` that includes the tool, after dotfiles are deployed, whether or not it changed. Use it for upkeep, such as pruning old versions a self-updating tool leaves behind. A failure is reported against the tool and fails the run; changing it doesn't reinstall the tool |
@@ -238,6 +239,27 @@ A selected `github` tool with no asset glob for this platform is skipped, not in
 
 A link is only created or replaced when the path is empty, a link into dfutil's tools directory, or a link into a content repo checkout, such as one left by linking the same dotfiles by hand or with another installer. A real file or any other link in the way fails that tool's install, so a system binary is never replaced.
 
+### Replace one tool with another
+
+Two builds of one program often link the same binary, so a host can hold only one of them. `replaces` makes the choice a matter of selecting the second tool:
+
+```toml
+[tools.zellij-terminal]
+repo = "zellij-org/zellij"
+assets.linux-x86_64 = "zellij-x86_64-unknown-linux-gnu.tar.gz"
+bins = ["zellij"]
+replaces = ["zellij"]
+```
+
+On a host that selects both, `zellij` is left out, and removed if it was installed. It comes back when `zellij-terminal` is no longer selected.
+
+- A tool that requires `zellij` accepts `zellij-terminal` in its place.
+- Where the replacement drops out, on a platform it has no asset for, `zellij` stays selected.
+- When no version of the incoming tool can be found, the installed one is kept and the run reports the failed lookup. A download that fails later in the run isn't covered: the old tool is gone by then, and the next `dfutil apply` tries the install again.
+- `dfutil install zellij` is refused while `zellij-terminal` replaces it.
+
+A tool can't replace itself, or a tool it requires.
+
 ## Version pins
 
 | Pin | Installs |
@@ -271,7 +293,8 @@ A host's selection is built up in this order:
 2. Plus the `tools` and `packages` in `host.toml`, minus its excludes.
 3. Plus anything a selected tool `requires`.
 4. Plus `settings.build_requires` when something builds from source, unless the host excludes them.
-5. Plus each selected tool's `packages`, except those the host lists in `exclude_packages`.
+5. Minus each tool that another selected tool [replaces](#replace-one-tool-with-another), and whatever only that tool needed.
+6. Plus each selected tool's `packages`, except those the host lists in `exclude_packages`.
 
 Tools whose `when` doesn't match the platform, and release tools with no asset for it, drop out, and so does any tool that requires one of them. A tool that drops out doesn't bring its `packages`. `dfutil status` shows why each tool is selected.
 

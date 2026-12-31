@@ -369,6 +369,10 @@ pub struct ToolDef {
     /// Other tools this one needs installed first (an npm package needs `node`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// Tools this one stands in for: they aren't installed on a host that
+    /// selects this one, and it meets any `requires` that names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
     /// Dotfile packages deployed along with this tool.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<String>,
@@ -399,8 +403,8 @@ impl ToolDef {
     /// A short hash of the recipe, so a change to how a tool is installed
     /// triggers a reinstall even when the version didn't change.
     pub fn fingerprint(&self) -> String {
-        // The description, category, pin, packages, and post_apply don't
-        // change how a version is installed; a pin change is caught by
+        // The description, category, pin, packages, replaces, and post_apply
+        // don't change how a version is installed; a pin change is caught by
         // comparing resolved versions instead.
         let recipe = ToolDef {
             description: None,
@@ -408,6 +412,7 @@ impl ToolDef {
             pin: None,
             post_apply: None,
             packages: Vec::new(),
+            replaces: Vec::new(),
             ..self.clone()
         };
         let serialized = serde_json::to_vec(&recipe).unwrap_or_default();
@@ -1137,7 +1142,8 @@ impl Workspace {
     /// read on its own from the config files, the last repo that has one
     /// winning as it does in a config that loads, and it passes the checks
     /// every tool definition passes, apart from the ones that need the rest
-    /// of the config: the tools it requires and the packages it names.
+    /// of the config: the tools it requires or replaces and the packages it
+    /// names.
     ///
     /// Fails unless it is certain which definition that is and where it
     /// installs: with a [gap](Workspace::gaps), with a source that isn't
@@ -1197,6 +1203,7 @@ impl Workspace {
         // checked or installed: no other tool is known here.
         let checked = ToolDef {
             requires: Vec::new(),
+            replaces: Vec::new(),
             ..tool.clone()
         };
         if let Some(problem) = alone.tool_problems(SELF_TOOL, &checked).into_iter().next() {
@@ -1386,6 +1393,19 @@ impl Workspace {
                 ));
             }
         }
+        for replaced in &tool.replaces {
+            let Some(other) = config.tools.get(replaced) else {
+                problems.push(format!(
+                    "{origin}: tools.{name}.replaces: unknown tool `{replaced}`"
+                ));
+                continue;
+            };
+            if tool.requires.contains(replaced) || other.requires.iter().any(|tool| tool == name) {
+                problems.push(format!(
+                    "{origin}: tools.{name}.replaces: `{replaced}` can't be both replaced and required"
+                ));
+            }
+        }
         for package in &tool.packages {
             if !config.packages.contains_key(package) {
                 problems.push(format!(
@@ -1442,6 +1462,14 @@ impl Workspace {
 
         for (name, tool) in &config.tools {
             problems.extend(self.tool_problems(name, tool));
+        }
+
+        if let Some(cycle) = crate::selection::find_replaces_cycle(&config.tools) {
+            let origin = self.origin_of_tool(&cycle[0]);
+            problems.push(format!(
+                "{origin}: tools: `replaces` cycle: {}",
+                cycle.join(" -> ")
+            ));
         }
 
         for name in &config.settings.build_requires {
@@ -2481,5 +2509,47 @@ tools = ["ccstatusline"]
         );
         assert_eq!(workspace.config.tools["x"].font_files, None);
         assert!(workspace.notes[0].contains("tools.x.font_files"));
+    }
+
+    #[test]
+    fn replaces_must_name_another_tool_without_a_cycle() {
+        let home = tempfile::tempdir().unwrap();
+        for (tables, expected) in [
+            (
+                "[tools.new]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"nope\"]",
+                "tools.new.replaces: unknown tool `nope`",
+            ),
+            (
+                "[tools.new]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"new\"]",
+                "`replaces` cycle: new -> new",
+            ),
+            (
+                "[tools.new]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"old\"]\n[tools.old]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"new\"]",
+                "`replaces` cycle: new -> old -> new",
+            ),
+            (
+                "[tools.new]\nkind = \"script\"\ninstall = \"true\"\nreplaces = [\"node\"]\nrequires = [\"node\"]",
+                "`node` can't be both replaced and required",
+            ),
+        ] {
+            let error = workspace_with(
+                home.path(),
+                &format!("{SAMPLE}\n{tables}\n"),
+                HostConfig::default(),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn adding_replaces_does_not_reinstall_a_tool() {
+        let tool = ToolDef::default();
+        let replacing = ToolDef {
+            replaces: vec!["old".into()],
+            ..ToolDef::default()
+        };
+        assert_eq!(tool.fingerprint(), replacing.fingerprint());
     }
 }
