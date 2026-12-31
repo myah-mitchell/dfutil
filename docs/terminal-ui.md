@@ -146,7 +146,8 @@ Press `?` for the key list. `Esc` closes it.
 | `Space`, `n` | Presets | Turns a preset on or off, creates one from the marked tools |
 | `d`, `c`, `p`, `f` | Dotfiles | Deploys, captures edits, switches the palette, picks a Nerd Font |
 | `e`, `n`, `A`, `P` | Dotfiles | Edits a file, creates a file, adopts a file, creates a package |
-| `R` | To do, Tools, Dotfiles | Checks again: looks the versions up and reads the config again |
+| `R` | To do, Tools | Checks again: looks the versions up, past any cached lookup, and reads the config again |
+| `R` | Dotfiles | Checks the dotfiles and reads the config again |
 | `s`, `R` | Settings | Syncs, checks the repos and reads the config again |
 | `Space` | Settings, on a section | Opens or closes the section |
 | `e`, `Enter` | Settings, on an option | Changes the option |

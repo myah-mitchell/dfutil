@@ -1797,6 +1797,7 @@ impl App {
             KeyCode::Char('d' | 'c') => return self.dotfiles_key(key),
             KeyCode::Char('s') => return self.settings_key(key),
             KeyCode::Char('R') => {
+                self.session.remote.refresh();
                 self.want(JobRequest::LoadPlan);
                 self.want(JobRequest::LoadDotfiles);
                 self.want(JobRequest::LoadSync);
@@ -3168,6 +3169,7 @@ impl App {
                 self.info(format!("tools grouped by {}", next.label()));
             }
             KeyCode::Char('R') => {
+                self.session.remote.refresh();
                 self.want(JobRequest::LoadPlan);
                 self.info("looking up tool versions again");
                 self.read_config_again();

@@ -9,6 +9,7 @@ This page lists every dfutil command, shows what the common ones print, and cove
 | `--json` | Prints machine-readable JSON. See [Use from ansible](#use-from-ansible) |
 | `--yes`, `-y` | Skips the confirmation. Required where there is no terminal to ask on |
 | `--offline` | Uses cached version lookups only and never touches the network |
+| `--refresh` | Looks versions up again instead of using cached lookups. See [Look versions up again](#look-versions-up-again) |
 | `--host-config <path>` | Reads that host config in place of `~/.config/dfutil/host.toml`. The `DFUTIL_HOST_CONFIG` variable does the same |
 
 Three commands ask for confirmation on a terminal: `apply`, `reinstall`, and `uninstall`. With no terminal to ask on, they refuse unless `--yes` is given. `apply` asks only when it would change tools, and deploys dotfile changes alone without asking.
@@ -53,6 +54,16 @@ On a terminal, `init` asks for the presets when `--preset` doesn't name them, an
 After a rollback, updates skip the version rolled back from until a newer one is out, or until you reinstall the tool. A script tool keeps no versions and can't be rolled back.
 
 ![The output of dfutil apply: a line as each install script runs and finishes, an ok line for lazygit installed and for ripgrep upgraded, then the dotfiles. One file is skipped because it was edited in place, one is linked, and one is rendered again.](img/command-apply.svg)
+
+### Look versions up again
+
+A version lookup stays cached for an hour, or for the [`cache_ttl`](config.md#settings) the repo sets, so a release published since then isn't seen yet. `--refresh` looks past the cache:
+
+```bash
+dfutil update --refresh
+```
+
+It works with every command that looks versions up, such as `status`, `plan`, `apply`, and `install`. A lookup that fails is then reported as an error, where dfutil otherwise falls back to the cached one. Each refresh makes one API call or more per tool, so without a [GitHub token](config.md#release-downloads) a second one within the hour can reach GitHub's limit.
 
 ## Deploy dotfiles
 

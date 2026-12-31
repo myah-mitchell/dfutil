@@ -5738,8 +5738,11 @@ fn a_config_that_breaks_while_the_ui_is_open_is_said_and_listed() {
     // R on the Tools tab reads the config as well as the versions, and has
     // nothing to say about a config that was right and still is.
     fixture.area(Panel::Tools);
+    // The worker is told to look past what is cached.
+    assert_eq!(fixture.app.context().not_before, None);
     fixture.ch('R');
     assert_eq!(fixture.status(), "looking up tool versions again");
+    assert!(fixture.app.context().not_before.is_some());
     fixture.settle();
     std::fs::write(&main, &broken).unwrap();
     fixture.ch('R');
