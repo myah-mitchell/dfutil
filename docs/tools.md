@@ -61,7 +61,7 @@ The keys below act on the Tools tab. `u`, `r`, and `x` act on the marked tools, 
 | `x` | Uninstalls |
 | `R` | Looks the versions up again, and reads the config again |
 
-Each of the three that change a tool asks first. `u` on a tool that isn't selected adds it to this host alone, in `host.toml`. `x` drops a tool from this host's list, or excludes it when a preset selects it. `Esc` clears the marks.
+Each of the three that change a tool asks first. `u` on a tool that isn't selected adds it to this host alone, in `host.toml`. `x` drops a tool from this host's list, or excludes it when a preset selects it. A tool that another one [replaces](config.md#replace-one-tool-with-another) can't be installed until the other is removed. `Esc` clears the marks.
 
 ### Read an update's release notes
 

@@ -1377,7 +1377,9 @@ fn status_text(plan: &Plan, all: bool) -> String {
             continue;
         }
         let status = match row.action {
+            Action::Keep if row.replaced_by.is_some() => row.why.clone(),
             Action::Keep => "ok".to_string(),
+            Action::Available if row.replaced_by.is_some() => row.why.clone(),
             Action::Available => String::new(),
             Action::Error => format!("error: {}", row.error.clone().unwrap_or_default()),
             // Only the action is put in lower case: the reason quotes
@@ -1528,6 +1530,7 @@ mod tests {
             category: None,
             selected: true,
             reasons: Vec::new(),
+            replaced_by: None,
             pin: "latest".to_string(),
             installed: Some(format!("1.0.0{escape}")),
             installed_method: None,

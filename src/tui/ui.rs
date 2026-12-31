@@ -1838,6 +1838,8 @@ fn tool_detail(app: &App, row: &ToolRow, width: usize) -> Detail {
         "Selected",
         if row.selected {
             format!("yes, by {}", row.reasons.join(", "))
+        } else if let Some(by) = &row.replaced_by {
+            format!("no, replaced by {by}")
         } else {
             "no".into()
         },
