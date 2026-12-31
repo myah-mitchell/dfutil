@@ -7,7 +7,7 @@ use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// A GitHub release with its assets.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -81,7 +81,14 @@ pub struct Remote {
     ttl: Duration,
     /// Use cached responses regardless of age and never hit the network.
     pub offline: bool,
+    /// Cached responses from before this moment are looked up again, however
+    /// young they are. See [`Self::refresh`].
+    pub not_before: Option<SystemTime>,
 }
+
+/// How much older than [`Remote::not_before`] a response's file may look and
+/// still count as newer: file times are coarser than the clock.
+const FILE_TIME_SLACK: Duration = Duration::from_millis(100);
 
 impl Remote {
     pub fn new(cache_dir: &Path, ttl: Duration, offline: bool) -> Self {
@@ -96,7 +103,14 @@ impl Remote {
             cache_dir: cache_dir.to_path_buf(),
             ttl,
             offline,
+            not_before: None,
         }
+    }
+
+    /// Looks everything up again from here on: each response cached before now
+    /// is fetched once more, and its new copy is then used as usual.
+    pub fn refresh(&mut self) {
+        self.not_before = Some(SystemTime::now());
     }
 
     /// The release listing of `owner/name`, as GitHub answers it.
@@ -319,14 +333,20 @@ impl Remote {
     }
 
     /// GETs a URL, using a cached copy younger than the TTL. On a network
-    /// failure a stale cached copy is used rather than failing.
+    /// failure a stale cached copy is used rather than failing, unless a
+    /// refresh was asked for: the old answer would pass for a new one.
     fn get_cached(&self, url: &str, cache_key: &str, github: bool) -> Result<String> {
         let cache_file = self.cache_dir.join(cache_key);
-        let fresh = std::fs::metadata(&cache_file)
+        let modified = std::fs::metadata(&cache_file)
             .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age < self.ttl);
+            .ok();
+        let outdated = self
+            .not_before
+            .is_some_and(|mark| modified.is_none_or(|time| time + FILE_TIME_SLACK < mark));
+        let fresh = !outdated
+            && modified
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age < self.ttl);
         if (fresh || self.offline) && cache_file.exists() {
             return std::fs::read_to_string(&cache_file)
                 .with_context(|| format!("reading {}", cache_file.display()));
@@ -354,7 +374,7 @@ impl Remote {
                 Ok(body)
             }
             Err(error) => {
-                if let Ok(stale) = std::fs::read_to_string(&cache_file) {
+                if !outdated && let Ok(stale) = std::fs::read_to_string(&cache_file) {
                     return Ok(stale);
                 }
                 let hint = match &error {
@@ -601,6 +621,48 @@ mod tests {
                 .download("https://example.com/a", &cache.path().join("a"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_refresh_fetches_a_young_response_once_and_does_not_hide_a_failure() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // Answers one request, then refuses every other.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnew")
+                .unwrap();
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let file = cache.path().join("list");
+        let age = |seconds| {
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(seconds))
+                .unwrap();
+        };
+        std::fs::write(&file, "old").unwrap();
+        age(60);
+
+        let mut remote = Remote::new(cache.path(), Duration::from_secs(3600), false);
+        assert_eq!(remote.get_cached(&url, "list", false).unwrap(), "old");
+        remote.refresh();
+        assert_eq!(remote.get_cached(&url, "list", false).unwrap(), "new");
+        server.join().unwrap();
+        // The new copy answers from here on, with the server gone.
+        assert_eq!(remote.get_cached(&url, "list", false).unwrap(), "new");
+
+        // A failed refresh is an error. Without one, an old copy will do.
+        age(7200);
+        remote.refresh();
+        assert!(remote.get_cached(&url, "list", false).is_err());
+        remote.not_before = None;
+        assert_eq!(remote.get_cached(&url, "list", false).unwrap(), "new");
     }
 
     #[test]

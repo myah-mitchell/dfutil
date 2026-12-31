@@ -23,6 +23,8 @@ pub struct JobContext {
     pub host_path: PathBuf,
     pub home: Option<PathBuf>,
     pub offline: bool,
+    /// The session's [`crate::remote::Remote::not_before`].
+    pub not_before: Option<std::time::SystemTime>,
 }
 
 impl JobContext {
@@ -31,6 +33,7 @@ impl JobContext {
             host_path: session.host_path.clone(),
             home: session.home_override.clone(),
             offline: session.remote.offline,
+            not_before: session.remote.not_before,
         }
     }
 }
@@ -135,6 +138,7 @@ pub enum JobEvent {
 /// Runs one request to completion on the current thread.
 pub fn run(request: JobRequest, context: &JobContext, log: Log) -> Result<JobOutput> {
     let mut session = Session::load(&context.host_path, context.home.as_deref(), context.offline)?;
+    session.remote.not_before = context.not_before;
     match request {
         JobRequest::LoadPlan => {
             let plan = session.plan(&Options::default(), true)?;

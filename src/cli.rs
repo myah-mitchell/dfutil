@@ -38,6 +38,9 @@ pub struct Cli {
     /// Use cached version lookups only; never touch the network.
     #[arg(long, global = true)]
     pub offline: bool,
+    /// Look versions up again instead of using cached lookups.
+    #[arg(long, global = true, conflicts_with = "offline")]
+    pub refresh: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -431,6 +434,9 @@ fn execute(cli: Cli, output: &Output) -> Result<i32> {
     }
 
     let mut session = Session::load(&host_path, cli.home.as_deref(), cli.offline)?;
+    if cli.refresh {
+        session.remote.refresh();
+    }
     if matches!(command, Command::Tui) {
         crate::tui::run(session)?;
         return Ok(0);
